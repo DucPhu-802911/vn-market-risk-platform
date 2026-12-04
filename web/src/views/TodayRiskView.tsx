@@ -16,7 +16,7 @@ import { fmtBn, fmtInt, fmtNum, fmtPct } from '../utils/format';
 
 const ResponsiveGridLayout = WidthProvider(Responsive);
 
-const STORAGE_KEY = 'vn_risk_layout_v1';
+const STORAGE_KEY = 'vn_risk_layout_v2';
 const CHART_SYMBOLS_KEY = 'vn_risk_chart_symbols_v1';
 
 // Last preset/reset request already applied. Module-scoped so it survives view
@@ -25,15 +25,16 @@ let lastAppliedResetSignal = 0;
 
 export const PRESET_LAYOUTS: Record<WorkspacePreset, Layouts> = {
   default: {
+    // True Koyfin 3-column rhythm: Left (Indices/Sectors/Stress), Center (Alerts/Big Chart/Matrix), Right (Top Risk/Brief)
     lg: [
-      { i: 'indices', x: 0, y: 0, w: 4, h: 7, minW: 3, minH: 5 },
-      { i: 'alerts', x: 4, y: 0, w: 4, h: 7, minW: 3, minH: 5 },
-      { i: 'perf_chart', x: 8, y: 0, w: 4, h: 12, minW: 4, minH: 8 },
-      { i: 'sectors', x: 0, y: 7, w: 4, h: 8, minW: 3, minH: 6 },
-      { i: 'factor_matrix', x: 4, y: 7, w: 4, h: 8, minW: 3, minH: 6 },
-      { i: 'top_risk', x: 8, y: 12, w: 4, h: 9, minW: 3, minH: 6 },
-      { i: 'stress', x: 0, y: 15, w: 4, h: 6, minW: 3, minH: 5 },
-      { i: 'brief', x: 4, y: 15, w: 4, h: 6, minW: 3, minH: 5 },
+      { i: 'indices', x: 0, y: 0, w: 3, h: 7, minW: 3, minH: 5 },
+      { i: 'alerts', x: 3, y: 0, w: 6, h: 5, minW: 3, minH: 4 },
+      { i: 'top_risk', x: 9, y: 0, w: 3, h: 12, minW: 3, minH: 6 },
+      { i: 'perf_chart', x: 3, y: 5, w: 6, h: 11, minW: 4, minH: 8 },
+      { i: 'sectors', x: 0, y: 7, w: 3, h: 9, minW: 3, minH: 6 },
+      { i: 'brief', x: 9, y: 12, w: 3, h: 10, minW: 3, minH: 5 },
+      { i: 'stress', x: 0, y: 16, w: 3, h: 6, minW: 3, minH: 5 },
+      { i: 'factor_matrix', x: 3, y: 16, w: 6, h: 6, minW: 3, minH: 5 },
     ],
     md: [
       { i: 'indices', x: 0, y: 0, w: 5, h: 7, minW: 3, minH: 5 },
@@ -44,6 +45,26 @@ export const PRESET_LAYOUTS: Record<WorkspacePreset, Layouts> = {
       { i: 'top_risk', x: 0, y: 25, w: 5, h: 8, minW: 3, minH: 6 },
       { i: 'stress', x: 5, y: 25, w: 5, h: 8, minW: 3, minH: 5 },
       { i: 'brief', x: 0, y: 33, w: 10, h: 6, minW: 3, minH: 5 },
+    ],
+    sm: [
+      { i: 'perf_chart', x: 0, y: 0, w: 6, h: 10, minW: 4, minH: 8 },
+      { i: 'indices', x: 0, y: 10, w: 3, h: 7, minW: 3, minH: 5 },
+      { i: 'alerts', x: 3, y: 10, w: 3, h: 7, minW: 3, minH: 5 },
+      { i: 'top_risk', x: 0, y: 17, w: 6, h: 8, minW: 3, minH: 6 },
+      { i: 'sectors', x: 0, y: 25, w: 3, h: 8, minW: 3, minH: 6 },
+      { i: 'factor_matrix', x: 3, y: 25, w: 3, h: 8, minW: 3, minH: 6 },
+      { i: 'stress', x: 0, y: 33, w: 6, h: 6, minW: 3, minH: 5 },
+      { i: 'brief', x: 0, y: 39, w: 6, h: 7, minW: 3, minH: 5 },
+    ],
+    xs: [
+      { i: 'perf_chart', x: 0, y: 0, w: 4, h: 10, minW: 4, minH: 8 },
+      { i: 'indices', x: 0, y: 10, w: 4, h: 7, minW: 3, minH: 5 },
+      { i: 'alerts', x: 0, y: 17, w: 4, h: 7, minW: 3, minH: 5 },
+      { i: 'top_risk', x: 0, y: 24, w: 4, h: 8, minW: 3, minH: 6 },
+      { i: 'sectors', x: 0, y: 32, w: 4, h: 8, minW: 3, minH: 6 },
+      { i: 'factor_matrix', x: 0, y: 40, w: 4, h: 8, minW: 3, minH: 6 },
+      { i: 'stress', x: 0, y: 48, w: 4, h: 6, minW: 3, minH: 5 },
+      { i: 'brief', x: 0, y: 54, w: 4, h: 7, minW: 3, minH: 5 },
     ],
   },
   broker: {
@@ -57,6 +78,36 @@ export const PRESET_LAYOUTS: Record<WorkspacePreset, Layouts> = {
       { i: 'stress', x: 8, y: 18, w: 4, h: 8, minW: 3, minH: 5 },
       { i: 'factor_matrix', x: 0, y: 26, w: 12, h: 7, minW: 3, minH: 6 },
     ],
+    md: [
+      { i: 'brief', x: 0, y: 0, w: 5, h: 8, minW: 4, minH: 5 },
+      { i: 'alerts', x: 5, y: 0, w: 5, h: 8, minW: 4, minH: 5 },
+      { i: 'perf_chart', x: 0, y: 8, w: 6, h: 10, minW: 4, minH: 8 },
+      { i: 'indices', x: 6, y: 8, w: 4, h: 10, minW: 3, minH: 5 },
+      { i: 'top_risk', x: 0, y: 18, w: 5, h: 8, minW: 3, minH: 6 },
+      { i: 'sectors', x: 5, y: 18, w: 5, h: 8, minW: 3, minH: 6 },
+      { i: 'stress', x: 0, y: 26, w: 5, h: 7, minW: 3, minH: 5 },
+      { i: 'factor_matrix', x: 5, y: 26, w: 5, h: 7, minW: 3, minH: 6 },
+    ],
+    sm: [
+      { i: 'brief', x: 0, y: 0, w: 6, h: 8, minW: 3, minH: 5 },
+      { i: 'alerts', x: 0, y: 8, w: 6, h: 7, minW: 3, minH: 5 },
+      { i: 'perf_chart', x: 0, y: 15, w: 6, h: 10, minW: 4, minH: 8 },
+      { i: 'indices', x: 0, y: 25, w: 3, h: 7, minW: 3, minH: 5 },
+      { i: 'sectors', x: 3, y: 25, w: 3, h: 7, minW: 3, minH: 5 },
+      { i: 'top_risk', x: 0, y: 32, w: 6, h: 8, minW: 3, minH: 6 },
+      { i: 'stress', x: 0, y: 40, w: 6, h: 6, minW: 3, minH: 5 },
+      { i: 'factor_matrix', x: 0, y: 46, w: 6, h: 7, minW: 3, minH: 6 },
+    ],
+    xs: [
+      { i: 'brief', x: 0, y: 0, w: 4, h: 8, minW: 3, minH: 5 },
+      { i: 'alerts', x: 0, y: 8, w: 4, h: 7, minW: 3, minH: 5 },
+      { i: 'perf_chart', x: 0, y: 15, w: 4, h: 10, minW: 4, minH: 8 },
+      { i: 'indices', x: 0, y: 25, w: 4, h: 7, minW: 3, minH: 5 },
+      { i: 'sectors', x: 0, y: 32, w: 4, h: 7, minW: 3, minH: 5 },
+      { i: 'top_risk', x: 0, y: 39, w: 4, h: 8, minW: 3, minH: 6 },
+      { i: 'stress', x: 0, y: 47, w: 4, h: 6, minW: 3, minH: 5 },
+      { i: 'factor_matrix', x: 0, y: 53, w: 4, h: 7, minW: 3, minH: 6 },
+    ],
   },
   compact: {
     lg: [
@@ -68,6 +119,36 @@ export const PRESET_LAYOUTS: Record<WorkspacePreset, Layouts> = {
       { i: 'alerts', x: 9, y: 9, w: 3, h: 7, minW: 3, minH: 5 },
       { i: 'stress', x: 0, y: 16, w: 6, h: 6, minW: 3, minH: 5 },
       { i: 'brief', x: 6, y: 16, w: 6, h: 6, minW: 3, minH: 5 },
+    ],
+    md: [
+      { i: 'perf_chart', x: 0, y: 0, w: 5, h: 9, minW: 4, minH: 7 },
+      { i: 'top_risk', x: 5, y: 0, w: 5, h: 9, minW: 4, minH: 6 },
+      { i: 'indices', x: 0, y: 9, w: 5, h: 7, minW: 3, minH: 5 },
+      { i: 'sectors', x: 5, y: 9, w: 5, h: 7, minW: 3, minH: 5 },
+      { i: 'factor_matrix', x: 0, y: 16, w: 5, h: 7, minW: 3, minH: 5 },
+      { i: 'alerts', x: 5, y: 16, w: 5, h: 7, minW: 3, minH: 5 },
+      { i: 'stress', x: 0, y: 23, w: 5, h: 6, minW: 3, minH: 5 },
+      { i: 'brief', x: 5, y: 23, w: 5, h: 6, minW: 3, minH: 5 },
+    ],
+    sm: [
+      { i: 'perf_chart', x: 0, y: 0, w: 6, h: 9, minW: 4, minH: 7 },
+      { i: 'top_risk', x: 0, y: 9, w: 6, h: 8, minW: 4, minH: 6 },
+      { i: 'indices', x: 0, y: 17, w: 3, h: 7, minW: 3, minH: 5 },
+      { i: 'sectors', x: 3, y: 17, w: 3, h: 7, minW: 3, minH: 5 },
+      { i: 'factor_matrix', x: 0, y: 24, w: 3, h: 7, minW: 3, minH: 5 },
+      { i: 'alerts', x: 3, y: 24, w: 3, h: 7, minW: 3, minH: 5 },
+      { i: 'stress', x: 0, y: 31, w: 6, h: 6, minW: 3, minH: 5 },
+      { i: 'brief', x: 0, y: 37, w: 6, h: 6, minW: 3, minH: 5 },
+    ],
+    xs: [
+      { i: 'perf_chart', x: 0, y: 0, w: 4, h: 9, minW: 4, minH: 7 },
+      { i: 'top_risk', x: 0, y: 9, w: 4, h: 8, minW: 4, minH: 6 },
+      { i: 'indices', x: 0, y: 17, w: 4, h: 7, minW: 3, minH: 5 },
+      { i: 'sectors', x: 0, y: 24, w: 4, h: 7, minW: 3, minH: 5 },
+      { i: 'factor_matrix', x: 0, y: 31, w: 4, h: 7, minW: 3, minH: 5 },
+      { i: 'alerts', x: 0, y: 38, w: 4, h: 7, minW: 3, minH: 5 },
+      { i: 'stress', x: 0, y: 45, w: 4, h: 6, minW: 3, minH: 5 },
+      { i: 'brief', x: 0, y: 51, w: 4, h: 6, minW: 3, minH: 5 },
     ],
   },
 };
@@ -771,7 +852,7 @@ export const TodayRiskView: React.FC<TodayRiskViewProps> = ({
       <ResponsiveGridLayout
         className="layout"
         layouts={layouts}
-        breakpoints={{ lg: 1120, md: 760, sm: 480, xs: 0 }}
+        breakpoints={{ lg: 960, md: 700, sm: 480, xs: 0 }}
         cols={{ lg: 12, md: 10, sm: 6, xs: 4 }}
         rowHeight={32}
         margin={[8, 8]}
