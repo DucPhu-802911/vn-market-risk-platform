@@ -21,7 +21,9 @@ class CafeFSource:
         max_retries: int = 3,
         backoff_base_s: float = 1.5,
         page_delay_s: float = 0.25,
+        page_size: int = 400,
     ) -> None:
+        self.page_size = page_size
         self.timeout_s = timeout_s
         self.max_retries = max_retries
         self.backoff_base_s = backoff_base_s
@@ -55,9 +57,11 @@ class CafeFSource:
         while page <= total_pages:
             params = {
                 "Symbol": symbol,
-                "StartDate": start_date.strftime("%Y-%m-%d"),
-                "EndDate": end_date.strftime("%Y-%m-%d"),
+                # CafeF expects MM/dd/yyyy; ISO dates are silently ignored (returns the latest ~1Y).
+                "StartDate": start_date.strftime("%m/%d/%Y"),
+                "EndDate": end_date.strftime("%m/%d/%Y"),
                 "PageIndex": page,
+                "PageSize": self.page_size,
             }
             payload = self._request_page(params)
             if not payload or not payload.get("Success", False):
@@ -111,7 +115,8 @@ class CafeFSource:
                 "close": raw["GiaDieuChinh"],
                 "raw_close": raw["GiaDongCua"],
                 "volume": raw["KhoiLuongKhopLenh"].fillna(0.0),
-                "value_vnd": raw["GiaTriKhopLenh"].fillna(0.0),
+                # CafeF quotes matched value in billions of VND (e.g. 8.37 = 8.37bn VND).
+                "value_vnd": raw["GiaTriKhopLenh"].fillna(0.0) * 1e9,
                 "source": "cafef",
             }
         )

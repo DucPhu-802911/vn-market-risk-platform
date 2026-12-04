@@ -1,0 +1,4 @@
+{
+  "same_origin_api": false,
+  "note": "Static hosting default. api/main.py overrides GET /api-runtime.json with same_origin_api=true when FastAPI serves the SPA, so the browser probes /api/health only where it exists (zero 404s on Render Static / GitHub Pages / vite preview)."
+}

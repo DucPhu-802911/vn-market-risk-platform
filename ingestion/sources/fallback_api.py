@@ -59,17 +59,18 @@ class FallbackAPISource:
                 columns=["date", "ticker", "open", "high", "low", "close", "raw_close", "volume", "value_vnd", "source"]
             )
 
-        dates = pd.to_datetime(payload["t"], unit="s").normalize()
-        closes = pd.to_numeric(payload["c"], errors="coerce")
-        vols = pd.to_numeric(payload["v"], errors="coerce").fillna(0.0)
+        # dchart bars are UTC midnight epochs; wrap lists in Series (to_numeric(list) -> ndarray, no fillna).
+        dates = pd.to_datetime(pd.Series(payload["t"]), unit="s").dt.normalize()
+        closes = pd.to_numeric(pd.Series(payload["c"]), errors="coerce")
+        vols = pd.to_numeric(pd.Series(payload["v"]), errors="coerce").fillna(0.0)
 
         out = pd.DataFrame(
             {
                 "date": dates,
                 "ticker": symbol.upper(),
-                "open": pd.to_numeric(payload["o"], errors="coerce"),
-                "high": pd.to_numeric(payload["h"], errors="coerce"),
-                "low": pd.to_numeric(payload["l"], errors="coerce"),
+                "open": pd.to_numeric(pd.Series(payload["o"]), errors="coerce"),
+                "high": pd.to_numeric(pd.Series(payload["h"]), errors="coerce"),
+                "low": pd.to_numeric(pd.Series(payload["l"]), errors="coerce"),
                 "close": closes,
                 "raw_close": closes,
                 "volume": vols,

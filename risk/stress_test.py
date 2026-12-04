@@ -59,6 +59,8 @@ def run_custom_stress_test(
     accounts_force_sell = 0
     total_shortfall_mn = 0.0
     total_locked_mn = 0.0
+    book_loan_mn = 0.0
+    book_stressed_coll_mn = 0.0
 
     ticker_loan_exp: Dict[str, float] = {}
     ticker_shortfall: Dict[str, float] = {}
@@ -100,6 +102,8 @@ def run_custom_stress_test(
             pos_details.append((tk, mv_mn, stressed_mv, is_targeted))
 
         stressed_ltv = (loan_mn / stressed_coll_mn) if stressed_coll_mn > 1e-6 else 9.99
+        book_loan_mn += loan_mn
+        book_stressed_coll_mn += stressed_coll_mn
         is_called = stressed_ltv >= call_ltv
         is_force_sell = stressed_ltv >= force_sell_ltv
 
@@ -142,7 +146,7 @@ def run_custom_stress_test(
     ]
 
     target_label = target_sector if isinstance(target_sector, str) else ",".join(target_sector)
-    return {
+    result: Dict[str, Any] = {
         "id": scenario_id,
         "name": name,
         "description": description,
@@ -153,8 +157,16 @@ def run_custom_stress_test(
         "accounts_force_sell": int(accounts_force_sell),
         "shortfall_bn_vnd": round(total_shortfall_mn / 1000.0, 2),
         "locked_collateral_bn_vnd": round(total_locked_mn / 1000.0, 2),
+        "stressed_avg_ltv_pct": (
+            round(book_loan_mn / book_stressed_coll_mn * 100.0, 2) if book_stressed_coll_mn > 1e-6 else None
+        ),
         "top_impacted_tickers": top_impacted,
     }
+    if ticker_shocks_pct is not None:
+        # Exposed so the workspace (client engine + POST /api/stress-test) can replay the exact
+        # per-ticker scenario instead of approximating it with the average uniform shock.
+        result["ticker_shocks_pct"] = {str(k): round(float(v), 2) for k, v in sorted(ticker_shocks_pct.items())}
+    return result
 
 
 def _compute_2022_crash_shocks(

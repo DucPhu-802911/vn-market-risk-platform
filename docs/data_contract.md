@@ -11,7 +11,7 @@ Both `scripts/build_dashboard_data.py` (producer) and `web/src/types/market.ts` 
     "total_tickers": 30,
     "date_range": { "start": "2020-01-02", "end": "2025-11-21", "trading_days": 1467 },
     "data_mode": "eod_close_proxy",
-    "data_mode_note": "Computed from real historical EOD adjusted close prices (hnx30_daily_prices.csv, 2020-2025). Liquidity (ADTV/Amihud) uses deterministic proxy estimates until live OHLCV ingestion backfill runs.",
+    "data_mode_note": "Computed from real historical EOD adjusted close prices (hnx30_daily_prices.csv, 2020-01-02 to 2025-11-21). Liquidity (ADTV/Amihud) uses deterministic proxy estimates until live OHLCV ingestion backfill runs.",
     "is_stale": false,
     "weights": {
       "vol_20d": 0.20,
@@ -169,6 +169,7 @@ Both `scripts/build_dashboard_data.py` (producer) and `web/src/types/market.ts` 
         "accounts_force_sell": 28,
         "shortfall_bn_vnd": 4.12,
         "locked_collateral_bn_vnd": 0.0,
+        "stressed_avg_ltv_pct": 50.98,
         "top_impacted_tickers": [
           { "ticker": "SHS", "loan_exposure_bn_vnd": 48.2, "shortfall_bn_vnd": 1.15, "accounts_hit": 34 }
         ]

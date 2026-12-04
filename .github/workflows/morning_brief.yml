@@ -1,13 +1,42 @@
 name: Morning Market Brief Delivery (07:30 ICT)
 
+# Flow (Mon–Fri 07:30 ICT):
+#   1. Rebuild the dashboard bundle + latest brief from the committed hnx30_daily_prices.csv
+#      (advanced nightly by daily_ingest.yml's guarded --merge-live step).
+#   2. Build a static, browsable archive: output_reports/briefs/index.html + YYYY-MM-DD.html for the
+#      last ARCHIVE_DAYS sessions. Past briefs are regenerated deterministically from the CSV (each
+#      session uses data <= t only), so no archive state has to be committed.
+#   3. [SMTP secrets set] e-mail the latest brief. Missing secrets -> logged skip, never a failure.
+#   4. Publish the archive to GitHub Pages.
+#
+# One-time setup:  Settings -> Pages -> Build and deployment -> Source: "GitHub Actions".
+# Optional:        secrets.GEMINI_API_KEY (guarded LLM summary), secrets.SMTP_HOST / SMTP_PORT /
+#                  SMTP_USER / SMTP_PASS / BRIEF_RECIPIENTS (e-mail), vars.PUBLISH_BRIEF_PAGES="false"
+#                  to disable the Pages deploy (e.g. on forks without Pages enabled).
+
 on:
   schedule:
     # 07:30 ICT (00:30 UTC) Monday–Friday
     - cron: "30 0 * * 1-5"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and validate only (no e-mail, no Pages deploy)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
+
+concurrency:
+  group: morning-brief-pages
+  cancel-in-progress: false
+
+env:
+  ARCHIVE_DIR: output_reports/briefs
+  ARCHIVE_DAYS: "60"
+  DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
 
 jobs:
   build-morning-brief:
@@ -39,6 +68,23 @@ jobs:
             python scripts/build_dashboard_data.py
           fi
 
+      - name: Build static brief archive (+ optional e-mail)
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          BRIEF_RECIPIENTS: ${{ secrets.BRIEF_RECIPIENTS }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python brief/build_brief.py --dry-run --archive-dir "$ARCHIVE_DIR" --archive-days "$ARCHIVE_DAYS" --email
+          else
+            # --email logs "skipped_no_smtp_config" when SMTP secrets are absent (exit code unaffected).
+            python brief/build_brief.py --archive-dir "$ARCHIVE_DIR" --archive-days "$ARCHIVE_DAYS" --email
+            touch "$ARCHIVE_DIR/.nojekyll"
+            ls -la "$ARCHIVE_DIR"
+          fi
+
       - name: Upload Latest Morning Brief HTML Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -47,3 +93,24 @@ jobs:
             output_reports/briefs/latest_brief.html
             web/public/data/dashboard_bundle.json
           if-no-files-found: error
+
+      - name: Upload GitHub Pages artifact (brief archive)
+        if: env.DRY_RUN != 'true' && vars.PUBLISH_BRIEF_PAGES != 'false'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: output_reports/briefs
+
+  deploy-pages:
+    needs: build-morning-brief
+    if: github.event.inputs.dry_run != 'true' && vars.PUBLISH_BRIEF_PAGES != 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy brief archive to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

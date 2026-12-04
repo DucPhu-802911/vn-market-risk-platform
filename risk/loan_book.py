@@ -155,6 +155,9 @@ def generate_synthetic_loan_book(
         "avg_ltv_pct": avg_ltv_pct,
         "call_threshold_ltv_pct": round(call_ltv * 100.0, 1),
         "force_sell_threshold_ltv_pct": round(force_sell_ltv * 100.0, 1),
+        # Floor-lock depth per session, from config (the client stress engine mirrors the server formula).
+        "hnx_price_band_pct": round(float(risk_cfg.get("price_bands", {}).get("HNX", 0.10)) * 100.0, 2),
+        "account_sample_size": len(account_sample),
     }
 
     return {

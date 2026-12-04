@@ -23,6 +23,11 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
+      # Optional: https://<vn-market-risk-api>.onrender.com -> STRS view runs live 2,000-account stress
+      # tests via POST /api/stress-test. Empty = same-origin probe, which on this Static Site resolves to
+      # index.html and silently selects the instant client-side engine (no console errors).
+      - key: VITE_API_BASE_URL
+        sync: false
     headers:
       - path: /*
         name: X-Frame-Options

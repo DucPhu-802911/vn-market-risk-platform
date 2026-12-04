@@ -1,10 +1,14 @@
 name: Daily EOD Market Ingestion & Medallion Sync
 
 # Flow (Mon–Fri 16:15 ICT, after Vietnam market close):
-#   1. Fetch current-year EOD OHLCV partition (CafeF -> VNDirect fallback) into data/bronze_ohlcv/.
+#   1. Fetch EOD OHLCV partitions (CafeF -> VNDirect fallback) + benchmark index into data/bronze_ohlcv/,
+#      starting from the calendar year of the CSV's last date so the merge has an overlap window.
 #   2. [DATABRICKS_TOKEN set]  Upload partitions to /Volumes/vnmarket/bronze/raw (pure-requests Files API).
 #   3. [DATABRICKS_JOB_ID set] Trigger the Databricks Medallion job via POST /api/2.1/jobs/run-now.
-#   4. Rebuild web/public/data/dashboard_bundle.json + docs/validation_report.md + latest brief HTML.
+#   4. Guarded merge (ingestion/merge_eod.py via --merge-live): append verified new trading dates onto
+#      hnx30_daily_prices.csv (unit check VND vs kVND, overlap continuity, benchmark + coverage gate;
+#      inconsistent tickers are quarantined; constant corporate-action factors are rescaled). Then rebuild dashboard_bundle.json,
+#      docs/validation_report.md and the latest brief HTML from the (possibly advanced) CSV.
 #   5. [publish enabled]       Commit artifacts back to main ONLY when their content changed
 #                              (ignoring meta.generated_at). The push triggers Render auto-deploy of the
 #                              Static Site (vn-market-risk-workspace) and the FastAPI service, so the
@@ -16,8 +20,8 @@ name: Daily EOD Market Ingestion & Medallion Sync
 #   vars.DATABRICKS_JOB_ID     numeric job id of "vn-market-risk-daily-medallion" (optional)
 #   vars.PUBLISH_ARTIFACTS     "false" disables the scheduled commit-back (default: enabled)
 #
-# NOTE: the bundle is computed from the committed hnx30_daily_prices.csv. Fetched partitions feed the
-# Databricks Bronze layer; they are not merged into that CSV automatically (see docs/architecture.md).
+# NOTE: when only quarantined/incomplete data is fetched the CSV stays byte-identical, so as_of_date
+# simply does not advance that day (see the merge report printed in the "Merge" step log).
 
 on:
   schedule:
@@ -73,10 +77,12 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Fetch latest EOD OHLCV partition
+      - name: Fetch latest EOD OHLCV partitions (+ benchmark index)
         run: |
-          YEAR=$(date -u +%Y)
-          python ingestion/backfill.py --start-year "$YEAR" --end-year "$YEAR" --universe "$UNIVERSE" --cross-check
+          # Start at the year of the last committed date so every partition overlaps the history.
+          START_YEAR=$(python -c "import pandas as pd; print(str(pd.read_csv('hnx30_daily_prices.csv', usecols=['date'])['date'].max())[:4])")
+          END_YEAR=$(date -u +%Y)
+          python ingestion/backfill.py --start-year "$START_YEAR" --end-year "$END_YEAR" --universe "$UNIVERSE" --cross-check
           ls -la data/bronze_ohlcv || true
 
       - name: Upload to Databricks Unity Catalog Volume
@@ -95,8 +101,17 @@ jobs:
           if [ "${{ github.event.inputs.wait_for_databricks }}" = "true" ]; then WAIT_FLAG="--wait"; fi
           python ingestion/trigger_databricks_job.py --job-id "$DATABRICKS_JOB_ID" $WAIT_FLAG
 
-      - name: Rebuild static dashboard bundle & validation report
-        run: python scripts/build_dashboard_data.py
+      - name: Merge verified live EOD + rebuild dashboard bundle & validation report
+        run: |
+          if [ "$UNIVERSE" = "hnx30" ]; then
+            # --allow-ca-rescale: a ticker whose source re-adjusted its whole history by one constant
+            # corporate-action factor (dividend / bonus / split) is spliced on the CSV's basis (returns
+            # exact); unit mismatches and inconsistent ratios are still quarantined.
+            python scripts/build_dashboard_data.py --merge-live --allow-ca-rescale --bronze-dir data/bronze_ohlcv
+          else
+            # VN30 partitions feed Databricks only; the HNX30 history CSV must not receive them.
+            python scripts/build_dashboard_data.py
+          fi
 
       - name: Commit refreshed artifacts (auto-redeploys Render)
         if: >-
@@ -113,6 +128,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           echo "$CHANGED" | xargs git add --
-          git commit -m "chore(data): refresh dashboard bundle & validation report ($(date -u +%Y-%m-%d))"
+          AS_OF=$(python -c "import json; print(json.load(open('web/public/data/dashboard_bundle.json', encoding='utf-8'))['meta']['as_of_date'])")
+          git commit -m "chore(data): refresh EOD prices & dashboard bundle (as_of ${AS_OF})"
           git pull --rebase origin main
           git push origin HEAD:main

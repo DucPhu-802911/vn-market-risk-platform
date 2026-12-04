@@ -3,9 +3,14 @@ from __future__ import annotations
 
 import argparse
 from datetime import timedelta
+from email.message import EmailMessage
+import json
+import os
 from pathlib import Path
+import re
+import smtplib
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 import jinja2
 import pandas as pd
@@ -31,6 +36,126 @@ def _render_brief_html(brief_dict: Dict[str, Any], is_stale: bool, data_mode: st
         is_stale=is_stale,
         data_mode=data_mode,
     )
+
+
+ARCHIVE_MANIFEST = "archive_manifest.json"
+_DATED_PAGE = re.compile(r"^\d{4}-\d{2}-\d{2}\.html$")
+_ARCHIVE_NAV = (
+    '<div style="max-width:760px;margin:0 auto 10px;font:12px -apple-system,Segoe UI,Arial,sans-serif">'
+    '<a href="index.html" style="color:#9aa1ad;text-decoration:none">&larr; Brief archive</a></div>'
+)
+
+
+def _archive_entry(brief: Dict[str, Any]) -> Dict[str, Any]:
+    idx = brief.get("indices_summary") or [{}]
+    breadth = brief.get("breadth") or {}
+    return {
+        "date": brief["date"],
+        "headline": brief.get("headline", ""),
+        "status": brief.get("status", "FRESH"),
+        "index_close": idx[0].get("close"),
+        "index_change_pct": float(idx[0].get("change_pct") or 0.0),
+        "advances": int(breadth.get("advances", 0)),
+        "declines": int(breadth.get("declines", 0)),
+        "alerts": len(brief.get("risk_alerts") or []),
+    }
+
+
+def _with_archive_nav(html: str) -> str:
+    """Add a back-link to the archive index right after <body> (the e-mail/latest copy stays clean)."""
+    return re.sub(r"(<body[^>]*>)", lambda m: m.group(1) + _ARCHIVE_NAV, html, count=1)
+
+
+def plan_brief_archive(briefs: List[Dict[str, Any]], archive_dir: Path | str) -> List[Path]:
+    """Paths `write_brief_archive` would write (used by --dry-run)."""
+    root = Path(archive_dir)
+    files = [root / f"{b['date']}.html" for b in briefs]
+    return files + [root / "latest_brief.html", root / "index.html", root / ARCHIVE_MANIFEST]
+
+
+def write_brief_archive(
+    briefs: List[Dict[str, Any]],
+    archive_dir: Path | str,
+    data_mode: str = "eod_close_proxy",
+) -> Dict[str, Any]:
+    """Write `YYYY-MM-DD.html` per brief + `latest_brief.html` + a browsable `index.html`.
+
+    The archive is incremental: a JSON manifest remembers earlier sessions, so re-running on a new day
+    adds rows without needing old pages to be regenerated. Entries whose page is missing are pruned.
+    Re-running for the same dates is idempotent (byte-identical output).
+    """
+    root = Path(archive_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    manifest_path = root / ARCHIVE_MANIFEST
+    manifest: Dict[str, Dict[str, Any]] = {}
+    if manifest_path.exists():
+        try:
+            manifest = {e["date"]: e for e in json.loads(manifest_path.read_text(encoding="utf-8"))["entries"]}
+        except (ValueError, KeyError, TypeError):
+            manifest = {}
+
+    for b in briefs:
+        (root / f"{b['date']}.html").write_text(_with_archive_nav(b["html"]), encoding="utf-8")
+        manifest[b["date"]] = _archive_entry(b)
+
+    entries = sorted(
+        (e for d, e in manifest.items() if (root / f"{d}.html").exists()),
+        key=lambda e: e["date"],
+        reverse=True,
+    )
+    if briefs:
+        latest = max(briefs, key=lambda b: b["date"])
+        if not entries or latest["date"] >= entries[0]["date"]:
+            (root / "latest_brief.html").write_text(latest["html"], encoding="utf-8")
+
+    env = jinja2.Environment(
+        loader=jinja2.FileSystemLoader(str(TEMPLATE_DIR)),
+        autoescape=jinja2.select_autoescape(["html", "xml", "j2"]),
+    )
+    index_html = env.get_template("brief_archive_index.html.j2").render(
+        entries=entries,
+        latest_date=entries[0]["date"] if entries else "—",
+        data_mode=data_mode,
+    )
+    (root / "index.html").write_text(index_html, encoding="utf-8")
+    manifest_path.write_text(json.dumps({"entries": entries}, indent=2, ensure_ascii=False), encoding="utf-8")
+    return {"dir": str(root), "pages": len(entries), "latest": entries[0]["date"] if entries else None}
+
+
+SMTP_REQUIRED_ENV = ("SMTP_HOST", "SMTP_USER", "SMTP_PASS", "BRIEF_RECIPIENTS")
+
+
+def send_brief_email(
+    brief: Dict[str, Any],
+    env: Optional[Mapping[str, str]] = None,
+    dry_run: bool = False,
+) -> str:
+    """E-mail the brief when SMTP secrets are configured. Never raises on missing config.
+
+    Returns one of: "dry_run", "skipped_no_smtp_config", "sent".
+    """
+    env = os.environ if env is None else env
+    missing = [k for k in SMTP_REQUIRED_ENV if not str(env.get(k, "")).strip()]
+    if dry_run:
+        return "dry_run"
+    if missing:
+        return "skipped_no_smtp_config"
+
+    recipients = [r.strip() for r in str(env["BRIEF_RECIPIENTS"]).split(",") if r.strip()]
+    msg = EmailMessage()
+    msg["Subject"] = f"[VN Morning Brief] {brief['date']} — {brief.get('headline', '')}"
+    msg["From"] = str(env.get("BRIEF_SENDER") or env["SMTP_USER"])
+    msg["To"] = ", ".join(recipients)
+    summary = (brief.get("guarded_summary") or {}).get("text") or brief.get("headline", "")
+    msg.set_content(summary)
+    msg.add_alternative(brief["html"], subtype="html")
+
+    port = int(str(env.get("SMTP_PORT") or 587))
+    with smtplib.SMTP(str(env["SMTP_HOST"]), port, timeout=30) as smtp:
+        smtp.starttls()
+        smtp.login(str(env["SMTP_USER"]), str(env["SMTP_PASS"]))
+        smtp.send_message(msg)
+    return "sent"
 
 
 def build_morning_briefs(
@@ -200,6 +325,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--num-days", type=int, default=1)
     parser.add_argument("--use-llm", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--archive-dir",
+        default=None,
+        help="Also write a static archive (index.html + YYYY-MM-DD.html) here, e.g. output_reports/briefs.",
+    )
+    parser.add_argument(
+        "--archive-days",
+        type=int,
+        default=20,
+        help="Trading sessions to (re)generate into the archive; history is rebuilt deterministically.",
+    )
+    parser.add_argument(
+        "--email",
+        action="store_true",
+        help="E-mail the latest brief if SMTP_HOST/SMTP_USER/SMTP_PASS/BRIEF_RECIPIENTS are set (else skip).",
+    )
     args = parser.parse_args(argv)
 
     risk_cfg = load_risk_config()
@@ -220,7 +361,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         scored,
         clean,
         benchmark_col=benchmark,
-        num_days=args.num_days,
+        num_days=max(args.num_days, args.archive_days if args.archive_dir else 0),
         data_mode=data_mode,
         use_llm=args.use_llm,
         alerts_cfg=alerts_cfg,
@@ -239,14 +380,29 @@ def main(argv: Optional[List[str]] = None) -> int:
         f"checked={len(guard['checked_numbers'])} rejected={len(guard['rejected_numbers'])} "
         f"html_chars={len(latest['html'])}"
     )
+    exit_code = 0 if guard["guard_passed"] else 2
     if args.dry_run:
         print(f"[build_brief] DRY RUN — would write {args.output}")
-        return 0 if guard["guard_passed"] else 2
+        if args.archive_dir:
+            planned = plan_brief_archive(briefs, args.archive_dir)
+            print(f"[build_brief] DRY RUN — would write {len(planned)} archive files to {args.archive_dir}")
+        if args.email:
+            print(f"[build_brief] e-mail: {send_brief_email(latest, dry_run=True)}")
+        return exit_code
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(latest["html"], encoding="utf-8")
     print(f"[build_brief] Wrote {out}")
-    return 0 if guard["guard_passed"] else 2
+    if args.archive_dir:
+        info = write_brief_archive(briefs, args.archive_dir, data_mode=data_mode)
+        print(f"[build_brief] Archive: {info['pages']} page(s), latest={info['latest']} -> {info['dir']}/index.html")
+    if args.email:
+        try:
+            status = send_brief_email(latest)
+        except (OSError, smtplib.SMTPException) as exc:  # delivery failure must not lose the archive
+            status = f"failed ({type(exc).__name__}: {str(exc)[:120]})"
+        print(f"[build_brief] e-mail: {status}")
+    return exit_code
 
 
 if __name__ == "__main__":

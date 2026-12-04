@@ -7,7 +7,7 @@ flowchart LR
     subgraph Sources["Vietnam EOD Market Feeds"]
         CF["CafeF AJAX API\n(Primary)"]
         VD["VNDirect dchart API\n(Fallback + Cross-Check)"]
-        CSV["hnx30_daily_prices.csv\n(Offline Real History 2020-2025)"]
+        CSV["hnx30_daily_prices.csv\n(Real History 2020 + guarded live merge)"]
     end
 
     subgraph Ingest["Ingestion & Orchestration"]

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Morning Market Brief Archive — VN Market Risk Platform</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #eef0f4; color: #131722; font: 13px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; }
+    .bar { background: #131722; color: #e6e9ef; padding: 10px 20px; display: flex; align-items: baseline; gap: 12px; }
+    .bar .code { font: 700 11px 'SFMono-Regular', Consolas, monospace; background: #2a2e39; padding: 2px 6px; border-radius: 2px; letter-spacing: .04em; }
+    .bar h1 { font-size: 14px; font-weight: 600; margin: 0; }
+    .bar .meta { margin-left: auto; font-size: 11px; color: #9aa1ad; }
+    main { max-width: 980px; margin: 16px auto; padding: 0 16px; }
+    .panel { background: #fff; border: 1px solid #d8dde6; }
+    .panel-h { display: flex; justify-content: space-between; align-items: center; padding: 7px 12px; border-bottom: 1px solid #d8dde6; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: #4a5160; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 6px 12px; border-bottom: 1px solid #edf0f4; text-align: left; white-space: nowrap; }
+    th { font-size: 10.5px; color: #6b7280; font-weight: 600; text-transform: uppercase; background: #f7f8fa; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; font-family: 'SFMono-Regular', Consolas, monospace; }
+    td.headline { white-space: normal; color: #4a5160; }
+    tr:hover td { background: #f7f8fa; }
+    a { color: #131722; font-weight: 600; text-decoration: none; font-variant-numeric: tabular-nums; }
+    a:hover { text-decoration: underline; }
+    .pos { color: #0d9452; } .neg { color: #d9383a; }
+    .pill { display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 6px; border: 1px solid #d8dde6; color: #4a5160; }
+    .note { font-size: 11px; color: #6b7280; margin: 10px 2px; }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <span class="code">BRF</span>
+    <h1>Morning Market Brief — Daily Archive</h1>
+    <span class="meta">{{ entries|length }} sessions · latest {{ latest_date }} · data_mode: {{ data_mode }}</span>
+  </div>
+  <main>
+    <div class="panel">
+      <div class="panel-h"><span>Published 07:30 ICT briefs</span><a href="latest_brief.html">Latest &rarr;</a></div>
+      <table>
+        <thead>
+          <tr>
+            <th>Session</th>
+            <th class="num">HNX-Index</th>
+            <th class="num">1D %</th>
+            <th class="num">Adv / Dec</th>
+            <th class="num">Alerts</th>
+            <th>Headline</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for e in entries %}
+          <tr>
+            <td><a href="{{ e.date }}.html">{{ e.date }}</a></td>
+            <td class="num">{{ '%.2f'|format(e.index_close) if e.index_close is not none else '—' }}</td>
+            <td class="num {{ 'pos' if e.index_change_pct > 0 else ('neg' if e.index_change_pct < 0 else '') }}">{{ '%+.2f'|format(e.index_change_pct) }}%</td>
+            <td class="num">{{ e.advances }} / {{ e.declines }}</td>
+            <td class="num">{{ e.alerts }}</td>
+            <td class="headline">{{ e.headline }}</td>
+            <td><span class="pill">{{ e.status }}</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Every figure is computed from real historical EOD closes (hnx30_daily_prices.csv) with zero look-ahead: the brief for session <em>t</em> uses data &le; <em>t</em> only. Liquidity figures are proxies while data_mode = eod_close_proxy.</p>
+  </main>
+</body>
+</html>

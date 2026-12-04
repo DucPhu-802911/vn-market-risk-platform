@@ -137,6 +137,24 @@ def json_safe(value: Any) -> Any:
     return value
 
 
+def maybe_merge_live(
+    csv_path: Path | str = PROJECT_ROOT / "hnx30_daily_prices.csv",
+    bronze_dir: Path | str = PROJECT_ROOT / "data" / "bronze_ohlcv",
+    dry_run: bool = False,
+    allow_ca_rescale: bool = False,
+) -> Any:
+    """Append verified live Bronze closes to the history CSV (no-op when no partitions/new dates).
+
+    The CSV is only rewritten when at least one new trading date passes every guardrail in
+    `ingestion/merge_eod.py` (unit check, overlap continuity, benchmark + coverage gate).
+    """
+    from ingestion.merge_eod import format_report, merge_live_into_csv
+
+    report = merge_live_into_csv(csv_path, bronze_dir, dry_run=dry_run, allow_ca_rescale=allow_ca_rescale)
+    print(format_report(report))
+    return report
+
+
 def build_dashboard_bundle(
     csv_path: Path | str = PROJECT_ROOT / "hnx30_daily_prices.csv",
     bundle_output: Path | str = PROJECT_ROOT / "web" / "public" / "data" / "dashboard_bundle.json",
@@ -387,7 +405,8 @@ def build_dashboard_bundle(
             "date_range": date_range,
             "data_mode": data_mode,
             "data_mode_note": (
-                "Computed from real historical EOD adjusted close prices (hnx30_daily_prices.csv, 2020-2025). "
+                "Computed from real historical EOD adjusted close prices "
+                f"(hnx30_daily_prices.csv, {date_range['start']} to {date_range['end']}). "
                 "Liquidity (ADTV/Amihud) uses deterministic causal proxy estimates until live OHLCV ingestion backfill runs."
             ),
             "is_stale": False,
@@ -435,5 +454,23 @@ if __name__ == "__main__":
         default=os.getenv("BRIEF_USE_LLM", "").strip().lower() in {"1", "true", "yes"},
         help="Request a Gemini summary (needs GEMINI_API_KEY); numeric guard falls back to template on any mismatch.",
     )
+    parser.add_argument(
+        "--merge-live",
+        action="store_true",
+        help="First append verified live EOD closes from --bronze-dir onto hnx30_daily_prices.csv "
+        "(ingestion/merge_eod.py guardrails; CSV untouched unless a new date qualifies).",
+    )
+    parser.add_argument("--bronze-dir", default=str(PROJECT_ROOT / "data" / "bronze_ohlcv"))
+    parser.add_argument(
+        "--allow-ca-rescale",
+        action="store_true",
+        help="With --merge-live: splice tickers whose overlap ratio is a constant corporate-action factor.",
+    )
     cli_args = parser.parse_args()
+    if cli_args.merge_live:
+        maybe_merge_live(
+            PROJECT_ROOT / "hnx30_daily_prices.csv",
+            cli_args.bronze_dir,
+            allow_ca_rescale=cli_args.allow_ca_rescale,
+        )
     build_dashboard_bundle(use_llm=cli_args.use_llm)

@@ -24,12 +24,17 @@ def run_backfill(
     universe: str = "hnx30",
     output_dir: Path | str = "data/bronze_ohlcv",
     cross_check: bool = False,
+    include_benchmark: bool = True,
 ) -> Path:
     """Backfill daily OHLCV chunked by calendar year and write Parquet/CSV partitions."""
     universe_cfg = load_universe_config()
     tickers = [str(item["ticker"]) for item in universe_cfg.get(universe.lower(), [])]
     if not tickers:
         raise ValueError(f"No tickers configured for universe '{universe}'")
+
+    benchmark = (
+        str(universe_cfg.get("benchmark_index", "HNXINDEX")) if universe.lower() == "hnx30" else "VNINDEX"
+    )
 
     out_path = Path(output_dir)
     out_path.mkdir(parents=True, exist_ok=True)
@@ -46,6 +51,13 @@ def run_backfill(
             dq_rows.extend(dq_t)
             if not df_t.empty:
                 year_frames.append(df_t)
+
+        # The benchmark column is required by ingestion/merge_eod.py before any new date is appended.
+        if include_benchmark:
+            df_b, dq_b = client.fetch_benchmark(benchmark, start_dt, end_dt, cross_check=cross_check)
+            dq_rows.extend(dq_b)
+            if not df_b.empty:
+                year_frames.append(df_b)
 
         if year_frames:
             year_df = pd.concat(year_frames, ignore_index=True).sort_values(["date", "ticker"])
@@ -66,6 +78,7 @@ def main() -> None:
     parser.add_argument("--universe", type=str, default="hnx30", choices=["hnx30", "vn30"])
     parser.add_argument("--output-dir", type=str, default="data/bronze_ohlcv")
     parser.add_argument("--cross-check", action="store_true")
+    parser.add_argument("--no-benchmark", action="store_true", help="Skip fetching the benchmark index.")
     args = parser.parse_args()
     run_backfill(
         start_year=args.start_year,
@@ -73,6 +86,7 @@ def main() -> None:
         universe=args.universe,
         output_dir=args.output_dir,
         cross_check=args.cross_check,
+        include_benchmark=not args.no_benchmark,
     )
 
 

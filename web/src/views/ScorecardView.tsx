@@ -209,23 +209,26 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
       },
       {
         accessorKey: 'reasons',
-        header: 'Primary Risk Drivers',
+        header: 'Top Risk Driver',
         enableSorting: false,
         cell: (info) => {
           const reasons = info.getValue<string[]>();
+          // Lead driver only, so all 16 columns fit a 1440px desk without horizontal scroll;
+          // the full driver list stays one hover away.
           return (
             <span
               style={{
                 fontSize: 10.5,
                 color: 'var(--text-secondary)',
-                maxWidth: 260,
+                maxWidth: 170,
                 display: 'inline-block',
+                verticalAlign: 'bottom',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
               }}
               title={reasons.join(' | ')}
             >
-              {reasons.slice(0, 2).join(' · ') || '—'}
+              {reasons[0] || '—'}
             </span>
           );
         },
@@ -460,7 +463,7 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
 
       <div className="panel panel-fill">
         <div className="panel-body">
-          <table className="k-table k-table-pinned">
+          <table className="k-table k-table-pinned k-table-dense">
             <thead>
               {table.getHeaderGroups().map((hg) => (
                 <tr key={hg.id}>

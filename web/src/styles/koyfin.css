@@ -717,6 +717,26 @@ select {
   color: var(--text-secondary);
 }
 
+.view-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Neutral engine indicator (no semantic colour: colour is reserved for numbers & tiers) */
+.engine-badge {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 2px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .view-subtitle {
   font-size: 11px;
   color: var(--text-muted);
@@ -1055,6 +1075,44 @@ select {
   color: var(--text-primary);
   white-space: nowrap;
   vertical-align: middle;
+}
+
+/* Label cells (scenario / index names) wrap instead of pushing numeric columns out of a narrow panel. */
+.k-table tbody td.cell-wrap {
+  white-space: normal;
+  min-width: 96px;
+}
+
+/* Wide Perspective-style grids (16-col Scorecard): tighter gutters so every column fits at 1440px. */
+.k-table-dense thead th,
+.k-table-dense tbody td {
+  padding-left: 5px;
+  padding-right: 5px;
+}
+
+.k-table-dense .ticker-sub {
+  max-width: 132px;
+}
+
+/* Grid panels shrink to ~300px in Compact / Broker presets: tighten table gutters there too. */
+.react-grid-item .panel-body {
+  container-type: inline-size;
+}
+
+@container (max-width: 420px) {
+  .k-table thead th,
+  .k-table tbody td {
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+
+  .k-table thead th {
+    white-space: normal;
+  }
+
+  .k-table tbody td.cell-wrap {
+    min-width: 72px;
+  }
 }
 
 .ticker-sym {

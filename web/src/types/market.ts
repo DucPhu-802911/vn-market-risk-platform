@@ -157,6 +157,9 @@ export interface BookSummary {
   avg_ltv_pct: number;
   call_threshold_ltv_pct: number;
   force_sell_threshold_ltv_pct: number;
+  /** HNX daily price band in % (config/risk_weights.yml); absent in older bundles. */
+  hnx_price_band_pct?: number;
+  account_sample_size?: number;
 }
 
 export interface TopImpactedTicker {
@@ -177,7 +180,11 @@ export interface StressScenario {
   accounts_force_sell: number;
   shortfall_bn_vnd: number;
   locked_collateral_bn_vnd: number;
+  /** Book-level loan / stressed collateral (server engine; absent in older bundles). */
+  stressed_avg_ltv_pct?: number | null;
   top_impacted_tickers: TopImpactedTicker[];
+  /** Per-ticker shock overrides in % (historical replays such as the 2022 crash). */
+  ticker_shocks_pct?: Record<string, number> | null;
 }
 
 export interface LoanBookTicker {

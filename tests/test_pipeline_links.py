@@ -88,6 +88,7 @@ class _RecordingSession:
         "ingestion/backfill.py",
         "ingestion/upload_to_volume.py",
         "ingestion/trigger_databricks_job.py",
+        "ingestion/merge_eod.py",
         "brief/build_brief.py",
         "scripts/build_dashboard_data.py",
         "databricks/bronze_ingest.py",

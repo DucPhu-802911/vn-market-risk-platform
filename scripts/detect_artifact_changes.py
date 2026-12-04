@@ -16,6 +16,7 @@ from typing import Any, List, Optional, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_ARTIFACTS = [
+    "hnx30_daily_prices.csv",  # advances only when ingestion/merge_eod.py appended verified live dates
     "web/public/data/dashboard_bundle.json",
     "docs/validation_report.md",
     "output_reports/briefs/latest_brief.html",

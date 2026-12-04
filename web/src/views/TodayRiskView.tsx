@@ -337,7 +337,7 @@ export const TodayRiskView: React.FC<TodayRiskViewProps> = ({
                           style={{ cursor: hasSeries ? 'pointer' : 'not-allowed' }}
                         />
                       </td>
-                      <td>
+                      <td className="cell-wrap">
                         <div style={{ fontWeight: 600 }}>{idx.name}</div>
                         <div className="mono" style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>
                           {idx.code}
@@ -494,7 +494,7 @@ export const TodayRiskView: React.FC<TodayRiskViewProps> = ({
                   onClick={() => onFilterSectorInScorecard(sec.sector)}
                   title={`Filter Risk Scorecard by ${sec.sector}`}
                 >
-                  <td>
+                  <td className="cell-wrap">
                     <span style={{ fontWeight: 600 }}>{sec.sector}</span>
                     <span
                       className="mono"
@@ -693,7 +693,7 @@ export const TodayRiskView: React.FC<TodayRiskViewProps> = ({
                     className="clickable"
                     onClick={() => onNavigateFn('STRS')}
                   >
-                    <td>
+                    <td className="cell-wrap">
                       <div style={{ fontWeight: 600 }}>{sc.name}</div>
                       <div className="mono" style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>
                         Shock {sc.shock_pct}% · Lock {sc.floor_lock_days}d · {sc.target_sector}

@@ -10,13 +10,13 @@ import json
 import os
 from pathlib import Path
 import sys
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:  # `uvicorn api.main:app` from any CWD
@@ -52,6 +52,23 @@ class StressTestRequest(BaseModel):
     target_sector: str = Field("ALL", description="'ALL' or comma-separated ICB sectors.")
     call_ltv: float = Field(0.70, gt=0.10, lt=1.0, description="Margin call LTV threshold (0.0-1.0).")
     force_sell_ltv: float = Field(0.85, gt=0.20, le=1.0, description="Force-sell LTV threshold (0.0-1.0).")
+    ticker_shocks_pct: Optional[Dict[str, float]] = Field(
+        None,
+        description="Optional per-ticker shock overrides in percent (e.g. the 2022 crash replay); "
+        "tickers not listed fall back to shock_pct.",
+    )
+
+    @field_validator("ticker_shocks_pct")
+    @classmethod
+    def _shocks_in_range(cls, v: Optional[Dict[str, float]]) -> Optional[Dict[str, float]]:
+        if v is None:
+            return v
+        if len(v) > 500:
+            raise ValueError("ticker_shocks_pct supports at most 500 tickers.")
+        for tk, shock in v.items():
+            if not -80.0 <= float(shock) <= 0.0:
+                raise ValueError(f"ticker_shocks_pct[{tk}] must be within [-80, 0].")
+        return v
 
 
 @lru_cache(maxsize=1)
@@ -124,10 +141,24 @@ def run_stress_test_endpoint(req: StressTestRequest) -> Dict[str, Any]:
         target_sector=req.target_sector,
         call_ltv=req.call_ltv,
         force_sell_ltv=req.force_sell_ltv,
+        ticker_shocks_pct=req.ticker_shocks_pct,
         scenario_id="live_api_custom",
         name=f"Live Shock {req.shock_pct:.1f}% ({req.target_sector})",
         description="Live parameterized margin stress simulation executed over all 2,000 synthetic accounts.",
         hnx_band=hnx_band,
+    )
+
+
+@app.get("/api-runtime.json", include_in_schema=False)
+def api_runtime_manifest() -> JSONResponse:
+    """Overrides the static `web/public/api-runtime.json` (same_origin_api=false) when FastAPI hosts the SPA.
+
+    The browser only probes `/api/health` when this says true, so static hosts never log a 404.
+    Registered before `_mount_spa`, so it wins over the dist file served by the catch-all route.
+    """
+    return JSONResponse(
+        content={"same_origin_api": True},
+        headers={"Cache-Control": "no-store"},
     )
 
 

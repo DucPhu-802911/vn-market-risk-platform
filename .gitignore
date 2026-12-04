@@ -23,6 +23,11 @@ data/bronze_ohlcv/
 .databricks/
 output_reports/ai_cache/
 output_reports/briefs/*.tmp
+# Static brief archive (regenerated deterministically from the CSV and published to GitHub Pages)
+output_reports/briefs/20*.html
+output_reports/briefs/index.html
+output_reports/briefs/archive_manifest.json
+output_reports/briefs/.nojekyll
 
 # Frontend build & dependencies
 web/node_modules/
