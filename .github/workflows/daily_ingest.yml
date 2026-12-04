@@ -1,0 +1,41 @@
+name: Daily EOD Market Ingestion & Medallion Sync
+
+on:
+  schedule:
+    # 16:15 ICT (09:15 UTC) Monday–Friday after Vietnam market close
+    - cron: "15 9 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      universe:
+        description: "Universe to backfill (hnx30 or vn30)"
+        required: false
+        default: "hnx30"
+
+jobs:
+  eod-ingest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Fetch latest EOD OHLCV partition
+        run: |
+          python ingestion/backfill.py --start-year $(date +%Y) --end-year $(date +%Y) --universe ${{ github.event.inputs.universe || 'hnx30' }} --cross-check
+
+      - name: Upload to Databricks Unity Catalog Volume (if token configured)
+        if: env.DATABRICKS_TOKEN != ''
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST || 'https://<your-workspace>.cloud.databricks.com' }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: python ingestion/upload_to_volume.py --local-dir data/bronze_ohlcv --volume-path /Volumes/vnmarket/bronze/raw
+
+      - name: Rebuild static dashboard bundle & validation report
+        run: python scripts/build_dashboard_data.py

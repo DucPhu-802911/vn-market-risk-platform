@@ -1,0 +1,73 @@
+# Risk Scoring Model & Stress Test Configuration
+# Zero hardcoded risk weights in Python: all modules load from this file.
+
+weights:
+  vol_20d: 0.20
+  adtv_20d_inv: 0.25
+  amihud_20d: 0.15
+  floor_streak: 0.20
+  max_drawdown_250d: 0.10
+  beta_120d: 0.10
+
+# Margin tier thresholds (evaluated top-to-bottom; Tier E also triggers on low ADTV)
+margin_tiers:
+  A:
+    max_score: 40.0
+    margin_ratio: 50
+    label: "Low Risk"
+  B:
+    max_score: 60.0
+    margin_ratio: 40
+    label: "Moderate"
+  C:
+    max_score: 75.0
+    margin_ratio: 30
+    label: "Elevated"
+  D:
+    max_score: 85.0
+    margin_ratio: 20
+    label: "High Risk"
+  E:
+    max_score: 100.0
+    margin_ratio: 0
+    label: "Restricted / No Margin"
+
+# Automatic downgrade to Tier E (0% margin) when 20D ADTV falls below this floor (bn VND)
+min_adtv_eligible_bn_vnd: 2.5
+
+# Official Vietnam stock exchange daily price bands
+price_bands:
+  HOSE: 0.07
+  HNX: 0.10
+  UPCoM: 0.15
+
+# Floor/ceiling detection tolerance relative to exchange price band
+# (e.g., HNX 10% band -> <= -9.5% counts as floor close to account for tick rounding)
+band_detection_tolerance: 0.005
+
+# Data-quality quarantine threshold (excess above exchange band without corporate action)
+dq_band_breach_buffer: 0.005
+
+# Liquidity liquidation horizon assumptions (for days_to_liquidate)
+liquidation:
+  benchmark_position_bn_vnd: 5.0
+  max_daily_volume_participation: 0.20
+
+# Synthetic Margin Loan Book & Stress Test parameters
+stress_test:
+  seed: 42
+  num_accounts: 2000
+  min_stocks_per_account: 1
+  max_stocks_per_account: 5
+  call_ltv: 0.70
+  force_sell_ltv: 0.85
+  account_sample_size: 250
+
+# Walk-Forward Validation parameters
+validation:
+  horizon_days: 20
+  bad_event_drawdown_threshold: -0.30
+  bad_event_floor_streak_days: 3
+  top_k_pct: 10
+  transaction_cost_bps: 25
+  min_history_days: 120

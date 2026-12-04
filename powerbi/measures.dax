@@ -1,0 +1,459 @@
+// =============================================================================
+// vn-market-risk-platform — Power BI Analyst Kit (Phase 5.3) — DAX measures
+//
+// Paste this whole file into Power BI Desktop > DAX query view and press Run.
+// Each `MEASURE` line shows an "Update model: Add new measure" CodeLens; use
+// "Update model with changes" to add them all to the '_Measures' table at once.
+// The EVALUATE blocks at the bottom are a smoke test against your live data.
+//
+// Model expected (built by powerbi/power_query_supabase.m):
+//   DimDate[Date]          1 ─* FactRiskScorecard[as_of_date]   (mark DimDate as Date table)
+//   DimDate[Date]          1 ─* FactRiskAlerts[alert_date]
+//   DimTicker[ticker]      1 ─* FactRiskScorecard[ticker], FactRiskAlerts[ticker]
+//   DimTier[risk_tier]     1 ─* FactRiskScorecard[risk_tier]
+//   ValidationSummary / ValidationMonthly / ValidationMethodology /
+//   StressScenarios / StressBook / BundleMeta  -> disconnected (no relationships)
+//
+// INVARIANTS (mirrors CLAUDE.md):
+//   * Zero look-ahead: every point-in-time measure resolves an [As-Of Date] t as the
+//     latest scored session <= the last date in filter context and only reads rows
+//     with as_of_date <= t. Nothing here ever reads a row dated after t.
+//   * Zero hardcoded weights: no factor weights, tier thresholds or margin ratios
+//     appear below; they are already applied upstream from config/risk_weights.yml.
+//     The only constants are statistical conventions (ES alpha, look-back window),
+//     declared as named VARs at the top of each measure so they are easy to audit.
+//   * Honest numbers: everything is computed from the synced Gold rows / bundle.
+//     Surface [Data Mode Banner] on every page while data_mode = "eod_close_proxy".
+// =============================================================================
+
+DEFINE
+
+    // -------------------------------------------------------------------------
+    // 0. Point-in-time anchor
+    // -------------------------------------------------------------------------
+
+    // Latest scored session on or before the last date in context (t). Tier filters
+    // are removed so a tier slicer can never shift the as-of date for the universe.
+    MEASURE '_Measures'[As-Of Date] =
+        VAR _t = MAX ( DimDate[Date] )
+        RETURN
+            CALCULATE (
+                MAX ( FactRiskScorecard[as_of_date] ),
+                REMOVEFILTERS ( DimDate ),
+                REMOVEFILTERS ( DimTier ),
+                REMOVEFILTERS ( FactRiskScorecard[risk_tier] ),
+                FactRiskScorecard[as_of_date] <= _t
+            )
+
+    MEASURE '_Measures'[Tickers Scored] =
+        VAR _asOf = [As-Of Date]
+        RETURN
+            CALCULATE (
+                DISTINCTCOUNT ( FactRiskScorecard[ticker] ),
+                REMOVEFILTERS ( DimDate ),
+                FactRiskScorecard[as_of_date] = _asOf
+            )
+
+    // -------------------------------------------------------------------------
+    // 1. Risk Score (0–100)
+    // -------------------------------------------------------------------------
+
+    // Per ticker: that ticker's score at t. Across tickers/sectors: simple average.
+    MEASURE '_Measures'[Risk Score] =
+        VAR _asOf = [As-Of Date]
+        RETURN
+            CALCULATE (
+                AVERAGE ( FactRiskScorecard[risk_score] ),
+                REMOVEFILTERS ( DimDate ),
+                FactRiskScorecard[as_of_date] = _asOf
+            )
+
+    MEASURE '_Measures'[Risk Score 5D Change] =
+        VAR _asOf = [As-Of Date]
+        RETURN
+            CALCULATE (
+                AVERAGE ( FactRiskScorecard[score_change_5d] ),
+                REMOVEFILTERS ( DimDate ),
+                FactRiskScorecard[as_of_date] = _asOf
+            )
+
+    MEASURE '_Measures'[Max Risk Score] =
+        VAR _asOf = [As-Of Date]
+        RETURN
+            CALCULATE (
+                MAX ( FactRiskScorecard[risk_score] ),
+                REMOVEFILTERS ( DimDate ),
+                FactRiskScorecard[as_of_date] = _asOf
+            )
+
+    // -------------------------------------------------------------------------
+    // 2. Tier Distribution (A–E)
+    // -------------------------------------------------------------------------
+
+    MEASURE '_Measures'[Tier Count] =
+        VAR _asOf = [As-Of Date]
+        RETURN
+            CALCULATE (
+                COUNTROWS ( FactRiskScorecard ),
+                REMOVEFILTERS ( DimDate ),
+                FactRiskScorecard[as_of_date] = _asOf
+            ) + 0
+
+    // Share of the (otherwise-filtered) universe in the tier(s) in context at t.
+    MEASURE '_Measures'[Tier Distribution %] =
+        VAR _asOf = [As-Of Date]
+        VAR _inTier =
+            CALCULATE (
+                COUNTROWS ( FactRiskScorecard ),
+                REMOVEFILTERS ( DimDate ),
+                FactRiskScorecard[as_of_date] = _asOf
+            )
+        VAR _universe =
+            CALCULATE (
+                COUNTROWS ( FactRiskScorecard ),
+                REMOVEFILTERS ( DimDate ),
+                REMOVEFILTERS ( DimTier ),
+                REMOVEFILTERS ( FactRiskScorecard[risk_tier] ),
+                FactRiskScorecard[as_of_date] = _asOf
+            )
+        RETURN
+            DIVIDE ( _inTier, _universe, 0 )
+
+    // Tiers D and E are the platform's high-risk / restricted buckets.
+    MEASURE '_Measures'[High-Risk Share (Tier D+E) %] =
+        CALCULATE (
+            [Tier Distribution %],
+            KEEPFILTERS ( FactRiskScorecard[risk_tier] IN { "D", "E" } )
+        )
+
+    // Tickers whose tier worsened vs. 5 sessions earlier (tier letters sort A < E).
+    MEASURE '_Measures'[Tier Downgrades 5D] =
+        VAR _asOf = [As-Of Date]
+        VAR _rows =
+            CALCULATETABLE (
+                FactRiskScorecard,
+                REMOVEFILTERS ( DimDate ),
+                FactRiskScorecard[as_of_date] = _asOf
+            )
+        RETURN
+            COUNTROWS (
+                FILTER (
+                    _rows,
+                    NOT ISBLANK ( FactRiskScorecard[prev_tier_5d] )
+                        && FactRiskScorecard[risk_tier] > FactRiskScorecard[prev_tier_5d]
+                )
+            ) + 0
+
+    // -------------------------------------------------------------------------
+    // 3. Suggested Margin Ratio (0%–50%, set upstream from config tiers)
+    // -------------------------------------------------------------------------
+
+    MEASURE '_Measures'[Suggested Margin Ratio] =
+        VAR _asOf = [As-Of Date]
+        RETURN
+            CALCULATE (
+                AVERAGE ( FactRiskScorecard[suggested_margin_ratio] ),
+                REMOVEFILTERS ( DimDate ),
+                FactRiskScorecard[as_of_date] = _asOf
+            )
+
+    MEASURE '_Measures'[Min Suggested Margin Ratio] =
+        VAR _asOf = [As-Of Date]
+        RETURN
+            CALCULATE (
+                MIN ( FactRiskScorecard[suggested_margin_ratio] ),
+                REMOVEFILTERS ( DimDate ),
+                FactRiskScorecard[as_of_date] = _asOf
+            )
+
+    MEASURE '_Measures'[Zero-Margin Tickers] =
+        VAR _asOf = [As-Of Date]
+        RETURN
+            CALCULATE (
+                COUNTROWS ( FactRiskScorecard ),
+                REMOVEFILTERS ( DimDate ),
+                FactRiskScorecard[as_of_date] = _asOf,
+                FactRiskScorecard[suggested_margin_ratio] = 0
+            ) + 0
+
+    // -------------------------------------------------------------------------
+    // 4. Expected Shortfall (historical CVaR of 1D returns, % units)
+    //    change_1d_pct on day d uses closes d-1 and d only, and the window ends at t,
+    //    so ES(t) is strictly point-in-time. Requires >= 30 observations.
+    // -------------------------------------------------------------------------
+
+    // Pooled ticker-day ES: per ticker in a table visual, or pooled across the tickers
+    // in context (a cross-sectional tail measure, not a portfolio ES).
+    MEASURE '_Measures'[Expected Shortfall 95% 1D] =
+        VAR _alpha = 0.05            // tail probability (95% confidence)
+        VAR _lookbackDays = 365      // ~250 HOSE/HNX sessions
+        VAR _minObs = 30
+        VAR _asOf = [As-Of Date]
+        VAR _rets =
+            CALCULATETABLE (
+                SELECTCOLUMNS ( FactRiskScorecard, "@ret", FactRiskScorecard[change_1d_pct] ),
+                REMOVEFILTERS ( DimDate ),
+                FactRiskScorecard[as_of_date] <= _asOf,
+                FactRiskScorecard[as_of_date] > _asOf - _lookbackDays,
+                NOT ISBLANK ( FactRiskScorecard[change_1d_pct] )
+            )
+        VAR _n = COUNTROWS ( _rets )
+        VAR _var = PERCENTILEX.INC ( _rets, [@ret], _alpha )
+        RETURN
+            IF ( _n >= _minObs, AVERAGEX ( FILTER ( _rets, [@ret] <= _var ), [@ret] ) )
+
+    MEASURE '_Measures'[Value at Risk 95% 1D] =
+        VAR _alpha = 0.05
+        VAR _lookbackDays = 365
+        VAR _minObs = 30
+        VAR _asOf = [As-Of Date]
+        VAR _rets =
+            CALCULATETABLE (
+                SELECTCOLUMNS ( FactRiskScorecard, "@ret", FactRiskScorecard[change_1d_pct] ),
+                REMOVEFILTERS ( DimDate ),
+                FactRiskScorecard[as_of_date] <= _asOf,
+                FactRiskScorecard[as_of_date] > _asOf - _lookbackDays,
+                NOT ISBLANK ( FactRiskScorecard[change_1d_pct] )
+            )
+        RETURN
+            IF ( COUNTROWS ( _rets ) >= _minObs, PERCENTILEX.INC ( _rets, [@ret], _alpha ) )
+
+    // Equal-weight daily basket of the tickers in context, then historical ES.
+    MEASURE '_Measures'[Expected Shortfall 95% 1D (EW Basket)] =
+        VAR _alpha = 0.05
+        VAR _lookbackDays = 365
+        VAR _minObs = 30
+        VAR _asOf = [As-Of Date]
+        VAR _daily =
+            CALCULATETABLE (
+                ADDCOLUMNS (
+                    VALUES ( FactRiskScorecard[as_of_date] ),
+                    "@ret", CALCULATE ( AVERAGE ( FactRiskScorecard[change_1d_pct] ) )
+                ),
+                REMOVEFILTERS ( DimDate ),
+                FactRiskScorecard[as_of_date] <= _asOf,
+                FactRiskScorecard[as_of_date] > _asOf - _lookbackDays
+            )
+        VAR _clean = FILTER ( _daily, NOT ISBLANK ( [@ret] ) )
+        VAR _n = COUNTROWS ( _clean )
+        VAR _var = PERCENTILEX.INC ( _clean, [@ret], _alpha )
+        RETURN
+            IF ( _n >= _minObs, AVERAGEX ( FILTER ( _clean, [@ret] <= _var ), [@ret] ) )
+
+    // Stress-test loss tail on the synthetic 2,000-account margin book (bn VND).
+    MEASURE '_Measures'[Stress Shortfall (bn VND)] =
+        SUM ( StressScenarios[shortfall_bn_vnd] )
+
+    MEASURE '_Measures'[Worst-Case Stress Shortfall (bn VND)] =
+        MAX ( StressScenarios[shortfall_bn_vnd] )
+
+    MEASURE '_Measures'[Stress Shortfall % of Loan Book] =
+        DIVIDE ( [Worst-Case Stress Shortfall (bn VND)], MAX ( StressBook[total_loan_bn_vnd] ) )
+
+    MEASURE '_Measures'[Force-Sell Rate %] =
+        DIVIDE ( MAX ( StressScenarios[accounts_force_sell] ), MAX ( StressBook[total_accounts] ) )
+
+    MEASURE '_Measures'[Margin Call Rate %] =
+        DIVIDE ( MAX ( StressScenarios[accounts_called] ), MAX ( StressBook[total_accounts] ) )
+
+    // -------------------------------------------------------------------------
+    // 5. Floor-Lock Alert Rate
+    //    Floor lock = consecutive floor-limit closes that make collateral unsellable.
+    // -------------------------------------------------------------------------
+
+    // Distinct ticker-days carrying a FLOOR_STREAK alert (respects the date filter).
+    MEASURE '_Measures'[Floor-Lock Alert Days] =
+        COUNTROWS (
+            CALCULATETABLE (
+                VALUES ( FactRiskAlerts[ticker_day_key] ),
+                FactRiskAlerts[alert_type] = "FLOOR_STREAK"
+            )
+        ) + 0
+
+    MEASURE '_Measures'[Monitored Ticker-Days] =
+        COUNTROWS ( FactRiskScorecard ) + 0
+
+    // Floor-lock alerts per monitored ticker-day over the selected period.
+    MEASURE '_Measures'[Floor-Lock Alert Rate] =
+        DIVIDE ( [Floor-Lock Alert Days], [Monitored Ticker-Days], 0 )
+
+    // Point-in-time trailing version (window ends at t; nothing after t is read).
+    MEASURE '_Measures'[Floor-Lock Alert Rate (Trailing 60D)] =
+        VAR _windowDays = 60
+        VAR _asOf = [As-Of Date]
+        VAR _num =
+            CALCULATE (
+                [Floor-Lock Alert Days],
+                REMOVEFILTERS ( DimDate ),
+                FactRiskAlerts[alert_date] <= _asOf,
+                FactRiskAlerts[alert_date] > _asOf - _windowDays
+            )
+        VAR _den =
+            CALCULATE (
+                COUNTROWS ( FactRiskScorecard ),
+                REMOVEFILTERS ( DimDate ),
+                FactRiskScorecard[as_of_date] <= _asOf,
+                FactRiskScorecard[as_of_date] > _asOf - _windowDays
+            )
+        RETURN
+            DIVIDE ( _num, _den, 0 )
+
+    // Share of all alerts in context that are floor-lock alerts.
+    MEASURE '_Measures'[Floor-Lock Share of Alerts] =
+        DIVIDE (
+            CALCULATE ( COUNTROWS ( FactRiskAlerts ), FactRiskAlerts[alert_type] = "FLOOR_STREAK" ),
+            COUNTROWS ( FactRiskAlerts ),
+            0
+        )
+
+    // Raw market signal behind the alert: share of ticker-days closing at the floor.
+    MEASURE '_Measures'[Floor Close Rate] =
+        DIVIDE (
+            CALCULATE ( COUNTROWS ( FactRiskScorecard ), FactRiskScorecard[is_floor_close] = TRUE () ),
+            COUNTROWS ( FactRiskScorecard ),
+            0
+        )
+
+    // -------------------------------------------------------------------------
+    // 6. Walk-Forward Precision@K (out-of-sample, monthly, strictly <= t)
+    //    Recomputed from counts (bad events caught / names flagged in the top K%),
+    //    so it reconciles exactly with docs/validation_report.md.
+    // -------------------------------------------------------------------------
+
+    // Defaults to the 6-factor scorecard unless a model is in filter context.
+    MEASURE '_Measures'[Precision@K %] =
+        VAR _hasModel =
+            ISFILTERED ( ValidationSummary[model] ) || ISFILTERED ( ValidationSummary[model_key] )
+        VAR _rows =
+            IF (
+                _hasModel,
+                ValidationSummary,
+                FILTER ( ValidationSummary, ValidationSummary[model_key] = "SCORECARD" )
+            )
+        RETURN
+            DIVIDE (
+                SUMX ( _rows, ValidationSummary[bad_events_caught] ),
+                SUMX ( _rows, ValidationSummary[flagged_count] )
+            ) * 100
+
+    MEASURE '_Measures'[Precision@K % (Scorecard)] =
+        CALCULATE ( [Precision@K %], ValidationSummary[model_key] = "SCORECARD" )
+
+    MEASURE '_Measures'[Precision@K % (Vol-Only Baseline)] =
+        CALCULATE ( [Precision@K %], ValidationSummary[model_key] = "VOL_BASELINE" )
+
+    MEASURE '_Measures'[Precision@K % (Random Baseline)] =
+        CALCULATE ( [Precision@K %], ValidationSummary[model_key] = "RANDOM" )
+
+    // Positive = scorecard beats the volatility-only baseline. Report it either way.
+    MEASURE '_Measures'[Precision@K Edge vs Vol Baseline (pp)] =
+        [Precision@K % (Scorecard)] - [Precision@K % (Vol-Only Baseline)]
+
+    MEASURE '_Measures'[Bad-Event Base Rate %] =
+        DIVIDE (
+            MAX ( ValidationMethodology[total_bad_events] ),
+            MAX ( ValidationMethodology[total_stock_months] )
+        ) * 100
+
+    MEASURE '_Measures'[Lift vs Base Rate] =
+        DIVIDE ( [Precision@K %], [Bad-Event Base Rate %] )
+
+    MEASURE '_Measures'[Recall %] =
+        VAR _hasModel =
+            ISFILTERED ( ValidationSummary[model] ) || ISFILTERED ( ValidationSummary[model_key] )
+        VAR _rows =
+            IF (
+                _hasModel,
+                ValidationSummary,
+                FILTER ( ValidationSummary, ValidationSummary[model_key] = "SCORECARD" )
+            )
+        RETURN
+            DIVIDE (
+                SUMX ( _rows, ValidationSummary[bad_events_caught] ),
+                MAX ( ValidationMethodology[total_bad_events] )
+            ) * 100
+
+    MEASURE '_Measures'[Top-K %] =
+        MAX ( ValidationMethodology[top_k_pct] )
+
+    // Rolling 12-month mean of monthly Precision@K, using rebalances dated <= t only.
+    // (Unweighted mean of monthly ratios — label it as such on visuals.)
+    MEASURE '_Measures'[Precision@K Rolling 12M % (Scorecard)] =
+        VAR _t = MAX ( DimDate[Date] )
+        VAR _rows =
+            FILTER (
+                ALL ( ValidationMonthly ),
+                ValidationMonthly[rebalance_date] <= _t
+                    && ValidationMonthly[rebalance_date] > EDATE ( _t, -12 )
+            )
+        RETURN
+            AVERAGEX ( _rows, ValidationMonthly[scorecard_precision] )
+
+    MEASURE '_Measures'[Precision@K Rolling 12M % (Vol Baseline)] =
+        VAR _t = MAX ( DimDate[Date] )
+        VAR _rows =
+            FILTER (
+                ALL ( ValidationMonthly ),
+                ValidationMonthly[rebalance_date] <= _t
+                    && ValidationMonthly[rebalance_date] > EDATE ( _t, -12 )
+            )
+        RETURN
+            AVERAGEX ( _rows, ValidationMonthly[vol_precision] )
+
+    // Share of rebalance months (<= t) where the scorecard strictly beat vol-only.
+    MEASURE '_Measures'[Months Scorecard Beat Vol %] =
+        VAR _t = MAX ( DimDate[Date] )
+        VAR _rows = FILTER ( ALL ( ValidationMonthly ), ValidationMonthly[rebalance_date] <= _t )
+        RETURN
+            DIVIDE (
+                COUNTROWS (
+                    FILTER ( _rows, ValidationMonthly[scorecard_precision] > ValidationMonthly[vol_precision] )
+                ),
+                COUNTROWS ( _rows )
+            )
+
+    // -------------------------------------------------------------------------
+    // 7. Data honesty banner (put a Card with this on every page)
+    // -------------------------------------------------------------------------
+    MEASURE '_Measures'[Data Mode Banner] =
+        VAR _mode = SELECTEDVALUE ( BundleMeta[data_mode], "unknown" )
+        VAR _note = SELECTEDVALUE ( BundleMeta[data_mode_note] )
+        VAR _asOf = FORMAT ( [As-Of Date], "yyyy-mm-dd" )
+        RETURN
+            "DATA MODE: " & _mode & "  ·  Gold as of " & _asOf
+                & IF ( NOT ISBLANK ( _note ), "  ·  " & _note )
+
+// -----------------------------------------------------------------------------
+// Smoke tests (DAX query view). Compare against web/ RISK & VAL panels.
+// -----------------------------------------------------------------------------
+EVALUATE
+ROW (
+    "As-Of Date", [As-Of Date],
+    "Tickers Scored", [Tickers Scored],
+    "Avg Risk Score", [Risk Score],
+    "High-Risk Share D+E", [High-Risk Share (Tier D+E) %],
+    "Avg Suggested Margin %", [Suggested Margin Ratio],
+    "ES 95% 1D (EW Basket)", [Expected Shortfall 95% 1D (EW Basket)],
+    "Floor-Lock Alert Rate 60D", [Floor-Lock Alert Rate (Trailing 60D)],
+    "Precision@K Scorecard", [Precision@K % (Scorecard)],
+    "Precision@K Vol Baseline", [Precision@K % (Vol-Only Baseline)],
+    "Lift vs Base Rate", [Lift vs Base Rate]
+)
+
+EVALUATE
+SUMMARIZECOLUMNS (
+    DimTier[risk_tier],
+    "Tickers", [Tier Count],
+    "Share", [Tier Distribution %],
+    "Avg Risk Score", [Risk Score],
+    "Avg Suggested Margin %", [Suggested Margin Ratio]
+)
+ORDER BY DimTier[risk_tier]
+
+EVALUATE
+SUMMARIZECOLUMNS (
+    ValidationSummary[model],
+    "Precision@K %", [Precision@K %],
+    "Recall %", [Recall %],
+    "Lift vs Base Rate", [Lift vs Base Rate]
+)

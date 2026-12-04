@@ -1,0 +1,41 @@
+# Render.com Blueprint — VN Market Risk Platform (Koyfin Workspace + FastAPI)
+# Deploy with 1 click: Render Dashboard -> New -> Blueprint -> Connect GitHub Repo
+# Both services run on Render Free Tier ($0/month).
+
+services:
+  # 1. Koyfin-Style Financial Workspace (Static Site — 0ms cold start, always instant for CV links)
+  - type: web
+    name: vn-market-risk-workspace
+    runtime: static
+    rootDir: web
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
+    headers:
+      - path: /*
+        name: X-Frame-Options
+        value: SAMEORIGIN
+      - path: /data/dashboard_bundle.json
+        name: Cache-Control
+        value: public, max-age=300
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+
+  # 2. Live Quantitative Risk & 2,000-Account Stress Test API (FastAPI on Render Free Web Service)
+  - type: web
+    name: vn-market-risk-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt && python scripts/build_dashboard_data.py
+    startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: DATABRICKS_HOST
+        value: https://<your-workspace>.cloud.databricks.com
+      - key: DATABRICKS_WORKSPACE_ID
+        value: "<your-workspace-id>"
+      - key: DATABRICKS_OPENSHARING_ID
+        value: <your-opensharing-id>

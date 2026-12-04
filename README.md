@@ -1,110 +1,122 @@
-++++++++++++3
+# VN Market Risk Platform (`vn-market-risk-platform`)
 
-# HNX30 Analytics — README
+An institutional-grade **Vietnam Equity Margin Risk Monitor, Collateral Stress Test Engine, Medallion Data Platform, and Guarded Morning Market Brief** evolved from the legacy *HNX30 Financial Analytics Engine*.
 
-## Tổng quan
-Dự án "HNX30 Analytics" là một ứng dụng phân tích dữ liệu lịch sử nhóm cổ phiếu HNX30, cung cấp:
-- Các báo cáo EDA (heatmap, thống kê mô tả),
-- Ước lượng CAPM (Beta/Alpha),
-- Mô hình dự báo ARIMA cho từng mã,
-- Công cụ xây dựng và so sánh danh mục (Low Beta / High Beta / Momentum),
-- Tích hợp hỗ trợ phân tích bằng AI (Gemini) — gọi thủ công từ giao diện.
-
-Ứng dụng chính chạy bằng Streamlit (`app.py`) và sử dụng các module nội bộ để tách logic xử lý dữ liệu và tính toán.
+Built with strict quantitative engineering guardrails:
+- **Zero Look-Ahead Bias**: Every risk metric, cross-sectional percentile rank, and walk-forward portfolio rebalance at date `t` uses strictly data `<= t`, verified by automated mutation tests (`tests/test_lookahead.py`, `tests/test_legacy_walkforward.py`).
+- **Zero Hardcoded Risk Weights**: All factor weights, margin tier policies, exchange price bands (`HOSE 7% / HNX 10% / UPCoM 15%`), and alert thresholds live in `config/*.yml`.
+- **Zero Fabricated Numbers**: Every metric in the dashboard bundle, validation report, and morning brief is computed deterministically from real historical HNX30 EOD data (`hnx30_daily_prices.csv`, **2020-01-02** to **2025-11-21**, **1,467** trading days).
+- **Anti-Hallucination Numeric Guard**: Automated prose validation (`brief/llm_summary.py`) extracts every numeric token and rejects any LLM summary containing numbers absent from the computed data tables.
 
 ---
 
-## Nội dung thư mục (mô tả các file chính)
-- `app.py` — Giao diện Streamlit; điều hướng các trang, hiển thị bảng/biểu đồ và nút gọi AI. (Không sửa logic tính toán nếu chỉ cần thay đổi UI.)
-- `data.py` — Script thu thập và tiền xử lý dữ liệu lịch sử từ nguồn (CafeF). Chạy để tạo `hnx30_daily_prices.csv` nếu chưa có.
-- `data_loader.py` — Hàm đọc dữ liệu, tính lợi suất daily/monthly, EDA và xuất hình ảnh heatmap/trend.
-- `financial_analysis.py` — Hàm ước lượng CAPM (Beta), chạy ARIMA và lưu biểu đồ/kết quả.
-- `portfolio_manager.py` — Xây dựng danh mục Low/High Beta, Momentum; tính hiệu suất (Sharpe, Max Drawdown) và vẽ growth curve.
-- `utils.py` — Hằng số cấu hình (tên file dữ liệu, chỉ số thị trường, đường dẫn output) và hàm tạo thư mục `output_reports`.
-- `hnx30_daily_prices.csv` — File dữ liệu giá lịch sử (nếu đã có sẵn).
-- `output_reports/` — Thư mục đầu ra (EDA, arima, capm, portfolio). Còn có `output_reports/ai_cache` dùng để lưu cache kết quả AI.
-- `backup_data/` — Bản sao/backup dữ liệu (nếu có).
+## Core Modules
+
+| Module | Directory / Entrypoint | Capabilities |
+|---|---|---|
+| **Quantitative Margin Risk Engine** | `risk/metrics.py`, `risk/scoring.py` | 6-factor point-in-time scorecard (`vol_20d`, `adtv_20d_inv`, `amihud_20d`, `floor_streak`, `max_drawdown_250d`, `beta_120d`), Margin Tiers `A–E` (`50% -> 0%`), 5 alert rules |
+| **Collateral Stress Test Engine** | `risk/loan_book.py`, `risk/stress_test.py` | Deterministic 2,000-account synthetic margin loan book (`seed=42`, 1,574.11 bn VND collateral, 722.29 bn VND loans, 45.89% avg LTV), 3 canonical crash scenarios + custom live shocks |
+| **Walk-Forward Validation** | `risk/validation.py`, `portfolio_manager.py` | Monthly point-in-time tail-risk evaluation vs Volatility-Only & Random baselines + zero-look-ahead Momentum/Low-Beta strategies net of 25 bps costs |
+| **Morning Market Brief** | `brief/build_brief.py`, `brief/llm_summary.py` | 7-section institutional Jinja2 HTML email brief (`output_reports/briefs/latest_brief.html`), stale-data banner, numeric grounding guard |
+| **Medallion Pipeline & Ingestion** | `ingestion/`, `databricks/`, `.github/workflows/` | Multi-source CafeF + VNDirect fallback fetchers, cross-source reconciliation, Bronze -> Silver + `dq_quarantine` -> Gold Delta tables (`databricks/job.yml`), Supabase sync, CI/CD |
+| **Koyfin-Style Financial Workspace** | `web/` (React + Vite + TypeScript) | Dense institutional multi-panel terminal (`react-grid-layout`, `cmdk` `/` palette, `lightweight-charts`, Perspective-style `@tanstack/react-table` scorecard) with Bloomberg/Koyfin function codes (`RISK`, `SCR`, `ALRT`, `STRS`, `BRF`, `VAL`, `PIPE`, `SEC`) |
+| **Power BI Analyst Kit** | `powerbi/` (`measures.dax`, `power_query_supabase.m`) | Ready-to-import Supabase Postgres M queries & point-in-time DAX measures (Risk Score, Tier Distribution, Expected Shortfall, Floor-Lock Alert Rate, Walk-Forward Precision@K) |
+| **Serving & Deployment** | `scripts/build_dashboard_data.py`, `api/main.py`, `render.yaml` | Hybrid 0 VND serving: static `dashboard_bundle.json` (~2.29 MB) + FastAPI (`/api/bundle`, `/api/stress-test`, `/api/health`) + 1-click Render.com Blueprint |
 
 ---
 
-## Phụ thuộc (Packages chính)
-Các package chính cần cài đặt (ví dụ):
-- Python 3.8+
-- pandas
-- numpy
-- matplotlib
-- seaborn
-- plotly
-- statsmodels
-- streamlit
-- requests
+## Measured Quantitative Results (Real HNX30 Data: 2020-01-02 to 2025-11-21)
 
-Bạn có thể cài nhanh với pip (tạo virtualenv/conda recommended):
+### 1. Monthly Walk-Forward Tail-Risk Validation (`docs/validation_report.md`)
+- **Bad Event Rule**: Forward 20-trading-day drawdown `<= -30%` OR `>= 3` consecutive HNX floor-limit closes (`daily return <= -9.5%`).
+- **Evaluation Sample**: **65** monthly rebalances | **1,950** stock-months | **77** observed bad events (base rate **3.95%**).
 
+| Model (Top 10% Flagged Strictly `<= t`) | Precision@Top-10% | Recall | Lift vs Random | Events Caught |
+|---|---:|---:|---:|---:|
+| **Margin Risk Scorecard (6-Factor)** | **7.69%** | **19.48%** | **1.95x** | 15 / 77 |
+| Baseline 1: Volatility-Only (20D) | 8.72% | 22.08% | 2.21x | 17 / 77 |
+| Baseline 2: Random Selection (Top 10%) | 3.95% | 10.00% | 1.00x | 8 / 77 |
+
+> **Honest Interpretation**: Both quantitative models nearly doubled random tail-event detection (`1.95x` and `2.21x` lift). On this offline close-only dataset (`eod_close_proxy`), the Volatility-Only baseline edged out the 6-factor composite on pure price-drawdown capture because 40% of the 6-factor weight (`adtv_20d_inv` + `amihud_20d`) explicitly penalizes structural illiquidity risk (currently tier-proxied offline) rather than short-term price variance alone.
+
+### 2. Canonical Margin Stress Test Summary (`seed=42`, 2,000 Accounts)
+
+| Scenario | Shock | Floor Lock | Margin Calls | Force-Sell | Shortfall (Bn VND) | Locked Collateral (Bn VND) |
+|---|---:|---:|---:|---:|---:|---:|
+| Broad Market -10% (3 Sessions) | -10.0% | 0D | 293 | 0 | 0.00 | 0.00 |
+| Real Estate & Financials Floor Lock | -27.1% | 3D | 332 | 61 | 7.85 | 34.39 |
+| 2022 VN Market Crash Historical Replay | Real 2022 20D Drop | 2D | 1,146 | 773 | 134.51 | 338.73 |
+
+### 3. Legacy Portfolio Strategies — Zero-Look-Ahead Walk-Forward Audit (Net of 25 bps)
+| Strategy (Strict Walk-Forward `<= t-1`) | Net CAGR | Annualized Sharpe | Max Drawdown |
+|---|---:|---:|---:|
+| Walk-Forward Momentum (12M, net) | 50.00% | 1.04 | -64.95% |
+| Walk-Forward Low-Beta (net) | 48.40% | 1.27 | -19.42% |
+| HNX-Index Benchmark | 4.44% | 0.11 | -57.30% |
+
+---
+
+## Quickstart
+
+### 1. Build Dashboard Data Bundle, Validation Report & Morning Brief
 ```powershell
-pip install pandas numpy matplotlib seaborn plotly statsmodels streamlit requests
+.\.venv\Scripts\python.exe scripts/build_dashboard_data.py
+```
+Generates:
+- `web/public/data/dashboard_bundle.json`
+- `docs/validation_report.md`
+- `output_reports/briefs/latest_brief.html`
+
+### 2. Run Automated Guardrail & Unit Test Suite
+```powershell
+.\.venv\Scripts\pytest.exe -v
 ```
 
-> Lưu ý: nếu dùng môi trường conda, tạo môi trường mới và cài tương ứng.
-
----
-
-## Chuẩn bị dữ liệu (nếu bạn chưa có `hnx30_daily_prices.csv`)
-1. Mở PowerShell trong thư mục dự án `d:\Cuối kỳ gói 1`.
-2. Chạy:
-
+### 3. Launch Live FastAPI Stress-Test Server
 ```powershell
-& C:/path/to/python.exe data.py
+.\.venv\Scripts\uvicorn.exe api.main:app --reload --port 8000
+```
+Endpoints: `GET /api/health`, `GET /api/bundle`, `POST /api/stress-test`.
+
+### 4. Launch Koyfin-Style React Workspace
+```powershell
+cd web
+npm install
+npm run dev
 ```
 
-Script `data.py` sẽ gọi API (CafeF), tải và tiền xử lý dữ liệu, rồi lưu ra `hnx30_daily_prices.csv`.
+### 5. Deploy to Render.com (1-Click Free Blueprint)
+This repository ships with [`render.yaml`](render.yaml) configured for Render Free Tier ($0/month):
+1. In [Render Dashboard](https://dashboard.render.com), click **New + → Blueprint** and connect `DucPhu-802911/HNX30-Financial-Analytics-Engine`.
+2. Render automatically provisions two free services:
+   - **`vn-market-risk-workspace`** *(Static Site — 0 ms cold start)*: serves the built Koyfin React workspace (`web/dist`) with embedded `dashboard_bundle.json` and client-side live stress testing so CV links load instantaneously 24/7.
+   - **`vn-market-risk-api`** *(Python FastAPI Web Service)*: serves live `/api/health`, `/api/bundle`, and `/api/stress-test` across all 2,000 synthetic accounts.
 
-## Nếu dữ liệu bị lỗi hoặc API không lấy được dữ liệu về thì trong folder backup_data có dữ liệu dự phòng chỉ cần lấy ra bỏ ngang hàng với app.py là chạy được
+### 6. Databricks Free Edition Deployment
+Target Workspace: `https://<your-workspace>.cloud.databricks.com/?o=<your-workspace-id>` (Workspace ID `<your-workspace-id>`, Open Sharing ID `<your-opensharing-id>`).
+1. Run [`databricks/setup_unity_catalog.sql`](databricks/setup_unity_catalog.sql) once in Databricks SQL Editor to create catalog `vnmarket`, schemas `bronze/silver/gold`, and volume `/Volumes/vnmarket/bronze/raw`.
+2. Add `DATABRICKS_TOKEN` (Personal Access Token) to GitHub Repository Secrets (see [`.env.example`](.env.example)).
+3. Backfill EOD OHLCV and upload to Unity Catalog Volume:
+   ```powershell
+   .\.venv\Scripts\python.exe ingestion/backfill.py --start-year 2020 --end-year 2025 --universe hnx30 --cross-check
+   .\.venv\Scripts\python.exe ingestion/upload_to_volume.py --local-dir data/bronze_ohlcv --volume-path /Volumes/vnmarket/bronze/raw
+   ```
+4. Deploy [`databricks/job.yml`](databricks/job.yml) to run the daily Serverless Medallion DAG (`bronze_ingest -> silver_transform -> gold_build -> sync_to_supabase`).
 
----
-
-## Cấu hình AI (Gemini)
-- Ứng dụng hỗ trợ gọi Gemini (Google Generative AI) từ giao diện. **Không tự động gọi** — bạn cần bấm nút AI trên từng trang.
-- Đặt API key bằng một trong hai cách:
-  - Trong app: Sidebar -> **🔑 Cấu hình AI Key** -> dán vào -> `🔒 Khóa & Sử dụng`.
-  - Hoặc đặt biến môi trường trước khi chạy Streamlit:
-
-```powershell
-$env:GEMINI_API_KEY = 'your_key_here'
-```
-
-- Kết quả AI được cache ở `output_reports/ai_cache`. Mỗi khối AI trên giao diện có checkbox **Bỏ cache (Force refresh)** để bỏ cache khi cần.
-
----
-
-## Chạy ứng dụng Streamlit (local)
-1. (Tuỳ chọn) đặt biến môi trường API key như bên trên.
-2. Trong PowerShell, vào thư mục dự án:
-
-```powershell
-cd 'D:\Cuối kỳ gói 1'
-streamlit run app.py
-```
-
-3. Mở trình duyệt theo URL được Streamlit báo (mặc định `http://localhost:8501`).
+### 7. Power BI Desktop (Data Analyst Pack)
+See [`powerbi/README.md`](powerbi/README.md) for Supabase Postgres connection queries ([`power_query_supabase.m`](powerbi/power_query_supabase.m)) and point-in-time DAX measures ([`measures.dax`](powerbi/measures.dax)).
 
 ---
 
-## Lưu ý & Troubleshooting nhanh
-- Nếu app báo lỗi import module: kiểm tra rằng các file `data_loader.py`, `financial_analysis.py`, `portfolio_manager.py`, `utils.py` nằm trong cùng thư mục và không bị đổi tên.
-- Nếu app báo `KHÔNG TÌM THẤY FILE: 'hnx30_daily_prices.csv'`: chạy `data.py` để tạo file hoặc đặt file đúng tên.
-- Nếu gặp lỗi AI 429/quota: chờ, kiểm tra billing của key, hoặc dùng chức năng cache (ứng dụng trả về kết quả cache nếu có).
-- Nếu cần debug thêm: xem nội dung console/terminal chạy `streamlit` để thấy lỗi trace.
+## Transparent Limitations
+1. **Offline Liquidity Proxy (`eod_close_proxy`)**: The committed `hnx30_daily_prices.csv` contains adjusted closing prices only. ADTV and Amihud illiquidity use strictly causal tier-based proxies until `ingestion/backfill.py` populates real OHLCV turnover (`data_mode="ohlcv_live"`).
+2. **Survivorship Bias**: `hnx30_daily_prices.csv` covers the 30 current HNX30 constituents backfilled to 2020-01-02 (which explains why equal-weighted walk-forward strategies materially outperformed `HNXINDEX` over 2021–2025). The Silver layer includes `silver.index_membership` (`effective_from`, `effective_to`) for survivorship-free point-in-time backtesting once full exchange history is loaded.
+3. **Synthetic Margin Loan Book**: Real retail brokerage client balances are confidential; stress test metrics operate on a deterministic synthetic 2,000-account book (`seed=42`).
 
----
-
-## Gợi ý cải tiến (nếu bạn muốn phát triển thêm)
-- Thêm page để quản lý cache (list/clear cached prompts).
-- Thêm global toggle để bật/tắt mọi tính năng AI (dùng cho demo/offline).
-- Thêm tests đơn vị cho các hàm trong `financial_analysis.py` và `portfolio_manager.py`.
-
----
-
-## Tác giả / Liên hệ
-Ứng dụng được phát triển bởi: Nguyễn Hoàng Đức Phú (tên & MSSV được đính kèm trong giao diện). 
-
+## Documentation Index
+- [Business Requirements (BRD)](docs/brd.md)
+- [System Architecture](docs/architecture.md)
+- [Data Sources & DQ Governance](docs/data_sources.md)
+- [Data Dictionary](docs/data_dictionary.md)
+- [Shared JSON Data Contract](docs/data_contract.md)
+- [Walk-Forward Validation Report](docs/validation_report.md)

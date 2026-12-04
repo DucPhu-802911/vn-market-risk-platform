@@ -1,0 +1,22 @@
+# Risk Alert Rule Thresholds
+alerts:
+  tier_downgrade:
+    enabled: true
+    severity: HIGH
+    lookback_days: 5
+  floor_streak:
+    enabled: true
+    min_days: 2
+    severity: CRITICAL
+  score_spike_5d:
+    enabled: true
+    min_delta: 10.0
+    severity: MEDIUM
+  volume_spike:
+    enabled: true
+    min_multiple: 3.0
+    severity: MEDIUM
+  high_risk_entry:
+    enabled: true
+    min_score: 75.0
+    severity: HIGH

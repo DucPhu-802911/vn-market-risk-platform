@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vietnam Market Morning Brief — {{ date }}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; background: #0d1117; color: #e6edf3; margin: 0; padding: 20px; }
+    .container { max-width: 760px; margin: 0 auto; background: #161b22; border: 1px solid #30363d; border-radius: 6px; overflow: hidden; }
+    .header { background: #0f172a; padding: 18px 24px; border-bottom: 2px solid #2563eb; }
+    .header h1 { margin: 0; font-size: 18px; letter-spacing: 0.4px; color: #f8fafc; }
+    .header .meta { margin-top: 6px; font-size: 12px; color: #94a3b8; }
+    .stale-banner { background: #7c2d12; color: #ffedd5; padding: 10px 24px; font-size: 12px; font-weight: 600; border-bottom: 1px solid #ea580c; }
+    .section { padding: 16px 24px; border-bottom: 1px solid #21262d; }
+    .section h2 { margin: 0 0 10px 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.8px; color: #60a5fa; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #21262d; }
+    th { color: #8b949e; font-weight: 600; }
+    .num { text-align: right; font-family: 'SFMono-Regular', Consolas, monospace; }
+    .pos { color: #3fb950; font-weight: 600; }
+    .neg { color: #f85149; font-weight: 600; }
+    .grid { display: flex; gap: 12px; flex-wrap: wrap; }
+    .kpi { flex: 1; min-width: 110px; background: #0d1117; border: 1px solid #30363d; border-radius: 4px; padding: 10px; }
+    .kpi .label { font-size: 11px; color: #8b949e; }
+    .kpi .val { font-size: 16px; font-weight: 700; margin-top: 4px; font-family: 'SFMono-Regular', Consolas, monospace; }
+    .summary-box { background: #0d1117; border-left: 3px solid #2563eb; padding: 12px 16px; font-size: 13px; line-height: 1.55; }
+    .badge { display: inline-block; padding: 2px 6px; border-radius: 3px; font-size: 10px; font-weight: 700; }
+    .badge-ok { background: #14532d; color: #86efac; }
+    .badge-warn { background: #7f1d1d; color: #fca5a5; }
+    .footer { padding: 12px 24px; font-size: 11px; color: #8b949e; background: #0d1117; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>VN MARKET RISK PLATFORM — MORNING BRIEF ({{ date }})</h1>
+      <div class="meta">Generated: {{ generated_at }} &nbsp;|&nbsp; Status: {{ status }} &nbsp;|&nbsp; {{ headline }}</div>
+    </div>
+
+    {% if is_stale %}
+    <div class="stale-banner">
+      STALE DATA WARNING: Market snapshot reflects historical close {{ date }}. Live EOD feed refresh is pending.
+    </div>
+    {% endif %}
+
+    <!-- 1. Overview -->
+    <div class="section">
+      <h2>1. Market Overview</h2>
+      <table>
+        <thead>
+          <tr><th>Index</th><th class="num">Close</th><th class="num">1D Change</th></tr>
+        </thead>
+        <tbody>
+          {% for idx in indices_summary %}
+          <tr>
+            <td><strong>{{ idx.code }}</strong></td>
+            <td class="num">{{ "%.2f"|format(idx.close) }}</td>
+            <td class="num {{ 'pos' if idx.change_pct >= 0 else 'neg' }}">{{ "%+.2f"|format(idx.change_pct) }}%</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <!-- 2. Market Breadth -->
+    <div class="section">
+      <h2>2. Market Breadth (HNX30 Universe)</h2>
+      <div class="grid">
+        <div class="kpi"><div class="label">Advances</div><div class="val pos">{{ breadth.advances }}</div></div>
+        <div class="kpi"><div class="label">Declines</div><div class="val neg">{{ breadth.declines }}</div></div>
+        <div class="kpi"><div class="label">Unchanged</div><div class="val">{{ breadth.unchanged }}</div></div>
+        <div class="kpi"><div class="label">Ceiling Hits</div><div class="val pos">{{ breadth.ceiling }}</div></div>
+        <div class="kpi"><div class="label">Floor Hits</div><div class="val neg">{{ breadth.floor }}</div></div>
+      </div>
+    </div>
+
+    <!-- 3. Top & Bottom ICB Sectors -->
+    <div class="section">
+      <h2>3. Top &amp; Bottom ICB Sectors</h2>
+      <table>
+        <thead><tr><th>Bucket</th><th>ICB Sector</th><th class="num">1D Equal-Wt Change</th></tr></thead>
+        <tbody>
+          {% for s in top_sectors %}
+          <tr><td>Leader</td><td>{{ s.sector }}</td><td class="num pos">{{ "%+.2f"|format(s.change_pct) }}%</td></tr>
+          {% endfor %}
+          {% for s in bottom_sectors %}
+          <tr><td>Laggard</td><td>{{ s.sector }}</td><td class="num neg">{{ "%+.2f"|format(s.change_pct) }}%</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <!-- 4. Top Turnover -->
+    <div class="section">
+      <h2>4. Top Turnover Leaders</h2>
+      <table>
+        <thead><tr><th>Ticker</th><th class="num">Est. Turnover (Bn VND)</th><th class="num">1D Change</th></tr></thead>
+        <tbody>
+          {% for t in top_turnover %}
+          <tr>
+            <td><strong>{{ t.ticker }}</strong></td>
+            <td class="num">{{ "%.2f"|format(t.value_bn_vnd) }}</td>
+            <td class="num {{ 'pos' if t.change_pct >= 0 else 'neg' }}">{{ "%+.2f"|format(t.change_pct) }}%</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <!-- 5. Unusual Signals -->
+    <div class="section">
+      <h2>5. Unusual Quantitative Signals</h2>
+      {% if unusual_signals %}
+      <table>
+        <thead><tr><th>Ticker</th><th>Signal</th><th>Detail</th></tr></thead>
+        <tbody>
+          {% for u in unusual_signals %}
+          <tr><td><strong>{{ u.ticker }}</strong></td><td>{{ u.signal }}</td><td>{{ u.detail }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p style="font-size:12px;color:#8b949e;margin:0;">No unusual technical anomalies triggered on {{ date }}.</p>
+      {% endif %}
+    </div>
+
+    <!-- 6. Margin Risk Alerts -->
+    <div class="section">
+      <h2>6. Margin Risk Monitor Alerts</h2>
+      {% if risk_alerts %}
+      <table>
+        <thead><tr><th>Ticker</th><th>Alert Type</th><th>Detail</th></tr></thead>
+        <tbody>
+          {% for a in risk_alerts %}
+          <tr><td><strong>{{ a.ticker }}</strong></td><td>{{ a.alert_type }}</td><td>{{ a.detail }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p style="font-size:12px;color:#8b949e;margin:0;">No new margin risk alerts triggered for {{ date }}.</p>
+      {% endif %}
+    </div>
+
+    <!-- 7. Guarded Summary -->
+    <div class="section">
+      <h2>7. Guarded Institutional Summary</h2>
+      <div class="summary-box">
+        <p style="margin:0 0 8px 0;">{{ guarded_summary.text }}</p>
+        <div>
+          {% if guarded_summary.guard_passed %}
+          <span class="badge badge-ok">NUMERIC GUARD PASSED</span>
+          {% else %}
+          <span class="badge badge-warn">NUMERIC GUARD FALLBACK</span>
+          {% endif %}
+          <span style="font-size:11px;color:#8b949e;margin-left:8px;">
+            Verified tokens: {{ guarded_summary.checked_numbers|join(", ") }}
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer">
+      Automated daily risk intelligence by <strong>vn-market-risk-platform</strong>. Data Mode: {{ data_mode }}.
+      Zero look-ahead point-in-time calculations.
+    </div>
+  </div>
+</body>
+</html>

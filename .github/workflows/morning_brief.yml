@@ -1,0 +1,33 @@
+name: Morning Market Brief Delivery (07:30 ICT)
+
+on:
+  schedule:
+    # 07:30 ICT (00:30 UTC) Monday–Friday
+    - cron: "30 0 * * 1-5"
+  workflow_dispatch:
+
+jobs:
+  build-morning-brief:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Build Morning Brief & Dashboard Bundle
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python scripts/build_dashboard_data.py
+
+      - name: Upload Latest Morning Brief HTML Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: morning-brief-html
+          path: output_reports/briefs/latest_brief.html

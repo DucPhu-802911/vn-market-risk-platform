@@ -1,0 +1,67 @@
+# Databricks Asset Bundle / Serverless Workflow Job Definition
+# Target Workspace: https://<your-workspace>.cloud.databricks.com/?o=<your-workspace-id>
+# Workspace ID: <your-workspace-id>
+# Open Sharing ID: <your-opensharing-id>
+# Compatible with Databricks Free Edition Serverless Compute & Unity Catalog
+
+bundle:
+  name: vn-market-risk-platform
+
+targets:
+  free_edition:
+    default: true
+    workspace:
+      host: https://<your-workspace>.cloud.databricks.com
+
+resources:
+  jobs:
+    vn_market_risk_daily_medallion:
+      name: "vn-market-risk-daily-medallion"
+      description: "Daily EOD Medallion Pipeline (Bronze -> Silver + DQ Quarantine -> Gold Risk Mart -> Supabase Sync)"
+      schedule:
+        quartz_cron_expression: "0 30 16 ? * MON-FRI"
+        timezone_id: "Asia/Ho_Chi_Minh"
+        pause_status: "UNPAUSED"
+      max_concurrent_runs: 1
+      tasks:
+        - task_key: bronze_ingest
+          spark_python_task:
+            python_file: "databricks/bronze_ingest.py"
+            parameters:
+              - "--mode"
+              - "spark"
+              - "--catalog"
+              - "vnmarket"
+              - "--volume-path"
+              - "/Volumes/vnmarket/bronze/raw"
+
+        - task_key: silver_transform
+          depends_on:
+            - task_key: bronze_ingest
+          spark_python_task:
+            python_file: "databricks/silver_transform.py"
+            parameters:
+              - "--mode"
+              - "spark"
+              - "--catalog"
+              - "vnmarket"
+
+        - task_key: gold_build
+          depends_on:
+            - task_key: silver_transform
+          spark_python_task:
+            python_file: "databricks/gold_build.py"
+            parameters:
+              - "--mode"
+              - "spark"
+              - "--catalog"
+              - "vnmarket"
+
+        - task_key: sync_to_supabase
+          depends_on:
+            - task_key: gold_build
+          spark_python_task:
+            python_file: "databricks/sync_to_supabase.py"
+            parameters:
+              - "--bundle"
+              - "web/public/data/dashboard_bundle.json"

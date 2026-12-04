@@ -1,0 +1,236 @@
+import React, { useMemo, useState } from 'react';
+import { ArrowRight, CheckCircle2, Database, GitBranch, Layers, Server } from 'lucide-react';
+import { DashboardBundle } from '../types/market';
+import { fmtInt, fmtNum } from '../utils/format';
+
+interface PipelineViewProps {
+  bundle: DashboardBundle;
+}
+
+export const PipelineView: React.FC<PipelineViewProps> = ({ bundle }) => {
+  const { runs, quarantine_sample, summary } = bundle.pipeline;
+  const [checkFilter, setCheckFilter] = useState<string>('ALL');
+
+  const checkTypes = useMemo(() => {
+    const s = new Set(quarantine_sample.map((q) => q.check_name));
+    return ['ALL', ...Array.from(s).sort()];
+  }, [quarantine_sample]);
+
+  const filteredQuarantine = useMemo(
+    () =>
+      quarantine_sample.filter(
+        (q) => checkFilter === 'ALL' || q.check_name === checkFilter
+      ),
+    [quarantine_sample, checkFilter]
+  );
+
+  return (
+    <div className="view-container">
+      <div className="view-header-bar">
+        <div className="view-title-group">
+          <span className="view-title">Pipeline Health &amp; Data Quality Quarantine</span>
+          <span className="view-code-badge">PIPE</span>
+          <span className="view-subtitle">
+            Medallion Lakehouse observability · Zero-cost batch lineage
+          </span>
+        </div>
+      </div>
+
+      {/* Medallion Lineage Strip */}
+      <div className="panel">
+        <div className="panel-header">
+          <span className="panel-title">End-to-End Medallion Data Architecture</span>
+          <span className="tag-pill pass">
+            <CheckCircle2 size={10} /> Healthy ({summary.success_rate_pct.toFixed(1)}%)
+          </span>
+        </div>
+        <div className="lineage-strip">
+          <div className="lineage-node">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 11 }}>
+              <Server size={12} /> 1. Ingestion Source
+            </div>
+            <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+              CafeF EOD API / Historical CSV Fallback
+            </div>
+            <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+              {bundle.meta.total_tickers} tickers · {bundle.meta.date_range.trading_days}d
+            </div>
+          </div>
+
+          <div className="lineage-arrow">
+            <ArrowRight size={15} />
+          </div>
+
+          <div className="lineage-node">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 11 }}>
+              <GitBranch size={12} /> 2. Orchestration
+            </div>
+            <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+              GitHub Actions Cron (16:30 &amp; 07:30 ICT)
+            </div>
+            <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+              Idempotent MERGE / UPSERT
+            </div>
+          </div>
+
+          <div className="lineage-arrow">
+            <ArrowRight size={15} />
+          </div>
+
+          <div className="lineage-node">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 11 }}>
+              <Layers size={12} /> 3. Databricks Medallion
+            </div>
+            <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+              Bronze Raw → Silver Validated → Gold Risk
+            </div>
+            <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+              DQ Quarantine: {fmtInt(summary.total_quarantined)} rows
+            </div>
+          </div>
+
+          <div className="lineage-arrow">
+            <ArrowRight size={15} />
+          </div>
+
+          <div className="lineage-node">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 11 }}>
+              <Database size={12} /> 4. Serving Layer
+            </div>
+            <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+              Supabase Postgres + Static JSON Bundle
+            </div>
+            <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+              As of {bundle.meta.as_of_date}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* KPI Strip */}
+      <div className="kpi-strip">
+        <div className="kpi-card">
+          <span className="kpi-label">Pipeline Success Rate</span>
+          <span className="kpi-value num-pos">{summary.success_rate_pct.toFixed(1)}%</span>
+          <span className="kpi-sub">{runs.length} recorded job steps</span>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">Avg Step Duration</span>
+          <span className="kpi-value">{summary.avg_duration_s.toFixed(2)}s</span>
+          <span className="kpi-sub">Deterministic batch runtime</span>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">Total Rows Processed</span>
+          <span className="kpi-value">{fmtInt(summary.total_rows_processed)}</span>
+          <span className="kpi-sub">Validated price-date observations</span>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">DQ Rows Quarantined</span>
+          <span className="kpi-value" style={{ color: summary.total_quarantined > 0 ? 'var(--warn)' : 'var(--pos)' }}>
+            {fmtInt(summary.total_quarantined)}
+          </span>
+          <span className="kpi-sub">Isolated before Gold computation</span>
+        </div>
+      </div>
+
+      {/* Pipeline Runs History */}
+      <div className="panel">
+        <div className="panel-header">
+          <span className="panel-title">Pipeline Execution History (pipeline_runs)</span>
+          <span className="panel-meta">{runs.length} steps</span>
+        </div>
+        <div className="panel-body">
+          <table className="k-table">
+            <thead>
+              <tr>
+                <th>Run ID</th>
+                <th>Date</th>
+                <th>Step</th>
+                <th className="right">Rows In</th>
+                <th className="right">Rows Out</th>
+                <th className="right">Quarantined</th>
+                <th className="right">Duration (s)</th>
+                <th className="center">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {runs.map((r) => (
+                <tr key={`${r.run_id}-${r.step}`}>
+                  <td className="mono">{r.run_id}</td>
+                  <td className="mono">{r.date}</td>
+                  <td className="mono" style={{ fontWeight: 600 }}>{r.step}</td>
+                  <td className="right mono">{fmtInt(r.rows_in)}</td>
+                  <td className="right mono">{fmtInt(r.rows_out)}</td>
+                  <td className={`right mono ${r.rows_quarantined > 0 ? 'num-neg' : 'num-flat'}`}>
+                    {fmtInt(r.rows_quarantined)}
+                  </td>
+                  <td className="right mono">{fmtNum(r.duration_s, 2)}</td>
+                  <td className="center">
+                    <span className={`tag-pill ${r.status === 'SUCCESS' ? 'pass' : 'fail'}`}>
+                      {r.status}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* DQ Quarantine Inspector */}
+      <div className="panel">
+        <div className="panel-header">
+          <span className="panel-title">Data Quality Quarantine Inspector (dq_quarantine)</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <select
+              className="k-select"
+              style={{ height: 21, fontSize: 10.5 }}
+              value={checkFilter}
+              onChange={(e) => setCheckFilter(e.target.value)}
+            >
+              {checkTypes.map((c) => (
+                <option key={c} value={c}>
+                  {c === 'ALL' ? 'All DQ Checks' : c}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div className="panel-body">
+          <table className="k-table">
+            <thead>
+              <tr>
+                <th>Source Table</th>
+                <th>Record Key</th>
+                <th>Failed Check Name</th>
+                <th className="right">Observed Value</th>
+                <th className="right">Run Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredQuarantine.length === 0 ? (
+                <tr>
+                  <td colSpan={5} style={{ textAlign: 'center', padding: 18, color: 'var(--text-muted)' }}>
+                    Zero quarantined records for this filter.
+                  </td>
+                </tr>
+              ) : (
+                filteredQuarantine.map((q, idx) => (
+                  <tr key={`${q.key}-${idx}`}>
+                    <td className="mono" style={{ color: 'var(--text-secondary)' }}>{q.source_table}</td>
+                    <td className="mono" style={{ fontWeight: 600 }}>{q.key}</td>
+                    <td>
+                      <span className="sev-badge sev-MEDIUM">{q.check_name}</span>
+                    </td>
+                    <td className="right mono num-neg">{q.observed_value}</td>
+                    <td className="right mono">{q.run_date}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};
