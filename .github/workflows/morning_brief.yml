@@ -6,17 +6,22 @@ on:
     - cron: "30 0 * * 1-5"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-morning-brief:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
+          cache: pip
 
       - name: Install dependencies
         run: pip install -r requirements.txt
@@ -24,10 +29,21 @@ jobs:
       - name: Build Morning Brief & Dashboard Bundle
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python scripts/build_dashboard_data.py
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+        run: |
+          # Gemini summary only when a key is configured; the numeric guard falls back to the
+          # deterministic template whenever any number in the LLM text is not grounded in the data.
+          if [ -n "$GEMINI_API_KEY" ]; then
+            python scripts/build_dashboard_data.py --use-llm
+          else
+            python scripts/build_dashboard_data.py
+          fi
 
       - name: Upload Latest Morning Brief HTML Artifact
         uses: actions/upload-artifact@v4
         with:
           name: morning-brief-html
-          path: output_reports/briefs/latest_brief.html
+          path: |
+            output_reports/briefs/latest_brief.html
+            web/public/data/dashboard_bundle.json
+          if-no-files-found: error

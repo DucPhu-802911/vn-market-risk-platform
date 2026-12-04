@@ -1,41 +1,118 @@
 name: Daily EOD Market Ingestion & Medallion Sync
 
+# Flow (Mon–Fri 16:15 ICT, after Vietnam market close):
+#   1. Fetch current-year EOD OHLCV partition (CafeF -> VNDirect fallback) into data/bronze_ohlcv/.
+#   2. [DATABRICKS_TOKEN set]  Upload partitions to /Volumes/vnmarket/bronze/raw (pure-requests Files API).
+#   3. [DATABRICKS_JOB_ID set] Trigger the Databricks Medallion job via POST /api/2.1/jobs/run-now.
+#   4. Rebuild web/public/data/dashboard_bundle.json + docs/validation_report.md + latest brief HTML.
+#   5. [publish enabled]       Commit artifacts back to main ONLY when their content changed
+#                              (ignoring meta.generated_at). The push triggers Render auto-deploy of the
+#                              Static Site (vn-market-risk-workspace) and the FastAPI service, so the
+#                              hosted website refreshes without manual steps.
+#
+# Configuration (Settings -> Secrets and variables -> Actions):
+#   secrets.DATABRICKS_TOKEN   PAT for https://<your-workspace>.cloud.databricks.com (optional)
+#   secrets.DATABRICKS_HOST    override host (optional; defaults to the workspace above)
+#   vars.DATABRICKS_JOB_ID     numeric job id of "vn-market-risk-daily-medallion" (optional)
+#   vars.PUBLISH_ARTIFACTS     "false" disables the scheduled commit-back (default: enabled)
+#
+# NOTE: the bundle is computed from the committed hnx30_daily_prices.csv. Fetched partitions feed the
+# Databricks Bronze layer; they are not merged into that CSV automatically (see docs/architecture.md).
+
 on:
   schedule:
-    # 16:15 ICT (09:15 UTC) Monday–Friday after Vietnam market close
     - cron: "15 9 * * 1-5"
   workflow_dispatch:
     inputs:
       universe:
-        description: "Universe to backfill (hnx30 or vn30)"
+        description: "Universe to fetch (hnx30 or vn30)"
         required: false
         default: "hnx30"
+        type: choice
+        options: [hnx30, vn30]
+      publish:
+        description: "Commit refreshed bundle/report back to main (triggers Render redeploy)"
+        required: false
+        default: true
+        type: boolean
+      wait_for_databricks:
+        description: "Wait for the Databricks job run to finish"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-ingest
+  cancel-in-progress: false
+
+env:
+  # Job-level so they are visible to step-level `if:` expressions (step `env:` is not).
+  DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST || 'https://<your-workspace>.cloud.databricks.com' }}
+  DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+  DATABRICKS_JOB_ID: ${{ vars.DATABRICKS_JOB_ID || secrets.DATABRICKS_JOB_ID }}
+  DATABRICKS_VOLUME_PATH: /Volumes/vnmarket/bronze/raw
+  UNIVERSE: ${{ github.event.inputs.universe || 'hnx30' }}
 
 jobs:
   eod-ingest:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
+      - name: Set up Python 3.12
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
+          cache: pip
 
       - name: Install dependencies
         run: pip install -r requirements.txt
 
       - name: Fetch latest EOD OHLCV partition
         run: |
-          python ingestion/backfill.py --start-year $(date +%Y) --end-year $(date +%Y) --universe ${{ github.event.inputs.universe || 'hnx30' }} --cross-check
+          YEAR=$(date -u +%Y)
+          python ingestion/backfill.py --start-year "$YEAR" --end-year "$YEAR" --universe "$UNIVERSE" --cross-check
+          ls -la data/bronze_ohlcv || true
 
-      - name: Upload to Databricks Unity Catalog Volume (if token configured)
+      - name: Upload to Databricks Unity Catalog Volume
         if: env.DATABRICKS_TOKEN != ''
-        env:
-          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST || 'https://<your-workspace>.cloud.databricks.com' }}
-          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
-        run: python ingestion/upload_to_volume.py --local-dir data/bronze_ohlcv --volume-path /Volumes/vnmarket/bronze/raw
+        run: |
+          python ingestion/upload_to_volume.py \
+            --local-dir data/bronze_ohlcv \
+            --volume-path "$DATABRICKS_VOLUME_PATH" \
+            --method auto \
+            --allow-missing
+
+      - name: Trigger Databricks Medallion job (jobs/run-now)
+        if: env.DATABRICKS_TOKEN != '' && env.DATABRICKS_JOB_ID != ''
+        run: |
+          WAIT_FLAG=""
+          if [ "${{ github.event.inputs.wait_for_databricks }}" = "true" ]; then WAIT_FLAG="--wait"; fi
+          python ingestion/trigger_databricks_job.py --job-id "$DATABRICKS_JOB_ID" $WAIT_FLAG
 
       - name: Rebuild static dashboard bundle & validation report
         run: python scripts/build_dashboard_data.py
+
+      - name: Commit refreshed artifacts (auto-redeploys Render)
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          vars.PUBLISH_ARTIFACTS != 'false' &&
+          (github.event_name == 'schedule' || github.event.inputs.publish == 'true')
+        run: |
+          CHANGED=$(python scripts/detect_artifact_changes.py)
+          if [ -z "$CHANGED" ]; then
+            echo "No meaningful artifact changes (only generated_at differs) — nothing to publish."
+            exit 0
+          fi
+          echo "Publishing:"; echo "$CHANGED"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo "$CHANGED" | xargs git add --
+          git commit -m "chore(data): refresh dashboard bundle & validation report ($(date -u +%Y-%m-%d))"
+          git pull --rebase origin main
+          git push origin HEAD:main

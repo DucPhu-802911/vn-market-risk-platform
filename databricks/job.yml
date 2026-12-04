@@ -1,17 +1,12 @@
-# Databricks Asset Bundle / Serverless Workflow Job Definition
+# Databricks Asset Bundle resource — Serverless Medallion job (included from ../databricks.yml)
 # Target Workspace: https://<your-workspace>.cloud.databricks.com/?o=<your-workspace-id>
 # Workspace ID: <your-workspace-id>
 # Open Sharing ID: <your-opensharing-id>
-# Compatible with Databricks Free Edition Serverless Compute & Unity Catalog
-
-bundle:
-  name: vn-market-risk-platform
-
-targets:
-  free_edition:
-    default: true
-    workspace:
-      host: https://<your-workspace>.cloud.databricks.com
+#
+# Paths below are relative to THIS file (DAB rule), i.e. `./bronze_ingest.py` == databricks/bronze_ingest.py.
+# No cluster spec -> tasks run on Serverless compute (Databricks Free Edition).
+# Optional Supabase sync credentials: `databricks secrets create-scope vnmarket` then put keys
+# `supabase_url` and `supabase_service_role_key`; without them the sync task logs SKIPPED and succeeds.
 
 resources:
   jobs:
@@ -21,47 +16,64 @@ resources:
       schedule:
         quartz_cron_expression: "0 30 16 ? * MON-FRI"
         timezone_id: "Asia/Ho_Chi_Minh"
-        pause_status: "UNPAUSED"
+        pause_status: ${var.schedule_pause_status}
       max_concurrent_runs: 1
+
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "2"
+            dependencies:
+              # pandas/numpy ship with Serverless; PyYAML loads config/*.yml, requests is used by sync.
+              - PyYAML>=6.0.1
+              - requests>=2.32.0
+
       tasks:
         - task_key: bronze_ingest
+          environment_key: default
           spark_python_task:
-            python_file: "databricks/bronze_ingest.py"
+            python_file: ./bronze_ingest.py
             parameters:
               - "--mode"
               - "spark"
               - "--catalog"
-              - "vnmarket"
+              - "${var.catalog}"
               - "--volume-path"
-              - "/Volumes/vnmarket/bronze/raw"
+              - "${var.volume_path}"
 
         - task_key: silver_transform
           depends_on:
             - task_key: bronze_ingest
+          environment_key: default
           spark_python_task:
-            python_file: "databricks/silver_transform.py"
+            python_file: ./silver_transform.py
             parameters:
               - "--mode"
               - "spark"
               - "--catalog"
-              - "vnmarket"
+              - "${var.catalog}"
 
         - task_key: gold_build
           depends_on:
             - task_key: silver_transform
+          environment_key: default
           spark_python_task:
-            python_file: "databricks/gold_build.py"
+            python_file: ./gold_build.py
             parameters:
               - "--mode"
               - "spark"
               - "--catalog"
-              - "vnmarket"
+              - "${var.catalog}"
 
         - task_key: sync_to_supabase
           depends_on:
             - task_key: gold_build
+          environment_key: default
           spark_python_task:
-            python_file: "databricks/sync_to_supabase.py"
+            python_file: ./sync_to_supabase.py
             parameters:
+              # Relative paths are resolved against the synced repo root by the script.
               - "--bundle"
               - "web/public/data/dashboard_bundle.json"
+              - "--secret-scope"
+              - "vnmarket"

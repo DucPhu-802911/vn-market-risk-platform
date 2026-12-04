@@ -5,8 +5,11 @@ Strictly complies with `docs/data_contract.md` and enforces zero look-ahead bias
 """
 from __future__ import annotations
 
+import argparse
 from datetime import datetime, timezone
 import json
+import math
+import os
 from pathlib import Path
 import sys
 import time
@@ -121,11 +124,25 @@ def _build_sectors(scorecard: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return out
 
 
+def json_safe(value: Any) -> Any:
+    """Recursively convert NaN/Inf floats (incl. numpy) to None and numpy scalars to Python types."""
+    if isinstance(value, dict):
+        return {k: json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(v) for v in value]
+    if isinstance(value, np.generic):
+        value = value.item()
+    if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):
+        return None
+    return value
+
+
 def build_dashboard_bundle(
     csv_path: Path | str = PROJECT_ROOT / "hnx30_daily_prices.csv",
     bundle_output: Path | str = PROJECT_ROOT / "web" / "public" / "data" / "dashboard_bundle.json",
     validation_report_output: Path | str = PROJECT_ROOT / "docs" / "validation_report.md",
     latest_brief_html_output: Path | str = PROJECT_ROOT / "output_reports" / "briefs" / "latest_brief.html",
+    use_llm: bool = False,
 ) -> Dict[str, Any]:
     """Execute full quantitative pipeline and persist all production artifacts."""
     t0 = time.perf_counter()
@@ -282,7 +299,7 @@ def build_dashboard_bundle(
         num_days=5,
         data_mode=data_mode,
         is_stale=False,
-        use_llm=False,
+        use_llm=use_llm,
         alerts_cfg=alerts_cfg,
         risk_cfg=risk_cfg,
     )
@@ -394,7 +411,11 @@ def build_dashboard_bundle(
 
     out_file = Path(bundle_output)
     out_file.parent.mkdir(parents=True, exist_ok=True)
-    out_file.write_text(json.dumps(bundle, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    # NaN/Inf -> null: `JSON.parse` in the browser (and PostgREST) rejects bare NaN tokens.
+    out_file.write_text(
+        json.dumps(json_safe(bundle), ensure_ascii=False, separators=(",", ":"), allow_nan=False),
+        encoding="utf-8",
+    )
 
     total_elapsed = time.perf_counter() - t0
     size_mb = out_file.stat().st_size / (1024 * 1024)
@@ -407,4 +428,12 @@ def build_dashboard_bundle(
 
 
 if __name__ == "__main__":
-    build_dashboard_bundle()
+    parser = argparse.ArgumentParser(description="Build dashboard bundle, validation report and morning brief.")
+    parser.add_argument(
+        "--use-llm",
+        action="store_true",
+        default=os.getenv("BRIEF_USE_LLM", "").strip().lower() in {"1", "true", "yes"},
+        help="Request a Gemini summary (needs GEMINI_API_KEY); numeric guard falls back to template on any mismatch.",
+    )
+    cli_args = parser.parse_args()
+    build_dashboard_bundle(use_llm=cli_args.use_llm)

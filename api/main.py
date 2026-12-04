@@ -1,22 +1,31 @@
-"""FastAPI service exposing `/api/bundle`, live `/api/stress-test` (all 2,000 accounts), and `/api/health`."""
+"""FastAPI service exposing `/api/bundle`, live `/api/stress-test` (all 2,000 accounts), and `/api/health`.
+
+When `web/dist` exists (e.g. after `npm run build`), the same process also serves the Koyfin SPA:
+hashed `/assets/*`, `/data/*`, root-level static files, and an `index.html` fallback for client routes.
+"""
 from __future__ import annotations
 
 from functools import lru_cache
 import json
+import os
 from pathlib import Path
+import sys
 from typing import Any, Dict, List
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from risk.config import load_risk_config
-from risk.loan_book import generate_synthetic_loan_book
-from risk.stress_test import run_custom_stress_test
-
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:  # `uvicorn api.main:app` from any CWD
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from risk.config import load_risk_config  # noqa: E402
+from risk.loan_book import generate_synthetic_loan_book  # noqa: E402
+from risk.stress_test import run_custom_stress_test  # noqa: E402
+
 BUNDLE_PATH = PROJECT_ROOT / "web" / "public" / "data" / "dashboard_bundle.json"
 WEB_DIST_DIR = PROJECT_ROOT / "web" / "dist"
 
@@ -26,10 +35,12 @@ app = FastAPI(
     description="Quantitative Margin Risk Monitor, Stress Test Simulator, and Morning Brief API.",
 )
 
+_cors_origins = [o.strip() for o in os.getenv("CORS_ALLOW_ORIGINS", "*").split(",") if o.strip()] or ["*"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_cors_origins,
+    # Wildcard origins + credentials is invalid per the CORS spec; the API is cookie-less anyway.
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -62,15 +73,26 @@ def _load_full_loan_book() -> List[Dict[str, Any]]:
 
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
-    """Service liveness and data freshness probe."""
-    exists = BUNDLE_PATH.exists()
-    as_of = _load_bundle()["meta"]["as_of_date"] if exists else None
-    return {
-        "status": "ok" if exists else "degraded",
-        "bundle_ready": exists,
-        "as_of_date": as_of,
-        "accounts_loaded": len(_load_full_loan_book()) if exists else 0,
-    }
+    """Service liveness and data freshness probe (always HTTP 200 so Render keeps the instance up)."""
+    try:
+        bundle = _load_bundle()
+        return {
+            "status": "ok",
+            "bundle_ready": True,
+            "as_of_date": bundle.get("meta", {}).get("as_of_date"),
+            "data_mode": bundle.get("meta", {}).get("data_mode"),
+            "accounts_loaded": len(_load_full_loan_book()),
+            "spa_ready": (WEB_DIST_DIR / "index.html").exists(),
+        }
+    except Exception as exc:  # noqa: BLE001 — missing/corrupt bundle must not crash the probe
+        return {
+            "status": "degraded",
+            "bundle_ready": False,
+            "as_of_date": None,
+            "accounts_loaded": 0,
+            "spa_ready": (WEB_DIST_DIR / "index.html").exists(),
+            "error": str(exc)[:300],
+        }
 
 
 @app.get("/api/bundle")
@@ -109,14 +131,37 @@ def run_stress_test_endpoint(req: StressTestRequest) -> Dict[str, Any]:
     )
 
 
-if WEB_DIST_DIR.exists():
-    assets_dir = WEB_DIST_DIR / "assets"
-    data_dir = WEB_DIST_DIR / "data"
-    if assets_dir.exists():
-        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
-    if data_dir.exists():
-        app.mount("/data", StaticFiles(directory=str(data_dir)), name="data")
+@app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
+def api_not_found(rest: str) -> JSONResponse:
+    """Unknown API paths return JSON 404 instead of falling through to the SPA's index.html."""
+    return JSONResponse(status_code=404, content={"detail": f"Unknown API route: /api/{rest}"})
 
-    @app.get("/", include_in_schema=False)
+
+def _mount_spa(application: FastAPI, dist_dir: Path) -> None:
+    """Serve the built SPA: hashed assets, /data bundle, root static files, and index.html fallback."""
+    index_html = dist_dir / "index.html"
+    if not index_html.exists():
+        return
+    dist_root = dist_dir.resolve()
+    for sub in ("assets", "data"):
+        if (dist_dir / sub).is_dir():
+            application.mount(f"/{sub}", StaticFiles(directory=str(dist_dir / sub)), name=f"spa-{sub}")
+
+    @application.get("/", include_in_schema=False)
     def serve_spa_root() -> FileResponse:
-        return FileResponse(str(WEB_DIST_DIR / "index.html"))
+        return FileResponse(str(index_html), headers={"Cache-Control": "no-cache"})
+
+    @application.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str) -> FileResponse:
+        candidate = (dist_dir / full_path).resolve()
+        # Real file inside dist (favicon, robots.txt, ...) -> serve it; path traversal is rejected.
+        if candidate.is_file() and dist_root in candidate.parents:
+            return FileResponse(str(candidate))
+        # Missing file with an extension (e.g. stale /assets/old.js) -> genuine 404, not HTML.
+        if Path(full_path).suffix:
+            raise HTTPException(status_code=404, detail="Not Found")
+        # Client-side route (/risk, /scorecard/BVS, ...) -> SPA shell.
+        return FileResponse(str(index_html), headers={"Cache-Control": "no-cache"})
+
+
+_mount_spa(app, WEB_DIST_DIR)

@@ -101,7 +101,16 @@ Target Workspace: `https://<your-workspace>.cloud.databricks.com/?o=<your-worksp
    .\.venv\Scripts\python.exe ingestion/backfill.py --start-year 2020 --end-year 2025 --universe hnx30 --cross-check
    .\.venv\Scripts\python.exe ingestion/upload_to_volume.py --local-dir data/bronze_ohlcv --volume-path /Volumes/vnmarket/bronze/raw
    ```
-4. Deploy [`databricks/job.yml`](databricks/job.yml) to run the daily Serverless Medallion DAG (`bronze_ingest -> silver_transform -> gold_build -> sync_to_supabase`).
+   The uploader uses `databricks-sdk` when installed, otherwise a pure-`requests` call to the Files API (`PUT /api/2.0/fs/files/Volumes/...`) — no extra dependency needed in GitHub Actions.
+4. Deploy the Asset Bundle ([`databricks.yml`](databricks.yml) → [`databricks/job.yml`](databricks/job.yml)) to run the daily Serverless Medallion DAG (`bronze_ingest -> silver_transform -> gold_build -> sync_to_supabase`):
+   ```powershell
+   databricks bundle validate; databricks bundle deploy -t free_edition
+   ```
+   Bronze always unions the repo history (`hnx30_daily_prices.csv`) with every EOD CSV in the Volume (newer rows win) and bootstraps from history alone when the Volume is empty. Supabase sync reads `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` from env or secret scope `vnmarket` and logs `SKIPPED` when absent.
+5. Optional GitHub → Databricks trigger: set Actions variable `DATABRICKS_JOB_ID`; `daily_ingest.yml` then calls `POST /api/2.1/jobs/run-now` after uploading (set bundle variable `schedule_pause_status=PAUSED` to avoid a duplicate 16:30 run).
+
+### Daily Auto-Refresh Loop (GitHub → Render)
+`daily_ingest.yml` rebuilds `dashboard_bundle.json`, `docs/validation_report.md` and the latest brief, runs [`scripts/detect_artifact_changes.py`](scripts/detect_artifact_changes.py) (ignores `generated_at` and timing-only diffs) and commits **only meaningful changes** back to `main`. Render auto-deploys on that push (Static Site `buildFilter: web/**`; the API rebuilds its bundle at build time). Disable with Actions variable `PUBLISH_ARTIFACTS=false`; if `main` is branch-protected, allow `github-actions[bot]` to push.
 
 ### 7. Power BI Desktop (Data Analyst Pack)
 See [`powerbi/README.md`](powerbi/README.md) for Supabase Postgres connection queries ([`power_query_supabase.m`](powerbi/power_query_supabase.m)) and point-in-time DAX measures ([`measures.dax`](powerbi/measures.dax)).
@@ -111,7 +120,8 @@ See [`powerbi/README.md`](powerbi/README.md) for Supabase Postgres connection qu
 ## Transparent Limitations
 1. **Offline Liquidity Proxy (`eod_close_proxy`)**: The committed `hnx30_daily_prices.csv` contains adjusted closing prices only. ADTV and Amihud illiquidity use strictly causal tier-based proxies until `ingestion/backfill.py` populates real OHLCV turnover (`data_mode="ohlcv_live"`).
 2. **Survivorship Bias**: `hnx30_daily_prices.csv` covers the 30 current HNX30 constituents backfilled to 2020-01-02 (which explains why equal-weighted walk-forward strategies materially outperformed `HNXINDEX` over 2021–2025). The Silver layer includes `silver.index_membership` (`effective_from`, `effective_to`) for survivorship-free point-in-time backtesting once full exchange history is loaded.
-3. **Synthetic Margin Loan Book**: Real retail brokerage client balances are confidential; stress test metrics operate on a deterministic synthetic 2,000-account book (`seed=42`).
+3. **Live EOD feed not yet merged into the canonical CSV**: `daily_ingest.yml` lands fresh OHLCV partitions in `data/bronze_ohlcv/` → Databricks Bronze, but the static bundle is computed from the committed `hnx30_daily_prices.csv`; until those partitions are reconciled into that file (units/adjustment check), the hosted bundle's `as_of_date` only advances when the CSV is updated.
+4. **Synthetic Margin Loan Book**: Real retail brokerage client balances are confidential; stress test metrics operate on a deterministic synthetic 2,000-account book (`seed=42`).
 
 ## Documentation Index
 - [Business Requirements (BRD)](docs/brd.md)

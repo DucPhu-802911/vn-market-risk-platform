@@ -1,12 +1,18 @@
 """Morning Market Brief builder producing structured JSON entries + rendered HTML."""
 from __future__ import annotations
 
+import argparse
 from datetime import timedelta
 from pathlib import Path
+import sys
 from typing import Any, Dict, List, Optional
 
 import jinja2
 import pandas as pd
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:  # allow `python brief/build_brief.py`
+    sys.path.insert(0, str(_REPO_ROOT))
 
 from brief.llm_summary import generate_guarded_summary
 from risk.scoring import generate_alerts
@@ -176,3 +182,72 @@ def build_morning_briefs(
         briefs.append(brief_entry)
 
     return briefs
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """CLI: build the latest morning brief(s) straight from the price CSV.
+
+    `--dry-run` computes and validates everything (incl. numeric guard) but writes nothing.
+    """
+    from data_loader import validate_price_frame
+    from risk.config import load_alerts_config, load_risk_config, load_universe_config
+    from risk.metrics import compute_point_in_time_metrics
+    from risk.scoring import compute_risk_scores
+
+    parser = argparse.ArgumentParser(description="Build the 07:30 ICT Morning Market Brief.")
+    parser.add_argument("--csv", default=str(_REPO_ROOT / "hnx30_daily_prices.csv"))
+    parser.add_argument("--output", default=str(_REPO_ROOT / "output_reports" / "briefs" / "latest_brief.html"))
+    parser.add_argument("--num-days", type=int, default=1)
+    parser.add_argument("--use-llm", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+
+    risk_cfg = load_risk_config()
+    universe_cfg = load_universe_config()
+    alerts_cfg = load_alerts_config()
+    benchmark = str(universe_cfg.get("benchmark_index", "HNXINDEX"))
+
+    raw = pd.read_csv(args.csv, index_col="date", parse_dates=True)
+    raw = raw.loc[:, ~raw.columns.str.contains("^Unnamed")].sort_index()
+    clean, _ = validate_price_frame(
+        raw,
+        price_band=float(risk_cfg["price_bands"]["HNX"]),
+        band_buffer=float(risk_cfg.get("dq_band_breach_buffer", 0.005)),
+    )
+    metrics_df, data_mode = compute_point_in_time_metrics(clean, risk_cfg=risk_cfg, universe_cfg=universe_cfg)
+    scored = compute_risk_scores(metrics_df, risk_cfg=risk_cfg)
+    briefs = build_morning_briefs(
+        scored,
+        clean,
+        benchmark_col=benchmark,
+        num_days=args.num_days,
+        data_mode=data_mode,
+        use_llm=args.use_llm,
+        alerts_cfg=alerts_cfg,
+        risk_cfg=risk_cfg,
+    )
+    if not briefs:
+        print("[build_brief] No trading dates available — nothing built.")
+        return 1
+
+    latest = briefs[0]
+    guard = latest["guarded_summary"]
+    print(f"[build_brief] date={latest['date']} status={latest['status']} data_mode={data_mode}")
+    print(f"[build_brief] headline: {latest['headline']}")
+    print(
+        f"[build_brief] numeric guard passed={guard['guard_passed']} "
+        f"checked={len(guard['checked_numbers'])} rejected={len(guard['rejected_numbers'])} "
+        f"html_chars={len(latest['html'])}"
+    )
+    if args.dry_run:
+        print(f"[build_brief] DRY RUN — would write {args.output}")
+        return 0 if guard["guard_passed"] else 2
+    out = Path(args.output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(latest["html"], encoding="utf-8")
+    print(f"[build_brief] Wrote {out}")
+    return 0 if guard["guard_passed"] else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

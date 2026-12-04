@@ -1,9 +1,15 @@
 """Databricks Medallion — Bronze Layer Ingestion (`bronze.raw_eod_prices`).
 
-Reads landed CSV/Parquet EOD files from Unity Catalog Volume (`/Volumes/vnmarket/bronze/raw`)
-or falls back to the repository's bundled `hnx30_daily_prices.csv` on first bootstrap,
-normalizes both wide (`date, BVS, CAP, ...`) and long (`date, ticker, close, ...`) CSV layouts
-into canonical long EOD rows, and writes immutable Bronze Delta tables with ingest metadata.
+Canonical Bronze = long EOD rows ``date, ticker, open, high, low, close, volume, _ingested_at, _source_file``.
+
+Sources (in precedence order, later wins on duplicate ``(date, ticker)``):
+1. Historical base: the repository's ``hnx30_daily_prices.csv`` (wide close matrix, 2020+). Always
+   included so Gold rolling windows (52W drawdown, 60D beta, ...) have full history even when the
+   Volume only holds the current-year partition uploaded by GitHub Actions.
+2. Every EOD CSV landed in the Unity Catalog Volume (``/Volumes/vnmarket/bronze/raw``), wide or long.
+   DQ side-files (``*_dq_*.csv``) and anything that is not a price file are skipped.
+
+If the Volume is empty or missing (first run), the job bootstraps from the repo CSV alone.
 """
 from __future__ import annotations
 
@@ -11,73 +17,84 @@ import argparse
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+
+from medallion_common import (  # noqa: E402
+    bootstrap_sys_path,
+    combine_bronze_frames,
+    is_eod_price_frame,
+    iter_volume_csvs,
+    normalize_to_long_eod,
+    to_spark_df,
+)
+
+REPO_ROOT = bootstrap_sys_path(__file__)
+DEFAULT_BASE_CSV = REPO_ROOT / "hnx30_daily_prices.csv"
 
 
-def _normalize_to_long_eod(df: pd.DataFrame, source_label: str, ingested_at: str) -> pd.DataFrame:
-    """Convert either wide price matrix (`date, BVS, ...`) or long OHLCV CSV into canonical long EOD rows."""
-    cols_lower = {c.lower(): c for c in df.columns}
-    if "ticker" in cols_lower and "close" in cols_lower:
-        out = pd.DataFrame(
-            {
-                "date": pd.to_datetime(df[cols_lower["date"]]).dt.strftime("%Y-%m-%d"),
-                "ticker": df[cols_lower["ticker"]].astype(str).str.upper(),
-                "open": pd.to_numeric(df[cols_lower["open"]], errors="coerce") if "open" in cols_lower else pd.NA,
-                "high": pd.to_numeric(df[cols_lower["high"]], errors="coerce") if "high" in cols_lower else pd.NA,
-                "low": pd.to_numeric(df[cols_lower["low"]], errors="coerce") if "low" in cols_lower else pd.NA,
-                "close": pd.to_numeric(df[cols_lower["close"]], errors="coerce"),
-                "volume": pd.to_numeric(df[cols_lower["volume"]], errors="coerce") if "volume" in cols_lower else pd.NA,
-            }
-        )
-    else:
-        date_col = cols_lower.get("date", df.columns[0])
-        value_cols = [c for c in df.columns if c != date_col and not str(c).startswith("_") and not str(c).startswith("Unnamed")]
-        melted = df.melt(id_vars=[date_col], value_vars=value_cols, var_name="ticker", value_name="close")
-        out = pd.DataFrame(
-            {
-                "date": pd.to_datetime(melted[date_col]).dt.strftime("%Y-%m-%d"),
-                "ticker": melted["ticker"].astype(str).str.upper(),
-                "open": pd.NA,
-                "high": pd.NA,
-                "low": pd.NA,
-                "close": pd.to_numeric(melted["close"], errors="coerce"),
-                "volume": pd.NA,
-            }
-        )
-    out["_ingested_at"] = ingested_at
-    out["_source_file"] = source_label
-    return out
+def collect_bronze_frames(
+    base_csv: Optional[Path],
+    extra_csvs: List[Path],
+    ingested_at: str,
+) -> Dict[str, Any]:
+    """Read, filter and normalize all candidate files into one canonical long Bronze frame."""
+    frames: List[pd.DataFrame] = []
+    used: List[str] = []
+    skipped: List[str] = []
+
+    sources: List[Path] = ([base_csv] if base_csv is not None and base_csv.exists() else []) + list(extra_csvs)
+    for fpath in sources:
+        if "_dq_" in fpath.name.lower():
+            skipped.append(f"{fpath} (dq side-file)")
+            continue
+        try:
+            pdf = pd.read_csv(fpath)
+        except Exception as exc:  # noqa: BLE001 — a single corrupt landing file must not kill the DAG
+            skipped.append(f"{fpath} (unreadable: {exc})")
+            continue
+        if not is_eod_price_frame(pdf):
+            skipped.append(f"{fpath} (not an EOD price file)")
+            continue
+        frames.append(normalize_to_long_eod(pdf, source_label=str(fpath), ingested_at=ingested_at))
+        used.append(str(fpath))
+
+    combined = combine_bronze_frames(frames)
+    return {"frame": combined, "used": used, "skipped": skipped}
 
 
 def run_bronze_local(
-    input_path: Path | str = "hnx30_daily_prices.csv",
+    input_path: Path | str = DEFAULT_BASE_CSV,
     output_dir: Path | str = "data/medallion/bronze",
+    landing_dir: Optional[Path | str] = None,
 ) -> Dict[str, Any]:
-    """Local Bronze layer runner (pandas fallback when running outside Databricks)."""
+    """Local Bronze runner (pandas). Mirrors the Spark path and writes canonical long CSV."""
     start = datetime.now(timezone.utc)
-    src = Path(input_path)
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
-
-    df = pd.read_csv(src)
     ingested_at = start.strftime("%Y-%m-%dT%H:%M:%SZ")
-    df["_ingested_at"] = ingested_at
-    df["_source_file"] = src.name
+
+    extra = iter_volume_csvs(str(landing_dir)) if landing_dir else []
+    result = collect_bronze_frames(Path(input_path), extra, ingested_at)
+    combined = result["frame"]
+    if combined.empty:
+        raise FileNotFoundError(f"No EOD price rows found in '{input_path}' or landing dir '{landing_dir}'.")
 
     target = out / "bronze_raw_eod_prices.csv"
-    df.to_csv(target, index=False)
+    combined.to_csv(target, index=False)
     duration_s = (datetime.now(timezone.utc) - start).total_seconds()
     return {
         "step": "bronze_ingest",
-        "rows_in": int(len(df)),
-        "rows_out": int(len(df)),
+        "rows_in": int(len(combined)),
+        "rows_out": int(len(combined)),
         "rows_quarantined": 0,
+        "files_used": len(result["used"]),
+        "files_skipped": len(result["skipped"]),
         "duration_s": round(duration_s, 3),
         "status": "SUCCESS",
         "output_path": str(target),
@@ -87,75 +104,55 @@ def run_bronze_local(
 def run_bronze_spark(
     volume_path: str = "/Volumes/vnmarket/bronze/raw",
     catalog: str = "vnmarket",
+    include_history_base: bool = True,
 ) -> None:
-    """Databricks Serverless Spark Bronze ingestion into Unity Catalog Delta table.
-
-    Reads all CSV files from `volume_path` when present; if the Volume is empty on
-    first run, automatically bootstraps from the repository's `hnx30_daily_prices.csv`
-    so the Serverless DAG succeeds end-to-end out of the box.
-    """
+    """Databricks Serverless Spark Bronze ingestion into a Unity Catalog Delta table."""
     from pyspark.sql import SparkSession  # type: ignore[import-not-found]
-    from pyspark.sql.types import DoubleType, StringType, StructField, StructType  # type: ignore[import-not-found]
 
     spark = SparkSession.builder.getOrCreate()
     spark.sql(f"CREATE SCHEMA IF NOT EXISTS {catalog}.bronze")
     ingested_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    vol_dir = Path(volume_path)
-    csv_files: List[Path] = []
-    if vol_dir.exists() and vol_dir.is_dir():
-        csv_files = sorted(vol_dir.rglob("*.csv"))
+    volume_csvs = iter_volume_csvs(volume_path)
+    if not volume_csvs:
+        print(f"[bronze_ingest] Volume '{volume_path}' has no CSV files yet — bootstrapping from repo history only.")
+    base = DEFAULT_BASE_CSV if include_history_base or not volume_csvs else None
+    if base is not None and not base.exists():
+        print(f"[bronze_ingest] WARNING: history base '{base}' not found (REPO_ROOT={REPO_ROOT}).")
 
-    if not csv_files:
-        fallback_csv = REPO_ROOT / "hnx30_daily_prices.csv"
-        if not fallback_csv.exists():
-            raise FileNotFoundError(
-                f"No CSV files found in Unity Catalog Volume '{volume_path}' and fallback '{fallback_csv}' is missing."
-            )
-        print(f"[bronze_ingest] Volume '{volume_path}' has no CSV files yet — bootstrapping from repo '{fallback_csv.name}'.")
-        csv_files = [fallback_csv]
+    result = collect_bronze_frames(base, volume_csvs, ingested_at)
+    for s in result["skipped"]:
+        print(f"[bronze_ingest] skipped {s}")
+    combined = result["frame"]
+    if combined.empty:
+        raise FileNotFoundError(
+            f"No EOD price rows found in Volume '{volume_path}' and history base '{DEFAULT_BASE_CSV}'."
+        )
 
-    frames: List[pd.DataFrame] = []
-    for fpath in csv_files:
-        pdf = pd.read_csv(fpath)
-        frames.append(_normalize_to_long_eod(pdf, source_label=str(fpath), ingested_at=ingested_at))
-
-    combined = pd.concat(frames, ignore_index=True)
-    for col in ["open", "high", "low", "close", "volume"]:
-        combined[col] = pd.to_numeric(combined[col], errors="coerce").astype("float64")
-
-    schema = StructType(
-        [
-            StructField("date", StringType(), True),
-            StructField("ticker", StringType(), True),
-            StructField("open", DoubleType(), True),
-            StructField("high", DoubleType(), True),
-            StructField("low", DoubleType(), True),
-            StructField("close", DoubleType(), True),
-            StructField("volume", DoubleType(), True),
-            StructField("_ingested_at", StringType(), True),
-            StructField("_source_file", StringType(), True),
-        ]
-    )
-    spark_df = spark.createDataFrame(combined, schema=schema)
+    spark_df = to_spark_df(spark, combined)
     (
         spark_df.write.format("delta")
         .mode("overwrite")
         .option("overwriteSchema", "true")
         .saveAsTable(f"{catalog}.bronze.raw_eod_prices")
     )
-    print(f"[bronze_ingest] Wrote {len(combined):,} canonical rows to {catalog}.bronze.raw_eod_prices")
+    print(
+        f"[bronze_ingest] Wrote {len(combined):,} canonical rows from {len(result['used'])} file(s) "
+        f"to {catalog}.bronze.raw_eod_prices"
+    )
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Bronze EOD Ingestion")
     parser.add_argument("--mode", choices=["local", "spark"], default="local")
-    parser.add_argument("--input", default="hnx30_daily_prices.csv")
+    parser.add_argument("--input", default=str(DEFAULT_BASE_CSV))
+    parser.add_argument("--landing-dir", default=None, help="Local stand-in for the Volume (e.g. data/bronze_ohlcv).")
     parser.add_argument("--output-dir", default="data/medallion/bronze")
     parser.add_argument("--volume-path", default="/Volumes/vnmarket/bronze/raw")
     parser.add_argument("--catalog", default="vnmarket")
+    parser.add_argument("--no-history-base", action="store_true", help="Spark mode: ingest Volume files only.")
     args = parser.parse_args()
     if args.mode == "spark":
-        run_bronze_spark(args.volume_path, args.catalog)
+        run_bronze_spark(args.volume_path, args.catalog, include_history_base=not args.no_history_base)
     else:
-        print(run_bronze_local(args.input, args.output_dir))
+        print(run_bronze_local(args.input, args.output_dir, landing_dir=args.landing_dir))

@@ -180,12 +180,13 @@ def generate_guarded_summary(
             f"Top turnover: {brief_data.get('top_turnover')}, Alert count: {len(brief_data.get('risk_alerts', []))}."
         )
         try:
-            url = (
-                "https://generativelanguage.googleapis.com/v1beta/models/"
-                f"gemini-1.5-flash:generateContent?key={api_key}"
-            )
+            # gemini-1.5-* models are retired; model is configurable via GEMINI_MODEL.
+            model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            # Key goes in a header, not the query string, so it never lands in request/proxy logs.
             resp = requests.post(
                 url,
+                headers={"x-goog-api-key": api_key},
                 json={"contents": [{"parts": [{"text": prompt}]}]},
                 timeout=12,
             )
@@ -198,7 +199,8 @@ def generate_guarded_summary(
                     .get("text", "")
                     .strip()
                 )
-        except requests.RequestException:
+        except (requests.RequestException, ValueError, KeyError, IndexError, AttributeError, TypeError):
+            # Network failure or malformed/blocked response (e.g. `candidates: []`) -> deterministic fallback.
             candidate_text = None
 
     if candidate_text:

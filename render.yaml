@@ -1,23 +1,43 @@
 # Render.com Blueprint — VN Market Risk Platform (Koyfin Workspace + FastAPI)
 # Deploy with 1 click: Render Dashboard -> New -> Blueprint -> Connect GitHub Repo
 # Both services run on Render Free Tier ($0/month).
+#
+# Auto-refresh loop: .github/workflows/daily_ingest.yml commits a refreshed
+# web/public/data/dashboard_bundle.json to main whenever its content changes -> Render auto-deploys
+# the Static Site (buildFilter matches web/**) and the API (rebuilds its own bundle at build time).
 
 services:
-  # 1. Koyfin-Style Financial Workspace (Static Site — 0ms cold start, always instant for CV links)
+  # 1. Koyfin-Style Financial Workspace (Static Site — no cold start)
   - type: web
     name: vn-market-risk-workspace
     runtime: static
     rootDir: web
-    buildCommand: npm install && npm run build
+    # `npm ci` installs exactly what package-lock.json pins (lockfile v3 includes the Linux
+    # @rollup/rollup-linux-x64-gnu and @esbuild/linux-x64 binaries). `tsc -b` + `vite build`.
+    buildCommand: npm ci && npm run build
     staticPublishPath: dist
+    autoDeploy: true
+    buildFilter:
+      paths:
+        - web/**
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
     headers:
       - path: /*
         name: X-Frame-Options
         value: SAMEORIGIN
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
       - path: /data/dashboard_bundle.json
         name: Cache-Control
         value: public, max-age=300
     routes:
+      # Rewrites apply only when no static file exists at the path -> SPA client routes resolve.
       - type: rewrite
         source: /*
         destination: /index.html
@@ -27,12 +47,15 @@ services:
     name: vn-market-risk-api
     runtime: python
     plan: free
+    autoDeploy: true
     buildCommand: pip install -r requirements.txt && python scripts/build_dashboard_data.py
     startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.10
+      - key: CORS_ALLOW_ORIGINS
+        value: "*"
       - key: DATABRICKS_HOST
         value: https://<your-workspace>.cloud.databricks.com
       - key: DATABRICKS_WORKSPACE_ID

@@ -2,7 +2,9 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
-  base: './',
+  // Absolute base: Render Static Site and FastAPI both serve the SPA from `/`, and the index.html
+  // rewrite for client routes needs `/assets/*` (a relative `./assets` breaks on nested paths).
+  base: '/',
   plugins: [react()],
   server: {
     port: 5173,

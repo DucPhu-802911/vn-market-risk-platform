@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main, master]
 
+permissions:
+  contents: read
+
 jobs:
   test-python:
     runs-on: ubuntu-latest
@@ -13,18 +16,54 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
+      - name: Set up Python 3.12 (matches Render PYTHON_VERSION)
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
+          cache: pip
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run pytest suite (anti-look-ahead, DQ, scoring, numeric guard)
+      - name: Run pytest suite (anti-look-ahead, DQ, scoring, numeric guard, pipeline links)
         run: pytest -v
+
+      - name: Local Medallion chain (bronze -> silver -> gold)
+        run: |
+          python databricks/bronze_ingest.py --mode local
+          python databricks/silver_transform.py --mode local
+          python databricks/gold_build.py --mode local
 
       - name: Verify dashboard bundle build
         run: python scripts/build_dashboard_data.py
+
+      - name: Dry-run uploader, brief and Supabase sync
+        run: |
+          mkdir -p data/bronze_ohlcv && cp hnx30_daily_prices.csv data/bronze_ohlcv/
+          python ingestion/upload_to_volume.py --local-dir data/bronze_ohlcv --dry-run
+          python brief/build_brief.py --dry-run
+          python databricks/sync_to_supabase.py --dry-run
+
+  build-web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22 (matches Render NODE_VERSION)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install (lockfile must be in sync)
+        run: npm ci
+
+      - name: Type-check & build (Linux, case-sensitive FS)
+        run: npm run build

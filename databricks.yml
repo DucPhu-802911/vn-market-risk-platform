@@ -1,0 +1,44 @@
+# Databricks Asset Bundle root — VN Market Risk Platform
+# Workspace: https://<your-workspace>.cloud.databricks.com/?o=<your-workspace-id> (Free Edition, Serverless)
+#
+#   databricks bundle validate
+#   databricks bundle deploy  -t free_edition
+#   databricks bundle run     -t free_edition vn_market_risk_daily_medallion
+#
+# The bundle root is the repository root, so `config/`, `risk/`, `data_loader.py`, `utils.py` and
+# `hnx30_daily_prices.csv` are synced next to `databricks/*.py` (the scripts resolve REPO_ROOT by
+# locating `config/risk_weights.yml`). The job itself is defined in `databricks/job.yml`.
+
+bundle:
+  name: vn-market-risk-platform
+
+include:
+  - databricks/job.yml
+
+variables:
+  catalog:
+    description: Unity Catalog catalog for bronze/silver/gold schemas
+    default: vnmarket
+  volume_path:
+    description: Landing Volume for raw EOD files uploaded by GitHub Actions
+    default: /Volumes/vnmarket/bronze/raw
+  schedule_pause_status:
+    description: >-
+      UNPAUSED runs the job at 16:30 ICT. Set to PAUSED if GitHub Actions triggers it via
+      jobs/run-now (DATABRICKS_JOB_ID) to avoid a second identical daily run.
+    default: UNPAUSED
+
+sync:
+  exclude:
+    - web/node_modules/**
+    - web/dist/**
+    - data/**
+    - .venv/**
+
+targets:
+  free_edition:
+    default: true
+    mode: production
+    workspace:
+      host: https://<your-workspace>.cloud.databricks.com
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}

@@ -61,9 +61,11 @@ export const App: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('./data/dashboard_bundle.json', { cache: 'no-cache' });
+      // Resolve against Vite's base (not the current URL) so deep links like /risk/BVS still find the bundle.
+      const bundleUrl = `${import.meta.env.BASE_URL}data/dashboard_bundle.json`;
+      const res = await fetch(bundleUrl, { cache: 'no-cache' });
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status} while loading ./data/dashboard_bundle.json`);
+        throw new Error(`HTTP ${res.status} while loading ${bundleUrl}`);
       }
       const data = (await res.json()) as DashboardBundle;
       setBundle(data);

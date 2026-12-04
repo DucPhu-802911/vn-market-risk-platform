@@ -2,11 +2,17 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+import sys
 from typing import List
 
 import pandas as pd
+
+# Allow `python ingestion/backfill.py` (GitHub Actions) as well as `python -m ingestion.backfill`.
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 from ingestion.client import IngestionClient
 from risk.config import load_universe_config
@@ -31,7 +37,7 @@ def run_backfill(
 
     for year in range(start_year, end_year + 1):
         start_dt = datetime(year, 1, 1)
-        end_dt = min(datetime(year, 12, 31), datetime.utcnow())
+        end_dt = min(datetime(year, 12, 31), datetime.now(timezone.utc).replace(tzinfo=None))
         year_frames: List[pd.DataFrame] = []
         dq_rows = []
 
@@ -56,7 +62,7 @@ def run_backfill(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Chunked-by-year EOD OHLCV backfill.")
     parser.add_argument("--start-year", type=int, default=2020)
-    parser.add_argument("--end-year", type=int, default=datetime.utcnow().year)
+    parser.add_argument("--end-year", type=int, default=datetime.now(timezone.utc).year)
     parser.add_argument("--universe", type=str, default="hnx30", choices=["hnx30", "vn30"])
     parser.add_argument("--output-dir", type=str, default="data/bronze_ohlcv")
     parser.add_argument("--cross-check", action="store_true")

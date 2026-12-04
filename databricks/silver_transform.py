@@ -13,32 +13,70 @@ import argparse
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import pandas as pd
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+_HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
 
-from data_loader import validate_price_frame
-from risk.config import load_risk_config, load_universe_config
+from medallion_common import bootstrap_sys_path, first_existing, read_price_matrix, to_spark_df  # noqa: E402
+
+REPO_ROOT = bootstrap_sys_path(__file__)
+
+from data_loader import validate_price_frame  # noqa: E402
+from risk.config import load_risk_config, load_universe_config  # noqa: E402
+
+DEFAULT_BRONZE_LOCAL = Path("data/medallion/bronze/bronze_raw_eod_prices.csv")
+
+
+def resolve_local_input(explicit: Optional[str]) -> Path:
+    """Explicit `--input`, else the local Bronze output, else the repo history CSV."""
+    if explicit:
+        return Path(explicit)
+    found = first_existing([DEFAULT_BRONZE_LOCAL, REPO_ROOT / "hnx30_daily_prices.csv"])
+    if found is None:
+        raise FileNotFoundError("No Bronze output or hnx30_daily_prices.csv found; run bronze_ingest.py first.")
+    return found
+
+
+def build_index_membership(universe_cfg: Dict[str, Any], start_date_str: str) -> pd.DataFrame:
+    rows = [
+        {"index_code": "HNX30", "ticker": str(item["ticker"]), "effective_from": start_date_str, "effective_to": None}
+        for item in universe_cfg.get("hnx30", [])
+    ]
+    return pd.DataFrame(rows, columns=["index_code", "ticker", "effective_from", "effective_to"])
+
+
+def build_trading_calendar(trade_dates: pd.DatetimeIndex) -> pd.DataFrame:
+    idx = pd.DatetimeIndex(sorted(set(pd.to_datetime(trade_dates))))
+    cal_df = pd.DataFrame({"trade_date": idx})
+    cal_df["year"] = cal_df["trade_date"].dt.year
+    cal_df["month"] = cal_df["trade_date"].dt.month
+    cal_df["day_of_week"] = cal_df["trade_date"].dt.day_of_week
+    month_ends = pd.Series(idx, index=idx).resample("ME").last().dropna().values
+    cal_df["is_month_end"] = cal_df["trade_date"].isin(month_ends)
+    return cal_df
 
 
 def run_silver_local(
-    bronze_csv: Path | str = "hnx30_daily_prices.csv",
+    bronze_csv: Path | str | None = None,
     output_dir: Path | str = "data/medallion/silver",
 ) -> Dict[str, Any]:
-    """Run Silver conformance, DQ quarantine, and dimension builds locally."""
+    """Run Silver conformance, DQ quarantine, and dimension builds locally.
+
+    Accepts the canonical long Bronze CSV (default) or a wide price matrix.
+    """
     start = datetime.now(timezone.utc)
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
+    src = resolve_local_input(str(bronze_csv) if bronze_csv else None)
 
     risk_cfg = load_risk_config()
     universe_cfg = load_universe_config()
 
-    raw_df = pd.read_csv(bronze_csv, index_col="date", parse_dates=True)
-    raw_df = raw_df.drop(columns=["_ingested_at", "_source_file"], errors="ignore")
+    raw_df = read_price_matrix(src)
     raw_df = raw_df.loc[~raw_df.index.duplicated(keep="last")].sort_index()
 
     hnx_band = float(risk_cfg["price_bands"]["HNX"])
@@ -74,27 +112,11 @@ def run_silver_local(
     pd.DataFrame(dim_rows).to_csv(out / "dim_stock.csv", index=False)
 
     # dim_trading_calendar
-    cal_df = pd.DataFrame({"trade_date": clean_df.index})
-    cal_df["year"] = cal_df["trade_date"].dt.year
-    cal_df["month"] = cal_df["trade_date"].dt.month
-    cal_df["day_of_week"] = cal_df["trade_date"].dt.dayofweek
-    cal_df["is_month_end"] = cal_df["trade_date"].isin(
-        pd.Series(clean_df.index, index=clean_df.index).resample("ME").last().values
-    )
-    cal_df.to_csv(out / "dim_trading_calendar.csv", index=False)
+    build_trading_calendar(clean_df.index).to_csv(out / "dim_trading_calendar.csv", index=False)
 
     # Point-in-time index_membership table
     start_date_str = clean_df.index.min().strftime("%Y-%m-%d")
-    membership_rows = [
-        {
-            "index_code": "HNX30",
-            "ticker": str(item["ticker"]),
-            "effective_from": start_date_str,
-            "effective_to": None,
-        }
-        for item in universe_cfg.get("hnx30", [])
-    ]
-    pd.DataFrame(membership_rows).to_csv(out / "index_membership.csv", index=False)
+    build_index_membership(universe_cfg, start_date_str).to_csv(out / "index_membership.csv", index=False)
 
     duration_s = (datetime.now(timezone.utc) - start).total_seconds()
     rows_in = int(len(fact_long))
@@ -106,6 +128,7 @@ def run_silver_local(
         "rows_quarantined": rows_q,
         "duration_s": round(duration_s, 3),
         "status": "SUCCESS",
+        "input_path": str(src),
         "quarantine": quarantine,
     }
 
@@ -121,8 +144,10 @@ def run_silver_spark(catalog: str = "vnmarket") -> None:
     w_dedup = Window.partitionBy("date", "ticker").orderBy(F.col("_ingested_at").desc())
     dedup = bronze.withColumn("_rn", F.row_number().over(w_dedup)).filter(F.col("_rn") == 1).drop("_rn")
 
-    invalid = dedup.filter((F.col("close").isNull()) | (F.col("close") <= 0))
-    valid = dedup.filter((F.col("close").isNotNull()) & (F.col("close") > 0))
+    # NaN must be tested explicitly: Spark orders NaN above every double, so `NaN > 0` is TRUE.
+    bad_close = F.col("close").isNull() | F.isnan(F.col("close")) | (F.col("close") <= 0)
+    invalid = dedup.filter(bad_close)
+    valid = dedup.filter(~bad_close)
 
     valid.write.format("delta").mode("overwrite").option("overwriteSchema", "true").saveAsTable(
         f"{catalog}.silver.fact_price_daily"
@@ -137,20 +162,32 @@ def run_silver_spark(catalog: str = "vnmarket") -> None:
         f"{catalog}.silver.dq_quarantine"
     )
 
+    def _write(pdf: pd.DataFrame, table: str) -> None:
+        to_spark_df(spark, pdf).write.format("delta").mode("overwrite").option(
+            "overwriteSchema", "true"
+        ).saveAsTable(f"{catalog}.silver.{table}")
+
     universe_cfg = load_universe_config()
     dim_rows = universe_cfg.get("hnx30", []) + universe_cfg.get("vn30", [])
     if dim_rows:
-        spark.createDataFrame(pd.DataFrame(dim_rows)).write.format("delta").mode("overwrite").option(
-            "overwriteSchema", "true"
-        ).saveAsTable(f"{catalog}.silver.dim_stock")
+        _write(pd.DataFrame(dim_rows), "dim_stock")
 
-    print(f"[silver_transform] Built {catalog}.silver.fact_price_daily, dq_quarantine, and dim_stock")
+    date_bounds = valid.agg(F.min("date").alias("d0")).collect()[0]
+    trade_dates = [r["date"] for r in valid.select("date").distinct().collect()]
+    if trade_dates:
+        _write(build_trading_calendar(pd.DatetimeIndex(pd.to_datetime(trade_dates))), "dim_trading_calendar")
+        _write(build_index_membership(universe_cfg, str(date_bounds["d0"])[:10]), "index_membership")
+
+    print(
+        f"[silver_transform] Built {catalog}.silver.fact_price_daily, dq_quarantine, dim_stock, "
+        "dim_trading_calendar and index_membership"
+    )
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Silver Conformance & DQ Transform")
     parser.add_argument("--mode", choices=["local", "spark"], default="local")
-    parser.add_argument("--input", default="hnx30_daily_prices.csv")
+    parser.add_argument("--input", default=None, help="Default: data/medallion/bronze output, else repo CSV.")
     parser.add_argument("--output-dir", default="data/medallion/silver")
     parser.add_argument("--catalog", default="vnmarket")
     args = parser.parse_args()
