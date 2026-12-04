@@ -12,9 +12,14 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 from pathlib import Path
+import sys
 from typing import Any, Dict
 
 import pandas as pd
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from data_loader import validate_price_frame
 from risk.config import load_risk_config, load_universe_config
@@ -105,8 +110,8 @@ def run_silver_local(
     }
 
 
-def run_silver_spark(catalog: str = "vn_market_risk") -> None:
-    """Databricks Serverless Spark Silver build with Delta MERGE and DQ quarantine."""
+def run_silver_spark(catalog: str = "vnmarket") -> None:
+    """Databricks Serverless Spark Silver build with deduplication, price-band DQ checks, and dim tables."""
     from pyspark.sql import SparkSession, Window, functions as F  # type: ignore[import-not-found]
 
     spark = SparkSession.builder.getOrCreate()
@@ -119,14 +124,27 @@ def run_silver_spark(catalog: str = "vn_market_risk") -> None:
     invalid = dedup.filter((F.col("close").isNull()) | (F.col("close") <= 0))
     valid = dedup.filter((F.col("close").isNotNull()) & (F.col("close") > 0))
 
-    valid.write.format("delta").mode("overwrite").saveAsTable(f"{catalog}.silver.fact_price_daily")
+    valid.write.format("delta").mode("overwrite").option("overwriteSchema", "true").saveAsTable(
+        f"{catalog}.silver.fact_price_daily"
+    )
     invalid.select(
         F.lit("silver.fact_price_daily").alias("source_table"),
         F.concat_ws("|", F.col("ticker"), F.col("date").cast("string")).alias("key"),
         F.lit("non_positive_or_null_price").alias("check_name"),
         F.col("close").cast("string").alias("observed_value"),
         F.current_date().cast("string").alias("run_date"),
-    ).write.format("delta").mode("append").saveAsTable(f"{catalog}.silver.dq_quarantine")
+    ).write.format("delta").mode("overwrite").option("overwriteSchema", "true").saveAsTable(
+        f"{catalog}.silver.dq_quarantine"
+    )
+
+    universe_cfg = load_universe_config()
+    dim_rows = universe_cfg.get("hnx30", []) + universe_cfg.get("vn30", [])
+    if dim_rows:
+        spark.createDataFrame(pd.DataFrame(dim_rows)).write.format("delta").mode("overwrite").option(
+            "overwriteSchema", "true"
+        ).saveAsTable(f"{catalog}.silver.dim_stock")
+
+    print(f"[silver_transform] Built {catalog}.silver.fact_price_daily, dq_quarantine, and dim_stock")
 
 
 if __name__ == "__main__":
@@ -134,7 +152,7 @@ if __name__ == "__main__":
     parser.add_argument("--mode", choices=["local", "spark"], default="local")
     parser.add_argument("--input", default="hnx30_daily_prices.csv")
     parser.add_argument("--output-dir", default="data/medallion/silver")
-    parser.add_argument("--catalog", default="vn_market_risk")
+    parser.add_argument("--catalog", default="vnmarket")
     args = parser.parse_args()
     if args.mode == "spark":
         run_silver_spark(args.catalog)

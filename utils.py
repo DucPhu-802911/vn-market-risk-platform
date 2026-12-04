@@ -15,11 +15,13 @@ CAPM_OUTPUT_PATH = os.path.join(OUTPUT_DIR, 'capm')
 PORTFOLIO_OUTPUT_PATH = os.path.join(OUTPUT_DIR, 'portfolio')
 
 def setup_directories():
-    """Tạo các thư mục output nếu chưa tồn tại."""
+    """Tạo các thư mục output nếu chưa tồn tại (an toàn trên read-only mount như Databricks Git Folder)."""
     paths = [EDA_OUTPUT_PATH, ARIMA_OUTPUT_PATH, CAPM_OUTPUT_PATH, PORTFOLIO_OUTPUT_PATH]
     for path in paths:
-        os.makedirs(path, exist_ok=True)
-    print(f"✅ Đã thiết lập các thư mục output tại '{OUTPUT_DIR}'")
+        try:
+            os.makedirs(path, exist_ok=True)
+        except OSError:
+            pass
 
 # Gọi hàm khi import module
 setup_directories()
