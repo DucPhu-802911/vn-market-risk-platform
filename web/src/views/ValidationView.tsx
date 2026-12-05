@@ -92,6 +92,13 @@ export const ValidationView: React.FC<ValidationViewProps> = ({ bundle, theme })
   }, [monthly_series, theme]);
 
   const primaryModel = summary[0];
+  const byExchange = bundle.validation.by_exchange ?? [];
+  const lowBetaHoldings = legacy_walkforward.low_beta_top_holdings ?? [];
+  // Honest reporting: say so when a simpler baseline beats the composite scorecard out of sample.
+  const bestModel = summary.length
+    ? summary.reduce((best, r) => (r.precision_at_k_pct > best.precision_at_k_pct ? r : best), summary[0])
+    : null;
+  const baselineWins = Boolean(primaryModel && bestModel && bestModel.model !== primaryModel.model);
 
   return (
     <div className="view-container">
@@ -110,10 +117,12 @@ export const ValidationView: React.FC<ValidationViewProps> = ({ bundle, theme })
       <div className="kpi-strip">
         <div className="kpi-card">
           <span className="kpi-label">Scorecard Precision@{methodology.top_k_pct}%</span>
-          <span className="kpi-value num-pos">
+          <span className="kpi-value">
             {primaryModel ? `${primaryModel.precision_at_k_pct.toFixed(1)}%` : '—'}
           </span>
-          <span className="kpi-sub">Flagged top-decile risk bucket</span>
+          <span className="kpi-sub">
+            vs {fmtNum(methodology.total_stock_months ? (methodology.total_bad_events / methodology.total_stock_months) * 100 : 0, 2)}% base rate
+          </span>
         </div>
         <div className="kpi-card">
           <span className="kpi-label">Lift vs Random Baseline</span>
@@ -144,6 +153,17 @@ export const ValidationView: React.FC<ValidationViewProps> = ({ bundle, theme })
           <span className="panel-title">Model Benchmark Comparison (Out-of-Sample Top {methodology.top_k_pct}% Risk Flag)</span>
           <span className="panel-meta">Bad Events in Universe: {methodology.total_bad_events}</span>
         </div>
+        {baselineWins && bestModel && primaryModel && (
+          <div className="honest-note">
+            <strong>Honest finding:</strong> out of sample, <em>{bestModel.model}</em> (
+            {bestModel.precision_at_k_pct.toFixed(2)}% precision, {bestModel.lift_vs_random.toFixed(2)}x lift) edges
+            the 6-factor scorecard ({primaryModel.precision_at_k_pct.toFixed(2)}%,{' '}
+            {primaryModel.lift_vs_random.toFixed(2)}x). The scorecard puts{' '}
+            {fmtInt(((bundle.meta.weights.adtv_20d_inv ?? 0) + (bundle.meta.weights.amihud_20d ?? 0)) * 100)}% of its
+            weight on illiquidity, which protects a margin lender (exit cost) but is not rewarded by a 20-day drawdown
+            label. Both beat random by more than 2x.
+          </div>
+        )}
         <table className="k-table">
           <thead>
             <tr>
@@ -174,6 +194,49 @@ export const ValidationView: React.FC<ValidationViewProps> = ({ bundle, theme })
           </tbody>
         </table>
       </div>
+
+      {byExchange.length > 0 && (
+        <div className="panel">
+          <div className="panel-header">
+            <span className="panel-title">Scorecard Precision by Exchange</span>
+            <span className="panel-meta">HOSE ±7% vs HNX ±10% floor rules in the bad-event label</span>
+          </div>
+          <table className="k-table">
+            <thead>
+              <tr>
+                <th>Exchange</th>
+                <th className="right">Stock-Months</th>
+                <th className="right">Bad Events</th>
+                <th className="right">Base Rate</th>
+                <th className="right">Flagged</th>
+                <th className="right">Caught</th>
+                <th className="right">Precision</th>
+                <th className="right">Lift</th>
+              </tr>
+            </thead>
+            <tbody>
+              {byExchange.map((r) => (
+                <tr key={r.exchange}>
+                  <td>
+                    <span className="exch-tag">{r.exchange}</span>
+                  </td>
+                  <td className="right mono">{fmtInt(r.stock_months)}</td>
+                  <td className="right mono">{fmtInt(r.bad_events)}</td>
+                  <td className="right mono">{r.base_rate_pct.toFixed(2)}%</td>
+                  <td className="right mono">{fmtInt(r.scorecard_flagged)}</td>
+                  <td className="right mono">{fmtInt(r.scorecard_caught)}</td>
+                  <td className="right mono" style={{ fontWeight: 600 }}>
+                    {r.scorecard_precision_pct.toFixed(2)}%
+                  </td>
+                  <td className="right mono">
+                    {r.base_rate_pct > 0 ? `${(r.scorecard_precision_pct / r.base_rate_pct).toFixed(2)}x` : '—'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {/* Rolling Monthly Chart */}
       <div className="panel">
@@ -221,6 +284,20 @@ export const ValidationView: React.FC<ValidationViewProps> = ({ bundle, theme })
               ))}
             </tbody>
           </table>
+          {lowBetaHoldings.length > 0 && (
+            <div className="honest-note" style={{ borderTop: '1px solid var(--panel-border-subtle)' }}>
+              <strong>Tradability caveat:</strong> the Low-Beta result leans on thinly traded HNX names, whose stale
+              prices make beta look low:{' '}
+              {lowBetaHoldings
+                .filter((h) => h.median_value_bn_vnd < 1 || h.zero_volume_session_pct > 20)
+                .map(
+                  (h) =>
+                    `${h.ticker} (median ${fmtNum(h.median_value_bn_vnd, 2)}B VND/day, ${fmtNum(h.zero_volume_session_pct, 1)}% zero-volume sessions)`
+                )
+                .join(', ')}
+              . It could not be traded at size.
+            </div>
+          )}
         </div>
 
         <div className="panel">

@@ -154,7 +154,7 @@ export const App: React.FC = () => {
       <div className="center-screen">
         <Activity size={26} style={{ color: '#a5b4cf' }} />
         <div className="mono" style={{ fontSize: 13, fontWeight: 600 }}>
-          VN RISK TERMINAL · INITIALIZING WORKSPACE...
+          VN MARKET RISK PLATFORM · INITIALIZING WORKSPACE...
         </div>
         <div style={{ fontSize: 11.5, color: '#8b93a7' }}>
           Loading Gold-layer risk scorecard, price series &amp; stress book

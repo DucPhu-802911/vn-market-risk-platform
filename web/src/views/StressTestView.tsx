@@ -101,8 +101,20 @@ export const StressTestView: React.FC<StressTestViewProps> = ({
   const sectorList = useMemo(() => {
     const s = new Set<string>();
     loan_book_by_ticker.forEach((t) => s.add(t.sector));
-    return ['ALL', ...Array.from(s).sort()];
-  }, [loan_book_by_ticker]);
+    // Multi-sector presets (e.g. "Real Estate,Financials") must stay selectable in the dropdown.
+    const combos = scenarios.map((sc) => sc.target_sector).filter((t) => t.includes(','));
+    return ['ALL', ...Array.from(new Set(combos)), ...Array.from(s).sort()];
+  }, [loan_book_by_ticker, scenarios]);
+
+  // Daily price band per exchange (fraction): HOSE 7%, HNX 10%, UPCoM 15% from config/risk_weights.yml.
+  const priceBands = useMemo(() => {
+    const bands: Record<string, number> = { HNX: (book_summary.hnx_price_band_pct ?? 10) / 100 };
+    if (book_summary.hose_price_band_pct) bands.HOSE = book_summary.hose_price_band_pct / 100;
+    Object.entries(book_summary.price_bands_pct ?? {}).forEach(([ex, pct]) => {
+      bands[ex] = pct / 100;
+    });
+    return bands;
+  }, [book_summary]);
 
   const applyPreset = (sc: StressScenario) => {
     setActivePresetId(sc.id);
@@ -124,8 +136,17 @@ export const StressTestView: React.FC<StressTestViewProps> = ({
   const simResult = useMemo(() => {
     const sampleSize = Math.max(1, account_sample.length);
     const scale = book_summary.total_accounts / sampleSize;
-    const hnxBand = (book_summary.hnx_price_band_pct ?? 10) / 100;
-    const floorDropPct = floorLockDays > 0 ? (Math.pow(1 - hnxBand, floorLockDays) - 1) * 100 : 0;
+    const lockDays = Math.max(0, floorLockDays);
+    const floorDropByExch: Record<string, number> = {};
+    Object.entries(priceBands).forEach(([ex, band]) => {
+      floorDropByExch[ex] = lockDays > 0 ? (Math.pow(1 - band, lockDays) - 1) * 100 : 0;
+    });
+    // Positions without an exchange (legacy HNX30 books) use the HNX band, as in the Python engine.
+    const defaultFloorDrop = floorDropByExch.HNX ?? 0;
+    const targetSet =
+      targetSector.trim().toUpperCase() === 'ALL'
+        ? null
+        : new Set(targetSector.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean));
     const callFrac = callLtv / 100;
     const forceFrac = forceSellLtv / 100;
 
@@ -150,12 +171,13 @@ export const StressTestView: React.FC<StressTestViewProps> = ({
       for (const pos of acc.positions) {
         let effShockPct: number;
         let isLocked: boolean;
+        const floorDropPct = floorDropByExch[pos.exchange ?? 'HNX'] ?? defaultFloorDrop;
         if (tickerShocks) {
           effShockPct = tickerShocks[pos.ticker] ?? shockPct;
-          isLocked = floorLockDays > 0 && effShockPct <= -18;
-        } else if (targetSector === 'ALL' || pos.sector === targetSector) {
-          effShockPct = floorLockDays > 0 ? Math.min(shockPct, floorDropPct) : shockPct;
-          isLocked = floorLockDays > 0;
+          isLocked = lockDays > 0 && effShockPct <= floorDropPct + 1e-9;
+        } else if (targetSet === null || targetSet.has(pos.sector.toLowerCase())) {
+          effShockPct = lockDays > 0 ? Math.min(shockPct, floorDropPct) : shockPct;
+          isLocked = lockDays > 0;
         } else {
           effShockPct = 0;
           isLocked = false;
@@ -210,7 +232,7 @@ export const StressTestView: React.FC<StressTestViewProps> = ({
       stressedAvgLtv: stressedCollateralMn > 0 ? (totalLoanMn / stressedCollateralMn) * 100 : 0,
       topImpacted,
     };
-  }, [account_sample, book_summary, shockPct, floorLockDays, targetSector, callLtv, forceSellLtv, tickerShocks]);
+  }, [account_sample, book_summary, priceBands, shockPct, floorLockDays, targetSector, callLtv, forceSellLtv, tickerShocks]);
 
   const fromScenario = (sc: StressScenario, fallbackLtv: number) => ({
     accountsCalled: sc.accounts_called,
@@ -250,7 +272,7 @@ export const StressTestView: React.FC<StressTestViewProps> = ({
         ? `Preset · exact full-book result (${fmtInt(book_summary.total_accounts)} accts)`
         : engine === 'api'
           ? 'Client-side (force-sell LTV must exceed call LTV for API)'
-          : `0ms client-side · ${fmtInt(sampleN)}-acct sample ×${fmtNum(book_summary.total_accounts / Math.max(1, sampleN), 0)}`;
+          : `0ms client-side · ${fmtInt(sampleN)}-acct sample ×${fmtNum(book_summary.total_accounts / Math.max(1, sampleN), Number.isInteger(book_summary.total_accounts / Math.max(1, sampleN)) ? 0 : 1)}`;
 
   const maxExposure = Math.max(
     1,
@@ -299,7 +321,13 @@ export const StressTestView: React.FC<StressTestViewProps> = ({
         <div className="kpi-card">
           <span className="kpi-label">Margin Book Accounts</span>
           <span className="kpi-value">{fmtInt(book_summary.total_accounts)}</span>
-          <span className="kpi-sub">{fmtInt(book_summary.total_positions)} collateral positions</span>
+          <span className="kpi-sub">
+            {fmtInt(book_summary.total_positions)} positions
+            {book_summary.positions_by_exchange &&
+              ` · ${Object.entries(book_summary.positions_by_exchange)
+                .map(([ex, n]) => `${ex} ${fmtInt(n)}`)
+                .join(' / ')}`}
+          </span>
         </div>
         <div className="kpi-card">
           <span className="kpi-label">Total Collateral</span>
@@ -416,6 +444,18 @@ export const StressTestView: React.FC<StressTestViewProps> = ({
                 <span>Floor-Lock Sessions (Zero-Bid Liquidity Freeze)</span>
                 <strong className="mono">{floorLockDays} sessions</strong>
               </div>
+              {floorLockDays > 0 && (
+                <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>
+                  Floor path:{' '}
+                  {Object.entries(priceBands)
+                    .filter(([ex]) => ex === 'HOSE' || ex === 'HNX')
+                    .map(
+                      ([ex, band]) =>
+                        `${ex} ±${(band * 100).toFixed(0)}% → ${((Math.pow(1 - band, floorLockDays) - 1) * 100).toFixed(1)}%`
+                    )
+                    .join(' · ')}
+                </div>
+              )}
               <input
                 type="range"
                 className="k-range"
@@ -443,7 +483,7 @@ export const StressTestView: React.FC<StressTestViewProps> = ({
                 >
                   {sectorList.map((sec) => (
                     <option key={sec} value={sec}>
-                      {sec === 'ALL' ? 'ALL HNX30 SECTORS' : sec}
+                      {sec === 'ALL' ? 'ALL SECTORS (HOSE + HNX)' : sec.split(',').join(' + ')}
                     </option>
                   ))}
                 </select>
@@ -619,7 +659,8 @@ export const StressTestView: React.FC<StressTestViewProps> = ({
                     onClick={() => onSelectTicker(row.ticker)}
                   >
                     <td>
-                      <span className="ticker-sym">{row.ticker}</span>
+                      <span className="ticker-sym">{row.ticker}</span>{' '}
+                      {row.exchange && <span className="exch-tag">{row.exchange}</span>}
                     </td>
                     <td style={{ color: 'var(--text-secondary)' }}>{row.sector}</td>
                     <td className="center">

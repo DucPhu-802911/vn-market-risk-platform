@@ -26,7 +26,7 @@ interface QuickQuery {
 const QUICK_QUERIES: QuickQuery[] = [
   { intent: 'top5', label: 'Top 5 riskiest tickers & margin cuts' },
   { intent: 'factor', label: 'Analyze selected ticker 6-factor breakdown' },
-  { intent: 'shock', label: 'Impact of -10% market shock on 2,000-account book' },
+  { intent: 'shock', label: 'Impact of -10% market shock on the margin loan book' },
   { intent: 'alerts', label: "Summarize today's active risk alerts" },
 ];
 
@@ -133,7 +133,7 @@ function synthesize(bundle: DashboardBundle, intent: Intent, scopeTicker: string
         : null,
     };
     const lines = [
-      `Top ${top.length} of ${bundle.scorecard.length} HNX30 names by risk score as of ${asOf}:`,
+      `Top ${top.length} of ${bundle.scorecard.length} ${bundle.meta.universe_name} names by risk score as of ${asOf}:`,
       ...top.map(
         (r) =>
           `- ${r.ticker} (${r.sector}): score ${n(r.risk_score)}, tier ${r.risk_tier} (5D ago ${r.prev_tier_5d}), ` +
@@ -353,7 +353,7 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
     const intent = presetIntent ?? classifyQuestion(q);
     // "selected ticker" with no scope -> highest-risk name, both engines.
     const ticker = scopeTicker ?? (intent === 'factor' ? ranked[0]?.ticker ?? null : null);
-    const scopeLabel = ticker ?? 'ALL HNX30';
+    const scopeLabel = ticker ?? `ALL ${bundle.meta.universe_name}`;
     const askedAt = new Date().toLocaleTimeString('en-GB', { hour12: false });
 
     const offline = (note?: string): Partial<TranscriptEntry> => {
@@ -417,10 +417,10 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
               onChange={(e) => setScope(e.target.value)}
               aria-label="Ticker scope"
             >
-              <option value="ALL">ALL HNX30 UNIVERSE</option>
+              <option value="ALL">ALL {bundle.meta.universe_name.toUpperCase()}</option>
               {tickers.map((r) => (
                 <option key={r.ticker} value={r.ticker}>
-                  {r.ticker} · {r.sector} · Tier {r.risk_tier}
+                  {r.ticker} · {r.exchange} · {r.sector} · Tier {r.risk_tier}
                 </option>
               ))}
             </select>
@@ -472,7 +472,7 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
               ask(question);
             }}
           >
-            <span className="ai-prompt mono">{scopeTicker ?? 'HNX30'} &gt;</span>
+            <span className="ai-prompt mono">{scopeTicker ?? 'VN100'} &gt;</span>
             <input
               className="k-input ai-input"
               value={question}

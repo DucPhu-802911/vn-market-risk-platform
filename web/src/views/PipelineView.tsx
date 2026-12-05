@@ -9,6 +9,8 @@ interface PipelineViewProps {
 
 export const PipelineView: React.FC<PipelineViewProps> = ({ bundle }) => {
   const { runs, quarantine_sample, summary } = bundle.pipeline;
+  const bands = bundle.pipeline.band_anomalies;
+  const bandPct = bundle.stress_test.book_summary.price_bands_pct;
   const [checkFilter, setCheckFilter] = useState<string>('ALL');
 
   const checkTypes = useMemo(() => {
@@ -50,7 +52,9 @@ export const PipelineView: React.FC<PipelineViewProps> = ({ bundle }) => {
               <Server size={12} /> 1. Ingestion Source
             </div>
             <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
-              CafeF EOD API / Historical CSV Fallback
+              {bundle.meta.data_mode === 'ohlcv_live'
+                ? 'CafeF OHLCV (primary) · VNDirect cross-check & gap fill'
+                : 'CafeF EOD API / Historical CSV Fallback'}
             </div>
             <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
               {bundle.meta.total_tickers} tickers · {bundle.meta.date_range.trading_days}d
@@ -66,7 +70,7 @@ export const PipelineView: React.FC<PipelineViewProps> = ({ bundle }) => {
               <GitBranch size={12} /> 2. Orchestration
             </div>
             <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
-              GitHub Actions Cron (16:30 &amp; 07:30 ICT)
+              GitHub Actions Cron (16:15 &amp; 07:30 ICT)
             </div>
             <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
               Idempotent MERGE / UPSERT
@@ -98,7 +102,7 @@ export const PipelineView: React.FC<PipelineViewProps> = ({ bundle }) => {
               <Database size={12} /> 4. Serving Layer
             </div>
             <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
-              Supabase Postgres + Static JSON Bundle
+              Static JSON bundle on Render · optional Supabase sync
             </div>
             <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
               As of {bundle.meta.as_of_date}
@@ -231,6 +235,54 @@ export const PipelineView: React.FC<PipelineViewProps> = ({ bundle }) => {
           </table>
         </div>
       </div>
+
+      {bands && (
+        <div className="panel">
+          <div className="panel-header">
+            <span className="panel-title">Exchange Price-Band Audit (Silver DQ)</span>
+            <span className="panel-meta">
+              {bandPct
+                ? Object.entries(bandPct)
+                    .map(([ex, pct]) => `${ex} ±${pct}%`)
+                    .join(' · ')
+                : 'HOSE ±7% · HNX ±10%'}
+            </span>
+          </div>
+          <div className="kpi-strip" style={{ padding: 8 }}>
+            <div className="kpi-card">
+              <span className="kpi-label">Band-Breach Sessions</span>
+              <span className="kpi-value">{fmtInt(bands.band_breach_sessions)}</span>
+              <span className="kpi-sub">|raw 1D move| above the exchange band</span>
+            </div>
+            <div className="kpi-card">
+              <span className="kpi-label">Corporate Actions</span>
+              <span className="kpi-value">{fmtInt(bands.corporate_action)}</span>
+              <span className="kpi-sub">Explained by adj_close vs close</span>
+            </div>
+            <div className="kpi-card">
+              <span className="kpi-label">Venue Band / Transfer</span>
+              <span className="kpi-value">{fmtInt(bands.venue_band_or_transfer)}</span>
+              <span className="kpi-sub">Listed on another exchange at the time</span>
+            </div>
+            <div className="kpi-card">
+              <span className="kpi-label">Unadjusted Outliers</span>
+              <span className="kpi-value" style={{ color: bands.unadjusted_outlier ? 'var(--warn)' : undefined }}>
+                {fmtInt(bands.unadjusted_outlier)}
+              </span>
+              <span className="kpi-sub">Clipped at ±{fmtNum(bands.outlier_abs_pct, 1)}% for returns</span>
+            </div>
+          </div>
+          {Object.keys(bands.transfer_tickers).length > 0 && (
+            <div className="honest-note" style={{ borderTop: '1px solid var(--panel-border-subtle)', borderBottom: 'none' }}>
+              <strong>Exchange-transfer tickers</strong> (sessions traded under another venue's band):{' '}
+              {Object.entries(bands.transfer_tickers)
+                .sort((x, y) => y[1] - x[1])
+                .map(([tk, n]) => `${tk} ${n}`)
+                .join(' · ')}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

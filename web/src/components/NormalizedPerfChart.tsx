@@ -235,9 +235,8 @@ export const NormalizedPerfChart: React.FC<NormalizedPerfChartProps> = ({
     setAdding(false);
   };
 
-  const remainingOptions = availableOptions.filter(
-    (opt) => !activeSymbols.includes(opt.code) && priceSeries[opt.code]?.length
-  );
+  // Ticker series load lazily once added, so every option in the universe is offered.
+  const remainingOptions = availableOptions.filter((opt) => !activeSymbols.includes(opt.code));
 
   return (
     <div className="chart-root">
@@ -247,6 +246,11 @@ export const NormalizedPerfChart: React.FC<NormalizedPerfChartProps> = ({
             <span key={sym} className="ticker-chip">
               <span className="chip-swatch" style={{ backgroundColor: colors[sym] }} />
               <span>{sym}</span>
+              {!priceSeries[sym]?.length && (
+                <span className="chip-loading" aria-label={`Loading ${sym}`}>
+                  …
+                </span>
+              )}
               {activeSymbols.length > 1 && (
                 <button
                   type="button"

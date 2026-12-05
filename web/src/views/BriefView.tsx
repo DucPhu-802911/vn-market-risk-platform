@@ -330,7 +330,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ bundle, onSelectTicker }) 
                     <thead>
                       <tr>
                         <th>Ticker</th>
-                        <th className="right">Est. Value (Bn)</th>
+                        <th className="right">{bundle.meta.data_mode === 'ohlcv_live' ? 'Traded Value (Bn)' : 'Est. Value (Bn)'}</th>
                         <th className="right">1D %</th>
                       </tr>
                     </thead>

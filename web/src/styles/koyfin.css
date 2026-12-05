@@ -1091,7 +1091,15 @@ select {
 }
 
 .k-table-dense .ticker-sub {
-  max-width: 132px;
+  max-width: 100px;
+}
+
+.cell-clip {
+  display: inline-block;
+  vertical-align: bottom;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Grid panels shrink to ~300px in Compact / Broker presets: tighten table gutters there too. */
@@ -2127,4 +2135,79 @@ select {
   .ai-chips {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* ---------------------------------------------------------------------------
+   Multi-exchange (HOSE + HNX) live OHLCV additions
+   --------------------------------------------------------------------------- */
+.exch-tag {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 13px;
+  padding: 0 3px;
+  border-radius: 2px;
+  border: 1px solid var(--panel-border);
+  color: var(--text-muted);
+  background: var(--row-group-bg);
+  vertical-align: 1px;
+}
+
+.mode-flag.live {
+  color: #7dd3a8;
+  border-color: rgba(13, 148, 82, 0.55);
+}
+
+.chip-loading {
+  font-family: var(--font-mono);
+  color: var(--text-faint);
+  animation: chip-pulse 1s ease-in-out infinite;
+}
+
+@keyframes chip-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.ohlc-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.ohlc-legend .lbl {
+  color: var(--text-faint);
+  margin-right: 3px;
+}
+
+.chart-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.honest-note {
+  padding: 7px 10px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  background: var(--panel-header-bg);
+  border-bottom: 1px solid var(--panel-border-subtle);
+}
+
+.honest-note strong {
+  color: var(--text-primary);
 }

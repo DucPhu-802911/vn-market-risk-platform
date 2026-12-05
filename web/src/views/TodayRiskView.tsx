@@ -13,6 +13,7 @@ import { GridPanel } from '../components/GridPanel';
 import { NormalizedPerfChart } from '../components/NormalizedPerfChart';
 import { RiskScoreBar, SignedPct, TierBadge } from '../components/TickerBadges';
 import { fmtBn, fmtInt, fmtNum, fmtPct } from '../utils/format';
+import { isChartableSymbol, useSeriesMap } from '../utils/tickerData';
 
 const GRID_BREAKPOINTS = { lg: 960, md: 700, sm: 480, xs: 0 };
 const GRID_COLS = { lg: 16, md: 10, sm: 6, xs: 4 };
@@ -20,7 +21,7 @@ const GRID_MARGIN: [number, number] = [8, 8];
 const GRID_PADDING: [number, number] = [4, 4];
 
 const STORAGE_KEY = 'vn_risk_layout_v4';
-const CHART_SYMBOLS_KEY = 'vn_risk_chart_symbols_v1';
+const CHART_SYMBOLS_KEY = 'vn_risk_chart_symbols_v2';
 
 // Last preset/reset request already applied. Module-scoped so it survives view
 // re-mounts (e.g. RISK -> SCR -> RISK) without re-applying a stale preset.
@@ -211,12 +212,13 @@ export const TodayRiskView: React.FC<TodayRiskViewProps> = ({
   const [selectedHeatmapCell, setSelectedHeatmapCell] = useState<string | null>(null);
 
   const defaultChartSymbols = useMemo(() => {
-    const candidates = ['HNXINDEX'];
+    // Exchange benchmarks first (VN-Index for HOSE, HNX-Index for HNX), then the 2 riskiest names.
+    const candidates = ['VNINDEX', 'HNXINDEX'];
     const topTickers = [...bundle.scorecard]
       .sort((a, b) => b.risk_score - a.risk_score)
-      .slice(0, 3)
+      .slice(0, 2)
       .map((r) => r.ticker);
-    const merged = [...candidates, ...topTickers].filter((s) => bundle.price_series[s]?.length);
+    const merged = [...candidates, ...topTickers].filter((s) => isChartableSymbol(bundle, s));
     if (merged.length > 0) return Array.from(new Set(merged)).slice(0, 4);
     return Object.keys(bundle.price_series).slice(0, 3);
   }, [bundle]);
@@ -226,7 +228,7 @@ export const TodayRiskView: React.FC<TodayRiskViewProps> = ({
       const saved = JSON.parse(localStorage.getItem(CHART_SYMBOLS_KEY) || 'null') as unknown;
       if (Array.isArray(saved)) {
         const valid = saved.filter(
-          (s): s is string => typeof s === 'string' && Boolean(bundle.price_series[s]?.length)
+          (s): s is string => typeof s === 'string' && isChartableSymbol(bundle, s)
         );
         if (valid.length > 0) return valid.slice(0, 6);
       }
@@ -276,13 +278,15 @@ export const TodayRiskView: React.FC<TodayRiskViewProps> = ({
   };
 
   const toggleSymbolOnChart = (code: string) => {
-    if (!bundle.price_series[code]?.length) return;
+    if (!isChartableSymbol(bundle, code)) return;
     if (chartSymbols.includes(code)) {
       if (chartSymbols.length > 1) setChartSymbols(chartSymbols.filter((s) => s !== code));
       return;
     }
     setChartSymbols([...chartSymbols.slice(0, 5), code]);
   };
+
+  const chartSeries = useSeriesMap(bundle, chartSymbols);
 
   const chartOptions = useMemo(() => {
     const idxOpts = bundle.market_overview.indices.map((i) => ({
@@ -291,7 +295,7 @@ export const TodayRiskView: React.FC<TodayRiskViewProps> = ({
     }));
     const tickerOpts = bundle.scorecard.map((r) => ({
       code: r.ticker,
-      label: `${r.sector} (Tier ${r.risk_tier})`,
+      label: `${r.exchange} · ${r.sector} (Tier ${r.risk_tier})`,
     }));
     return [...idxOpts, ...tickerOpts];
   }, [bundle]);
@@ -464,7 +468,7 @@ export const TodayRiskView: React.FC<TodayRiskViewProps> = ({
       case 'perf_chart':
         return (
           <NormalizedPerfChart
-            priceSeries={bundle.price_series}
+            priceSeries={chartSeries}
             activeSymbols={chartSymbols}
             onChangeSymbols={setChartSymbols}
             availableOptions={chartOptions}
@@ -645,6 +649,7 @@ export const TodayRiskView: React.FC<TodayRiskViewProps> = ({
                 >
                   <td>
                     <span className="ticker-sym">{row.ticker}</span>{' '}
+                    <span className="exch-tag">{row.exchange}</span>{' '}
                     <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{row.sector}</span>
                   </td>
                   <td className="center">

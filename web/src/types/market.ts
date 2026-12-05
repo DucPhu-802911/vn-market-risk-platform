@@ -15,11 +15,29 @@ export interface MetaWeights {
   beta_120d: number;
 }
 
+export type ExchangeCode = 'HOSE' | 'HNX' | 'UPCoM' | string;
+export type ExchangeFilter = 'ALL' | 'HOSE' | 'HNX';
+
+export interface TickerDataMeta {
+  /** e.g. "data/tickers/{ticker}.json", resolved against Vite's BASE_URL. */
+  path_template: string;
+  count: number;
+  ohlcv_recent_days?: number;
+  risk_history_days?: number;
+}
+
 export interface BundleMeta {
+  project_name?: string;
   as_of_date: string;
   generated_at: string;
   universe_name: string;
   total_tickers: number;
+  exchanges?: ExchangeCode[];
+  tickers_by_exchange?: Record<string, number>;
+  index_codes?: string[];
+  /** Present on `ohlcv_live` bundles: per-ticker history is lazily fetched from these files. */
+  ticker_data?: TickerDataMeta;
+  ohlcv_recent_days?: number;
   date_range: {
     start: string;
     end: string;
@@ -96,7 +114,15 @@ export interface PctRanks {
 export interface ScorecardRow {
   ticker: string;
   company_name: string;
-  exchange: string;
+  exchange: ExchangeCode;
+  /** VN30 | HOSE_MIDCAP | HNX30 (ohlcv_live bundles). */
+  index_group?: string;
+  /** Today's volume / 20D average volume (ohlcv_live). */
+  vol_ratio_20d?: number | null;
+  /** Close as % of the trailing 52-week high (ohlcv_live). */
+  high_52w_pct?: number | null;
+  is_52w_high?: boolean;
+  is_52w_low?: boolean;
   sector: string;
   close: number;
   change_1d_pct: number;
@@ -141,6 +167,23 @@ export interface PricePoint {
   value: number;
 }
 
+export interface OhlcvBar {
+  time: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+/** Contents of a lazily-fetched `data/tickers/<TICKER>.json` file. */
+export interface TickerData {
+  ticker: string;
+  price_series: PricePoint[];
+  ohlcv_recent: OhlcvBar[];
+  risk_history: RiskHistoryPoint[];
+}
+
 export interface RiskHistoryPoint {
   time: string;
   risk_score: number;
@@ -159,6 +202,10 @@ export interface BookSummary {
   force_sell_threshold_ltv_pct: number;
   /** HNX daily price band in % (config/risk_weights.yml); absent in older bundles. */
   hnx_price_band_pct?: number;
+  hose_price_band_pct?: number;
+  /** Exchange -> daily price band in % (HOSE 7, HNX 10, UPCoM 15). */
+  price_bands_pct?: Record<string, number>;
+  positions_by_exchange?: Record<string, number>;
   account_sample_size?: number;
 }
 
@@ -176,6 +223,7 @@ export interface StressScenario {
   shock_pct: number;
   floor_lock_days: number;
   target_sector: string;
+  floor_drop_pct_by_exchange?: Record<string, number>;
   accounts_called: number;
   accounts_force_sell: number;
   shortfall_bn_vnd: number;
@@ -190,6 +238,7 @@ export interface StressScenario {
 export interface LoanBookTicker {
   ticker: string;
   sector: string;
+  exchange?: ExchangeCode;
   risk_tier: RiskTier;
   accounts_holding: number;
   collateral_bn_vnd: number;
@@ -202,6 +251,7 @@ export interface LoanBookTicker {
 export interface AccountPosition {
   ticker: string;
   sector: string;
+  exchange?: ExchangeCode;
   market_value_mn_vnd: number;
 }
 
@@ -253,13 +303,33 @@ export interface LegacyStrategyRow {
   max_drawdown_pct: number;
 }
 
+export interface ValidationExchangeRow {
+  exchange: string;
+  stock_months: number;
+  bad_events: number;
+  base_rate_pct: number;
+  scorecard_flagged: number;
+  scorecard_caught: number;
+  scorecard_precision_pct: number;
+}
+
+export interface LowBetaHolding {
+  ticker: string;
+  months_held: number;
+  median_value_bn_vnd: number;
+  zero_volume_session_pct: number;
+}
+
 export interface ValidationBundle {
   methodology: ValidationMethodology;
   summary: ValidationModelRow[];
+  by_exchange?: ValidationExchangeRow[];
   monthly_series: ValidationMonthlyPoint[];
   legacy_walkforward: {
     transaction_cost_bps: number;
     strategies: LegacyStrategyRow[];
+    low_beta_top_holdings?: LowBetaHolding[];
+    low_beta_months?: number;
   };
 }
 
@@ -309,8 +379,21 @@ export interface QuarantineRecord {
   run_date: string;
 }
 
+export interface BandAnomalies {
+  band_breach_sessions: number;
+  corporate_action: number;
+  venue_band_or_transfer: number;
+  unadjusted_outlier: number;
+  transfer_tickers: Record<string, number>;
+  outlier_abs_pct: number;
+  raw_gt15?: number;
+  quarantine_rows?: number;
+  quarantine_repaired?: number;
+}
+
 export interface PipelineBundle {
   runs: PipelineRun[];
+  band_anomalies?: BandAnomalies;
   quarantine_sample: QuarantineRecord[];
   summary: {
     success_rate_pct: number;
@@ -327,8 +410,10 @@ export interface DashboardBundle {
   factor_heatmap: FactorHeatmap;
   scorecard: ScorecardRow[];
   alerts: RiskAlert[];
+  /** ohlcv_live: index series only (tickers are lazy, see meta.ticker_data). Legacy: every series inline. */
   price_series: Record<string, PricePoint[]>;
-  ticker_risk_history: Record<string, RiskHistoryPoint[]>;
+  /** Legacy close-only bundles only; ohlcv_live bundles serve this per ticker. */
+  ticker_risk_history?: Record<string, RiskHistoryPoint[]>;
   stress_test: StressTestBundle;
   validation: ValidationBundle;
   briefs: MorningBrief[];

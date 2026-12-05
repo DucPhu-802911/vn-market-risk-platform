@@ -82,8 +82,10 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span className="brand-icon">
             <Activity size={13} strokeWidth={2.3} />
           </span>
-          <span>VN RISK</span>
-          <span className="brand-tag">HNX30</span>
+          <span>VN MARKET RISK</span>
+          <span className="brand-tag">
+            {meta.exchanges && meta.exchanges.length > 0 ? meta.exchanges.join(' + ') : 'HNX30'}
+          </span>
         </button>
 
         <span className="topbar-crumb" aria-live="polite">
@@ -120,6 +122,11 @@ export const TopBar: React.FC<TopBarProps> = ({
               PROXY LIQ
             </span>
           )}
+          {meta.data_mode === 'ohlcv_live' && (
+            <span className="mode-flag live hide-narrow" title={meta.data_mode_note}>
+              LIVE OHLCV
+            </span>
+          )}
           <div className="freshness-tooltip" role="tooltip">
             <div style={{ fontWeight: 700, color: '#ffffff', marginBottom: 4 }}>
               Data Freshness &amp; Mode ({meta.data_mode})
@@ -128,6 +135,15 @@ export const TopBar: React.FC<TopBarProps> = ({
             <div className="mono" style={{ fontSize: 10, color: '#94a3b8' }}>
               Window: {meta.date_range.start} → {meta.date_range.end} ({meta.date_range.trading_days} sessions)
             </div>
+            {meta.tickers_by_exchange && (
+              <div className="mono" style={{ fontSize: 10, color: '#94a3b8', marginTop: 2 }}>
+                Universe: {meta.universe_name} ·{' '}
+                {Object.entries(meta.tickers_by_exchange)
+                  .map(([ex, n]) => `${ex} ${n}`)
+                  .join(' / ')}
+                {meta.index_codes?.length ? ` · Indices ${meta.index_codes.join(', ')}` : ''}
+              </div>
+            )}
           </div>
         </div>
 

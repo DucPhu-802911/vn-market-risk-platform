@@ -17,7 +17,7 @@ import {
   Download,
   Search,
 } from 'lucide-react';
-import { DashboardBundle, RiskTier, ScorecardRow } from '../types/market';
+import { DashboardBundle, ExchangeFilter, RiskTier, ScorecardRow } from '../types/market';
 import { RiskScoreBar, SignedPct, TierBadge } from '../components/TickerBadges';
 import { exportToCsv, fmtNum, fmtPct } from '../utils/format';
 
@@ -27,7 +27,7 @@ interface ScorecardViewProps {
   onSelectTicker: (ticker: string) => void;
 }
 
-type GroupByMode = 'none' | 'sector' | 'risk_tier';
+type GroupByMode = 'none' | 'sector' | 'risk_tier' | 'exchange';
 
 const TIERS: ('ALL' | RiskTier)[] = ['ALL', 'A', 'B', 'C', 'D', 'E'];
 
@@ -42,6 +42,7 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
   const [search, setSearch] = useState('');
   const [tierFilter, setTierFilter] = useState<'ALL' | RiskTier>('ALL');
   const [sectorFilter, setSectorFilter] = useState<string>(initialSectorFilter || 'ALL');
+  const [exchangeFilter, setExchangeFilter] = useState<ExchangeFilter>('ALL');
   const [groupBy, setGroupBy] = useState<GroupByMode>('none');
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [sorting, setSorting] = useState<SortingState>([{ id: 'risk_score', desc: true }]);
@@ -77,25 +78,42 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
     return ['ALL', ...Array.from(s).sort()];
   }, [bundle.scorecard]);
 
+  const exchangeCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    bundle.scorecard.forEach((r) => {
+      counts[r.exchange] = (counts[r.exchange] ?? 0) + 1;
+    });
+    return counts;
+  }, [bundle.scorecard]);
+  const exchangeOptions: ExchangeFilter[] = (['ALL', 'HOSE', 'HNX'] as ExchangeFilter[]).filter(
+    (ex) => ex === 'ALL' || exchangeCounts[ex]
+  );
+
   const filteredData = useMemo(() => {
     const q = search.trim().toLowerCase();
     return bundle.scorecard.filter((r) => {
+      if (exchangeFilter !== 'ALL' && r.exchange !== exchangeFilter) return false;
       if (tierFilter !== 'ALL' && r.risk_tier !== tierFilter) return false;
       if (sectorFilter !== 'ALL' && r.sector !== sectorFilter) return false;
       if (q) {
-        const hay = `${r.ticker} ${r.company_name} ${r.sector} ${r.reasons.join(' ')}`.toLowerCase();
+        const hay = `${r.ticker} ${r.company_name} ${r.exchange} ${r.index_group ?? ''} ${r.sector} ${r.reasons.join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [bundle.scorecard, search, tierFilter, sectorFilter]);
+  }, [bundle.scorecard, search, tierFilter, sectorFilter, exchangeFilter]);
 
   const columns = useMemo<ColumnDef<ScorecardRow>[]>(
     () => [
       {
         accessorKey: 'ticker',
         header: 'Ticker',
-        cell: (info) => <span className="ticker-sym">{info.getValue<string>()}</span>,
+        cell: (info) => (
+          <span style={{ whiteSpace: 'nowrap' }}>
+            <span className="ticker-sym">{info.getValue<string>()}</span>{' '}
+            <span className="exch-tag">{info.row.original.exchange}</span>
+          </span>
+        ),
       },
       {
         accessorKey: 'company_name',
@@ -109,7 +127,11 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
       {
         accessorKey: 'sector',
         header: 'Sector',
-        cell: (info) => <span style={{ color: 'var(--text-secondary)' }}>{info.getValue<string>()}</span>,
+        cell: (info) => (
+          <span className="cell-clip" style={{ color: 'var(--text-secondary)', maxWidth: 80 }} title={info.getValue<string>()}>
+            {info.getValue<string>()}
+          </span>
+        ),
       },
       {
         accessorKey: 'close',
@@ -146,6 +168,26 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
         header: 'ADTV (Bn)',
         meta: { align: 'right' },
         cell: (info) => <span className="mono">{fmtNum(info.getValue<number>(), 1)}</span>,
+      },
+      {
+        id: 'vol_ratio_20d',
+        accessorFn: (r) => r.vol_ratio_20d ?? null,
+        header: 'Vol / 20D',
+        meta: { align: 'right' },
+        sortUndefined: 'last',
+        cell: (info) => {
+          const v = info.getValue<number | null>();
+          if (v === null || v === undefined) return <span className="mono num-flat">—</span>;
+          return (
+            <span
+              className="mono"
+              style={{ color: v >= 3 ? 'var(--warn)' : undefined, fontWeight: v >= 3 ? 700 : 400 }}
+              title="Today's order-matched volume / 20-session average (>= 3.0x = volume spike)"
+            >
+              {fmtNum(v, 2)}x
+            </span>
+          );
+        },
       },
       {
         accessorKey: 'max_drawdown_250d',
@@ -213,14 +255,14 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
         enableSorting: false,
         cell: (info) => {
           const reasons = info.getValue<string[]>();
-          // Lead driver only, so all 16 columns fit a 1440px desk without horizontal scroll;
+          // Lead driver only, so all 17 columns fit a 1440px desk without horizontal scroll;
           // the full driver list stays one hover away.
           return (
             <span
               style={{
                 fontSize: 10.5,
                 color: 'var(--text-secondary)',
-                maxWidth: 170,
+                maxWidth: 114,
                 display: 'inline-block',
                 verticalAlign: 'bottom',
                 overflow: 'hidden',
@@ -256,7 +298,9 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
       const key =
         groupBy === 'sector'
           ? row.original.sector
-          : `Tier ${row.original.risk_tier}`;
+          : groupBy === 'exchange'
+            ? row.original.exchange
+            : `Tier ${row.original.risk_tier}`;
       const list = map.get(key) || [];
       list.push(row);
       map.set(key, list);
@@ -267,6 +311,8 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
   const handleExport = () => {
     const headers = [
       'Ticker',
+      'Exchange',
+      'Index Group',
       'Company',
       'Sector',
       'Close',
@@ -275,6 +321,7 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
       'Vol 20D %',
       'Beta 120D',
       'ADTV Bn VND',
+      'Volume / 20D Avg',
       'MaxDD 250D %',
       'Floor Streak',
       'Risk Score',
@@ -287,6 +334,8 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
       const d = r.original;
       return [
         d.ticker,
+        d.exchange,
+        d.index_group ?? '',
         d.company_name,
         d.sector,
         d.close,
@@ -295,6 +344,7 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
         d.vol_20d,
         d.beta_120d,
         d.adtv_20d_bn_vnd,
+        d.vol_ratio_20d ?? '',
         d.max_drawdown_250d,
         d.floor_streak,
         d.risk_score,
@@ -359,6 +409,22 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
             />
           </div>
 
+          {exchangeOptions.length > 2 && (
+            <div className="segmented" title="Filter by exchange" role="group" aria-label="Exchange filter">
+              {exchangeOptions.map((ex) => (
+                <button
+                  key={ex}
+                  type="button"
+                  className={exchangeFilter === ex ? 'active' : ''}
+                  aria-pressed={exchangeFilter === ex}
+                  onClick={() => setExchangeFilter(ex)}
+                >
+                  {ex === 'ALL' ? `All (${bundle.scorecard.length})` : `${ex} (${exchangeCounts[ex]})`}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div className="segmented" title="Filter by Risk Tier">
             {TIERS.map((t) => (
               <button
@@ -407,6 +473,15 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
             >
               By Tier
             </button>
+            {exchangeOptions.length > 2 && (
+              <button
+                type="button"
+                className={groupBy === 'exchange' ? 'active' : ''}
+                onClick={() => setGroupBy('exchange')}
+              >
+                By Exchange
+              </button>
+            )}
           </div>
 
           <div style={{ position: 'relative' }} ref={colPickerRef}>

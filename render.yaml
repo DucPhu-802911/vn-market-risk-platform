@@ -3,7 +3,7 @@
 # Both services run on Render Free Tier ($0/month).
 #
 # Auto-refresh loop: .github/workflows/daily_ingest.yml commits a refreshed
-# web/public/data/dashboard_bundle.json to main whenever its content changes -> Render auto-deploys
+# web/public/data/dashboard_bundle.json (+ data/tickers/*.json) to main whenever its content changes -> Render auto-deploys
 # the Static Site (buildFilter matches web/**) and the API (rebuilds its own bundle at build time).
 
 services:
@@ -23,7 +23,7 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
-      # Optional: https://<vn-market-risk-api>.onrender.com -> STRS view runs live 2,000-account stress
+      # Optional: https://<vn-market-risk-api>.onrender.com -> STRS view runs live 5,000-account stress
       # tests via POST /api/stress-test. Empty = same-origin probe, which on this Static Site resolves to
       # index.html and silently selects the instant client-side engine (no console errors).
       - key: VITE_API_BASE_URL
@@ -41,13 +41,17 @@ services:
       - path: /data/dashboard_bundle.json
         name: Cache-Control
         value: public, max-age=300
+      # Lazily-fetched per-ticker history (full adj-close, 250D OHLCV, risk history).
+      - path: /data/tickers/*
+        name: Cache-Control
+        value: public, max-age=300
     routes:
       # Rewrites apply only when no static file exists at the path -> SPA client routes resolve.
       - type: rewrite
         source: /*
         destination: /index.html
 
-  # 2. Live Quantitative Risk & 2,000-Account Stress Test API (FastAPI on Render Free Web Service)
+  # 2. Live Quantitative Risk & 5,000-Account Stress Test API (FastAPI on Render Free Web Service)
   - type: web
     name: vn-market-risk-api
     runtime: python

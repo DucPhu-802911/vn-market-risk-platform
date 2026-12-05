@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowUpRight, Search } from 'lucide-react';
-import { AlertSeverity, DashboardBundle } from '../types/market';
+import { AlertSeverity, DashboardBundle, ExchangeFilter } from '../types/market';
 import { SeverityBadge } from '../components/TickerBadges';
 import { fmtNum } from '../utils/format';
 
@@ -9,13 +9,28 @@ interface AlertsViewProps {
   onSelectTicker: (ticker: string) => void;
 }
 
-const ALERT_TYPES = ['ALL', 'TIER_DOWNGRADE', 'FLOOR_STREAK', 'SCORE_SPIKE_5D', 'HIGH_RISK_ENTRY'];
+// Preferred display order; any other type present in the bundle is appended.
+const ALERT_TYPE_ORDER = ['TIER_DOWNGRADE', 'FLOOR_STREAK', 'SCORE_SPIKE_5D', 'VOLUME_SPIKE', 'HIGH_RISK_ENTRY'];
 const SEVERITIES: ('ALL' | AlertSeverity)[] = ['ALL', 'CRITICAL', 'HIGH', 'MEDIUM'];
 
 export const AlertsView: React.FC<AlertsViewProps> = ({ bundle, onSelectTicker }) => {
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const [sevFilter, setSevFilter] = useState<'ALL' | AlertSeverity>('ALL');
   const [query, setQuery] = useState('');
+  const [exchangeFilter, setExchangeFilter] = useState<ExchangeFilter>('ALL');
+
+  const exchangeByTicker = useMemo(
+    () => new Map(bundle.scorecard.map((r) => [r.ticker, r.exchange])),
+    [bundle.scorecard]
+  );
+  const hasMultiExchange = new Set(bundle.scorecard.map((r) => r.exchange)).size > 1;
+
+  const alertTypes = useMemo(() => {
+    const present = new Set(bundle.alerts.map((a) => a.alert_type));
+    const ordered = ALERT_TYPE_ORDER.filter((t) => present.has(t));
+    const extra = Array.from(present).filter((t) => !ALERT_TYPE_ORDER.includes(t)).sort();
+    return ['ALL', ...ordered, ...extra];
+  }, [bundle.alerts]);
 
   const counts = useMemo(() => {
     const c = { total: bundle.alerts.length, CRITICAL: 0, HIGH: 0, MEDIUM: 0, tickers: new Set<string>() };
@@ -31,6 +46,7 @@ export const AlertsView: React.FC<AlertsViewProps> = ({ bundle, onSelectTicker }
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return bundle.alerts.filter((a) => {
+      if (exchangeFilter !== 'ALL' && exchangeByTicker.get(a.ticker) !== exchangeFilter) return false;
       if (typeFilter !== 'ALL' && a.alert_type !== typeFilter) return false;
       if (sevFilter !== 'ALL' && a.severity !== sevFilter) return false;
       if (q) {
@@ -39,7 +55,7 @@ export const AlertsView: React.FC<AlertsViewProps> = ({ bundle, onSelectTicker }
       }
       return true;
     });
-  }, [bundle.alerts, typeFilter, sevFilter, query]);
+  }, [bundle.alerts, typeFilter, sevFilter, query, exchangeFilter, exchangeByTicker]);
 
   return (
     <div className="view-container">
@@ -72,6 +88,22 @@ export const AlertsView: React.FC<AlertsViewProps> = ({ bundle, onSelectTicker }
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
+
+          {hasMultiExchange && (
+            <div className="segmented" role="group" aria-label="Exchange filter">
+              {(['ALL', 'HOSE', 'HNX'] as ExchangeFilter[]).map((ex) => (
+                <button
+                  key={ex}
+                  type="button"
+                  className={exchangeFilter === ex ? 'active' : ''}
+                  aria-pressed={exchangeFilter === ex}
+                  onClick={() => setExchangeFilter(ex)}
+                >
+                  {ex === 'ALL' ? 'All Exchanges' : ex}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="segmented">
             {SEVERITIES.map((s) => (
@@ -112,7 +144,7 @@ export const AlertsView: React.FC<AlertsViewProps> = ({ bundle, onSelectTicker }
       </div>
 
       <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-        {ALERT_TYPES.map((t) => (
+        {alertTypes.map((t) => (
           <button
             key={t}
             type="button"
@@ -161,8 +193,11 @@ export const AlertsView: React.FC<AlertsViewProps> = ({ bundle, onSelectTicker }
                     <td className="mono" style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
                       {al.alert_type}
                     </td>
-                    <td>
-                      <span className="ticker-sym">{al.ticker}</span>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <span className="ticker-sym">{al.ticker}</span>{' '}
+                      {exchangeByTicker.get(al.ticker) && (
+                        <span className="exch-tag">{exchangeByTicker.get(al.ticker)}</span>
+                      )}
                     </td>
                     <td style={{ color: 'var(--text-secondary)' }}>{al.sector}</td>
                     <td style={{ fontWeight: 500 }}>{al.title}</td>
