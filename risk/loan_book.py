@@ -16,34 +16,42 @@ def generate_synthetic_loan_book(
 ) -> Dict[str, Any]:
     """Generate a deterministic synthetic margin loan book across active scorecard tickers.
 
-    Accounts hold 1-5 stocks weighted toward margin-eligible tiers (A-D) and higher liquidity.
-    All quantities are strictly reproducible for a given `seed` and `scorecard`.
+    Accounts hold 1-5 stocks drawn from margin-eligible tiers (A-D by default; weights in
+    `stress_test.tier_allocation_weights`) and tilted toward liquidity (`ADTV ** adtv_allocation_exponent`).
+    Every position carries its listing `exchange` (HOSE/HNX) so stress scenarios can apply exchange-
+    specific floor-limit bands. All quantities are strictly reproducible for a given `seed` and `scorecard`.
     """
     risk_cfg = risk_cfg or load_risk_config()
     st_cfg = risk_cfg.get("stress_test", {})
     seed_val = int(seed if seed is not None else st_cfg.get("seed", 42))
-    n_accounts = int(num_accounts if num_accounts is not None else st_cfg.get("num_accounts", 2000))
+    n_accounts = int(num_accounts if num_accounts is not None else st_cfg.get("num_accounts", 5000))
     min_stocks = int(st_cfg.get("min_stocks_per_account", 1))
     max_stocks = int(st_cfg.get("max_stocks_per_account", 5))
     call_ltv = float(st_cfg.get("call_ltv", 0.70))
     force_sell_ltv = float(st_cfg.get("force_sell_ltv", 0.85))
-    sample_size = int(st_cfg.get("account_sample_size", 250))
+    sample_size = int(st_cfg.get("account_sample_size", 400))
+    price_bands = {k: float(v) for k, v in risk_cfg.get("price_bands", {"HOSE": 0.07, "HNX": 0.10}).items()}
 
     rng = np.random.default_rng(seed_val)
 
-    # Weight ticker selection toward margin-eligible tiers (A-D) and higher ADTV
-    tier_weight = {"A": 2.6, "B": 2.2, "C": 1.6, "D": 1.1, "E": 0.25}
+    # Weight ticker selection toward margin-eligible tiers (A-D) and higher ADTV (config-driven)
+    tier_weight = {
+        str(k): float(v)
+        for k, v in (st_cfg.get("tier_allocation_weights") or {"A": 2.6, "B": 2.2, "C": 1.6, "D": 1.1, "E": 0.0}).items()
+    }
+    adtv_exp = float(st_cfg.get("adtv_allocation_exponent", 0.4))
     raw_weights = np.array(
         [
-            tier_weight.get(str(row["risk_tier"]), 1.0)
-            * np.sqrt(max(float(row["adtv_20d_bn_vnd"]), 0.5))
+            tier_weight.get(str(row["risk_tier"]), 1.0) * max(float(row["adtv_20d_bn_vnd"]), 0.5) ** adtv_exp
             for row in scorecard
         ],
         dtype=float,
     )
+    if raw_weights.sum() <= 0:  # degenerate (e.g. every ticker in tier E): fall back to liquidity only
+        raw_weights = np.array([max(float(r["adtv_20d_bn_vnd"]), 0.5) ** adtv_exp for r in scorecard], dtype=float)
     probs = raw_weights / raw_weights.sum()
     n_tickers = len(scorecard)
-    max_k = min(max_stocks, n_tickers)
+    max_k = min(max_stocks, n_tickers, int((probs > 0).sum()))
 
     accounts: List[Dict[str, Any]] = []
     ticker_acc_count: Dict[str, int] = {r["ticker"]: 0 for r in scorecard}
@@ -52,6 +60,7 @@ def generate_synthetic_loan_book(
     ticker_ltvs: Dict[str, List[float]] = {r["ticker"]: [] for r in scorecard}
 
     total_positions = 0
+    positions_by_exchange: Dict[str, int] = {}
     total_collateral_mn = 0.0
     total_loan_mn = 0.0
 
@@ -72,6 +81,7 @@ def generate_synthetic_loan_book(
                 {
                     "ticker": str(row["ticker"]),
                     "sector": str(row["sector"]),
+                    "exchange": str(row.get("exchange", "HNX")),
                     "market_value_mn_vnd": mv_mn,
                 }
             )
@@ -102,6 +112,8 @@ def generate_synthetic_loan_book(
         )
 
         total_positions += len(positions)
+        for p in positions:
+            positions_by_exchange[p["exchange"]] = positions_by_exchange.get(p["exchange"], 0) + 1
         total_collateral_mn += coll_mn
         total_loan_mn += loan_mn
 
@@ -130,6 +142,7 @@ def generate_synthetic_loan_book(
             {
                 "ticker": tk,
                 "sector": str(row["sector"]),
+                "exchange": str(row.get("exchange", "HNX")),
                 "risk_tier": str(row["risk_tier"]),
                 "accounts_holding": int(ticker_acc_count[tk]),
                 "collateral_bn_vnd": round(c_bn, 2),
@@ -156,7 +169,10 @@ def generate_synthetic_loan_book(
         "call_threshold_ltv_pct": round(call_ltv * 100.0, 1),
         "force_sell_threshold_ltv_pct": round(force_sell_ltv * 100.0, 1),
         # Floor-lock depth per session, from config (the client stress engine mirrors the server formula).
-        "hnx_price_band_pct": round(float(risk_cfg.get("price_bands", {}).get("HNX", 0.10)) * 100.0, 2),
+        "hnx_price_band_pct": round(price_bands.get("HNX", 0.10) * 100.0, 2),
+        "hose_price_band_pct": round(price_bands.get("HOSE", 0.07) * 100.0, 2),
+        "price_bands_pct": {k: round(v * 100.0, 2) for k, v in sorted(price_bands.items())},
+        "positions_by_exchange": positions_by_exchange,
         "account_sample_size": len(account_sample),
     }
 

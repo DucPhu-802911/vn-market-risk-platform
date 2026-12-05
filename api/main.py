@@ -1,5 +1,8 @@
-"""FastAPI service exposing `/api/bundle`, live `/api/stress-test` (all 2,000 accounts), `/api/health`,
-and the data-grounded, numeric-guarded `POST /api/ai/chat` (Gemini key stays server-side).
+"""VN Market Risk Platform API — multi-exchange VN100 (HOSE + HNX) margin risk service.
+
+Exposes `/api/bundle`, live `/api/stress-test` (all 5,000 synthetic margin accounts, exchange-aware floor
+bands: HOSE +/-7%, HNX +/-10%), `/api/health`, and the data-grounded, numeric-guarded `POST /api/ai/chat`
+(Gemini key stays server-side).
 
 When `web/dist` exists (e.g. after `npm run build`), the same process also serves the Koyfin SPA:
 hashed `/assets/*`, `/data/*`, root-level static files, and an `index.html` fallback for client routes.
@@ -45,9 +48,14 @@ WEB_DIST_DIR = PROJECT_ROOT / "web" / "dist"
 
 app = FastAPI(
     title="VN Market Risk Platform API",
-    version="1.0.0",
-    description="Quantitative Margin Risk Monitor, Stress Test Simulator, and Morning Brief API.",
+    version="2.0.0",
+    description=(
+        "Quantitative Margin Risk Monitor, Stress Test Simulator and Morning Brief API for the multi-exchange "
+        "VN100 (HOSE + HNX) universe: point-in-time risk scores from real OHLCV (`ohlcv_live`) and live margin "
+        "stress tests over a 5,000-account synthetic loan book with exchange-aware floor-limit bands."
+    ),
 )
+UNIVERSE_LABEL = "VN100 (HOSE + HNX)"
 
 _cors_origins = [o.strip() for o in os.getenv("CORS_ALLOW_ORIGINS", "*").split(",") if o.strip()] or ["*"]
 app.add_middleware(
@@ -139,7 +147,7 @@ def get_bundle() -> Dict[str, Any]:
 
 @app.post("/api/stress-test")
 def run_stress_test_endpoint(req: StressTestRequest) -> Dict[str, Any]:
-    """Run a live parameterized margin stress test over all 2,000 synthetic brokerage accounts."""
+    """Run a live parameterized margin stress test over all 5,000 synthetic brokerage accounts."""
     if req.force_sell_ltv <= req.call_ltv:
         raise HTTPException(status_code=422, detail="force_sell_ltv must be strictly greater than call_ltv.")
     try:
@@ -148,7 +156,8 @@ def run_stress_test_endpoint(req: StressTestRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     risk_cfg = load_risk_config()
-    hnx_band = float(risk_cfg.get("price_bands", {}).get("HNX", 0.10))
+    bands = {str(k): float(v) for k, v in risk_cfg.get("price_bands", {}).items()}
+    hnx_band = float(bands.get("HNX", 0.10))
 
     return run_custom_stress_test(
         accounts=accounts,
@@ -160,8 +169,12 @@ def run_stress_test_endpoint(req: StressTestRequest) -> Dict[str, Any]:
         ticker_shocks_pct=req.ticker_shocks_pct,
         scenario_id="live_api_custom",
         name=f"Live Shock {req.shock_pct:.1f}% ({req.target_sector})",
-        description="Live parameterized margin stress simulation executed over all 2,000 synthetic accounts.",
+        description=(
+            f"Live parameterized margin stress simulation executed over all {len(accounts):,} synthetic "
+            f"{UNIVERSE_LABEL} accounts (exchange-aware floor-lock bands)."
+        ),
         hnx_band=hnx_band,
+        price_bands=bands,
     )
 
 
@@ -174,6 +187,7 @@ _SCORECARD_FIELDS = (
     "vol_20d", "beta_120d", "adtv_20d_bn_vnd", "amihud_20d", "days_to_liquidate", "max_drawdown_250d",
     "floor_streak", "floor_days_60d", "risk_score", "prev_risk_score_5d", "score_change_5d", "risk_tier",
     "prev_tier_5d", "suggested_margin_ratio", "reasons", "pct_ranks",
+    "index_group", "vol_ratio_20d", "high_52w_pct", "is_52w_high", "is_52w_low",
 )
 _COMPACT_ROW_FIELDS = ("ticker", "sector", "risk_score", "risk_tier", "suggested_margin_ratio", "vol_20d",
                        "adtv_20d_bn_vnd", "max_drawdown_250d", "change_1d_pct", "score_change_5d")
@@ -181,8 +195,9 @@ _ALERT_FIELDS = ("date", "ticker", "alert_type", "severity", "title", "value", "
 _SEVERITY_RANK = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
 
 _CHAT_SYSTEM = (
-    "You are the in-house margin-risk analyst of a Vietnamese brokerage, answering questions about the HNX30 "
-    "universe using ONLY the JSON FACTS supplied with each question (point-in-time, computed from real EOD data). "
+    f"You are the in-house margin-risk analyst of a Vietnamese brokerage, answering questions about the "
+    f"{UNIVERSE_LABEL} universe (HOSE and HNX listed equities) using ONLY the JSON FACTS supplied with each "
+    "question (point-in-time, computed from real OHLCV data). "
     "Rules: (1) Every number you write must be copied verbatim from FACTS — never compute, sum, average, "
     "annualise or re-round numbers, and never write numbers, dates or list numbering not present in FACTS. "
     "(2) If FACTS do not contain what is asked, say so plainly instead of guessing. (3) Risk score is 0-100 "
@@ -194,7 +209,9 @@ _CHAT_SYSTEM = (
 
 class ChatRequest(BaseModel):
     question: str = Field(..., min_length=3, max_length=1000, description="Natural-language question.")
-    ticker: Optional[str] = Field(None, pattern=_TICKER_RE, description="Optional HNX30 ticker to focus on.")
+    ticker: Optional[str] = Field(
+        None, pattern=_TICKER_RE, description=f"Optional {UNIVERSE_LABEL} ticker to focus on."
+    )
 
 
 class _RateLimiter:
@@ -226,7 +243,7 @@ def _resolve_ticker(req: ChatRequest, scorecard_by_ticker: Dict[str, Dict[str, A
     if req.ticker:
         tk = req.ticker.upper()
         if tk not in scorecard_by_ticker:
-            raise HTTPException(status_code=404, detail=f"Ticker '{tk}' is not in the HNX30 scorecard.")
+            raise HTTPException(status_code=404, detail=f"Ticker '{tk}' is not in the {UNIVERSE_LABEL} scorecard.")
         return tk
     # Infer a single ticker mentioned in the question (e.g. "Analyze CEO margin risk").
     words = {w.strip(".,;:!?()[]'\"").upper() for w in req.question.split()}
@@ -294,7 +311,8 @@ def build_chat_context(bundle: Dict[str, Any], ticker: Optional[str]) -> Dict[st
 def _grounded_fallback_answer(ctx: Dict[str, Any]) -> str:
     """Deterministic answer built only from FACTS (used when the LLM answer fails the numeric guard)."""
     b = ctx.get("market_overview", {}).get("breadth", {})
-    head = (f"As of {ctx.get('as_of_date')}: average HNX30 risk score {b.get('avg_risk_score')}, "
+    head = (f"As of {ctx.get('as_of_date')}: average {ctx.get('universe') or UNIVERSE_LABEL} risk score "
+            f"{b.get('avg_risk_score')}, "
             f"{b.get('high_risk_count')} high-risk tickers.")
     row = ctx.get("ticker_scorecard")
     if row:

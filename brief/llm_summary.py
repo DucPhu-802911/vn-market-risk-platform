@@ -241,8 +241,9 @@ def _build_deterministic_summary(brief_data: Dict[str, Any]) -> str:
     top_turn = brief_data.get("top_turnover", [])
     alerts = brief_data.get("risk_alerts", [])
 
+    universe = str(brief_data.get("universe_label") or "HNX30")
     s1 = (
-        f"{main_idx['code']} {verb} {chg:+.2f}% to {float(main_idx['close']):.2f} with HNX30 breadth at "
+        f"{main_idx['code']} {verb} {chg:+.2f}% to {float(main_idx['close']):.2f} with {universe} breadth at "
         f"{adv} advancers versus {dec} decliners ({ceil_c} ceiling, {flr} floor hits)."
     )
 
@@ -252,7 +253,7 @@ def _build_deterministic_summary(brief_data: Dict[str, Any]) -> str:
             f"while {bot_sec[0]['sector']} lagged ({float(bot_sec[0]['change_pct']):+.2f}%)."
         )
     else:
-        s2 = "Sector dispersion remained muted across the HNX30 universe."
+        s2 = f"Sector dispersion remained muted across the {universe} universe."
 
     if top_turn:
         t0 = top_turn[0]

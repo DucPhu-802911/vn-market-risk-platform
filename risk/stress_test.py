@@ -34,17 +34,23 @@ def run_custom_stress_test(
     name: str = "Custom Stress Scenario",
     description: str = "Parameterized equity shock and floor-lock liquidity stress test.",
     hnx_band: float = 0.10,
+    price_bands: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Any]:
     """Run a deterministic margin stress test across all accounts in `loan_book`.
 
     Mechanics:
     - For each position in an account:
       - If `ticker_shocks_pct` is supplied, uses that ticker's shock (%).
+        The position is floor-locked when `floor_lock_days > 0` and the shock is at least as deep as
+        `floor_lock_days` consecutive floor sessions on the position's exchange.
       - Else if the position's sector is in `target_sector` (or `ALL`):
         - Base shock = `shock_pct` (%).
-        - If `floor_lock_days > 0`, applies at least `((1 - hnx_band)^floor_lock_days - 1) * 100`,
+        - If `floor_lock_days > 0`, applies at least `((1 - band_exchange)^floor_lock_days - 1) * 100`
+          (exchange-aware: HOSE 7% band -> -19.6% over 3 sessions, HNX 10% band -> -27.1%),
           and marks the remaining stressed collateral as **floor-locked** (illiquid during force-sell).
       - Non-targeted sectors experience 0% direct shock (unless `ticker_shocks_pct` is provided).
+    - `price_bands` maps exchange -> daily band (fraction). Positions without an `exchange` (legacy
+      HNX30 books) use `hnx_band`.
     - Stressed LTV = `loan / stressed_collateral`.
       - `accounts_called`: stressed LTV >= `call_ltv`.
       - `accounts_force_sell`: stressed LTV >= `force_sell_ltv` (or stressed collateral == 0).
@@ -53,7 +59,14 @@ def run_custom_stress_test(
         liquidation haircut, or `loan - stressed_collateral` when unlocked).
     """
     target_set = _parse_target_sectors(target_sector)
-    floor_drop_pct = ((1.0 - hnx_band) ** max(int(floor_lock_days), 0) - 1.0) * 100.0 if floor_lock_days > 0 else 0.0
+    bands: Dict[str, float] = {"HNX": float(hnx_band)}
+    if price_bands:
+        bands.update({str(k): float(v) for k, v in price_bands.items()})
+    n_lock = max(int(floor_lock_days), 0)
+    floor_drop_by_exch: Dict[str, float] = {
+        ex: (((1.0 - b) ** n_lock - 1.0) * 100.0 if n_lock > 0 else 0.0) for ex, b in bands.items()
+    }
+    default_floor_drop = floor_drop_by_exch["HNX"]
 
     accounts_called = 0
     accounts_force_sell = 0
@@ -80,11 +93,12 @@ def run_custom_stress_test(
             tk = str(pos["ticker"])
             sec = str(pos["sector"])
             mv_mn = float(pos["market_value_mn_vnd"])
+            floor_drop_pct = floor_drop_by_exch.get(str(pos.get("exchange", "HNX")), default_floor_drop)
 
             if ticker_shocks_pct is not None:
                 eff_shock_pct = float(ticker_shocks_pct.get(tk, shock_pct))
                 is_targeted = eff_shock_pct < 0
-                is_locked = floor_lock_days > 0 and eff_shock_pct <= -18.0
+                is_locked = n_lock > 0 and eff_shock_pct <= floor_drop_pct + 1e-9
             else:
                 is_targeted = target_set is None or sec.lower() in target_set
                 if is_targeted:
@@ -152,6 +166,7 @@ def run_custom_stress_test(
         "description": description,
         "shock_pct": round(float(shock_pct), 2),
         "floor_lock_days": int(floor_lock_days),
+        "floor_drop_pct_by_exchange": {ex: round(v, 2) for ex, v in sorted(floor_drop_by_exch.items())},
         "target_sector": target_label,
         "accounts_called": int(accounts_called),
         "accounts_force_sell": int(accounts_force_sell),
@@ -169,41 +184,78 @@ def run_custom_stress_test(
     return result
 
 
+def compute_historical_replay_shocks(
+    price_df: pd.DataFrame,
+    start: str = "2022-01-01",
+    end: str = "2023-12-31",
+    window_days: int = 20,
+    exclude_cols: Sequence[str] = ("HNXINDEX", "VNINDEX", "VN30"),
+    min_shock_pct: float = -75.0,
+    max_shock_pct: float = -5.0,
+    exchange_by_ticker: Optional[Dict[str, str]] = None,
+) -> Dict[str, float]:
+    """Each ticker's REAL worst `window_days`-session return inside `[start, end]` (wide adj_close frame).
+
+    Tickers without enough history in the window (listed later) receive the median shock of their
+    exchange peers (or of the whole universe), never an invented constant.
+    """
+    sub = price_df.loc[(price_df.index >= start) & (price_df.index <= end)]
+    if sub.empty:
+        sub = price_df
+
+    shocks: Dict[str, float] = {}
+    missing: List[str] = []
+    for col in sub.columns:
+        if col in exclude_cols:
+            continue
+        series = pd.to_numeric(sub[col], errors="coerce").dropna()
+        rolling_ret = (series / series.shift(window_days) - 1.0).dropna()
+        if rolling_ret.empty:
+            missing.append(col)
+            continue
+        shocks[col] = round(float(np.clip(float(rolling_ret.min()) * 100.0, min_shock_pct, max_shock_pct)), 2)
+
+    if missing:
+        ex_map = exchange_by_ticker or {}
+        all_vals = list(shocks.values()) or [min_shock_pct / 3.0]
+        for col in missing:
+            ex = ex_map.get(col)
+            peers = [v for t, v in shocks.items() if ex and ex_map.get(t) == ex]
+            shocks[col] = round(float(np.median(peers or all_vals)), 2)
+    return dict(sorted(shocks.items()))
+
+
 def _compute_2022_crash_shocks(
     price_df: pd.DataFrame,
     benchmark_col: str = "HNXINDEX",
     window_days: int = 20,
 ) -> Dict[str, float]:
-    """Extract each ticker's REAL worst 20-trading-day drawdown during the 2022 Vietnam crash."""
-    df_2022 = price_df.loc[(price_df.index >= "2022-01-01") & (price_df.index <= "2022-12-31")]
-    if df_2022.empty:
-        df_2022 = price_df
-
-    shocks: Dict[str, float] = {}
-    for col in df_2022.columns:
-        if col == benchmark_col:
-            continue
-        series = pd.to_numeric(df_2022[col], errors="coerce").dropna()
-        if len(series) < 5:
-            shocks[col] = -25.0
-            continue
-        rolling_ret = (series / series.shift(window_days) - 1.0).dropna()
-        worst_20d = float(rolling_ret.min()) * 100.0 if not rolling_ret.empty else -25.0
-        shocks[col] = round(float(np.clip(worst_20d, -75.0, -5.0)), 2)
-    return shocks
+    """Backward-compatible alias: worst 20-session drawdown during calendar 2022."""
+    return compute_historical_replay_shocks(
+        price_df, start="2022-01-01", end="2022-12-31", window_days=window_days, exclude_cols=(benchmark_col,)
+    )
 
 
 def run_canonical_stress_tests(
     accounts: List[Dict[str, Any]],
     price_df: pd.DataFrame,
     risk_cfg: Optional[Dict[str, Any]] = None,
+    exchange_by_ticker: Optional[Dict[str, str]] = None,
+    universe_label: str = "HOSE + HNX",
 ) -> List[Dict[str, Any]]:
-    """Run the 3 canonical brokerage risk scenarios required by `docs/data_contract.md`."""
+    """Run the 3 canonical brokerage risk scenarios required by `docs/data_contract.md`.
+
+    `price_df` is a wide adj_close frame (date x ticker; index columns are ignored).
+    """
     risk_cfg = risk_cfg or load_risk_config()
     st_cfg = risk_cfg.get("stress_test", {})
     call_ltv = float(st_cfg.get("call_ltv", 0.70))
     force_sell_ltv = float(st_cfg.get("force_sell_ltv", 0.85))
-    hnx_band = float(risk_cfg.get("price_bands", {}).get("HNX", 0.10))
+    bands = {k: float(v) for k, v in risk_cfg.get("price_bands", {}).items()}
+    hnx_band = float(bands.get("HNX", 0.10))
+    hose_band = float(bands.get("HOSE", 0.07))
+    replay_cfg = st_cfg.get("historical_replay", {}) or {}
+    n_tickers = len({str(p["ticker"]) for a in accounts for p in a["positions"]})
 
     # Scenario 1: Broad Market -10% (3 Sessions)
     s1 = run_custom_stress_test(
@@ -215,15 +267,19 @@ def run_canonical_stress_tests(
         force_sell_ltv=force_sell_ltv,
         scenario_id="market_shock_10",
         name="Broad Market -10% (3 Sessions)",
-        description="Uniform -10% equity drop across all HNX30 collateral over 3 liquid sessions.",
+        description=f"Uniform -10% equity drop across all {universe_label} collateral over 3 liquid sessions.",
         hnx_band=hnx_band,
+        price_bands=bands,
     )
 
-    # Scenario 2: Real Estate & Financials Floor Lock (3 Sessions)
-    floor_3d_pct = round(((1.0 - hnx_band) ** 3 - 1.0) * 100.0, 2)
+    # Scenario 2: Real Estate & Financials Floor Lock (3 Sessions), exchange-aware floor depth
+    hose_3d = round(((1.0 - hose_band) ** 3 - 1.0) * 100.0, 2)
+    hnx_3d = round(((1.0 - hnx_band) ** 3 - 1.0) * 100.0, 2)
     s2 = run_custom_stress_test(
         accounts=accounts,
-        shock_pct=floor_3d_pct,
+        # Shallowest band's 3-session floor depth; deeper-band exchanges are pushed to their own floor
+        # via min(shock, floor_drop_exchange), so HOSE gets -19.6% and HNX -27.1%.
+        shock_pct=max(hose_3d, hnx_3d),
         floor_lock_days=3,
         target_sector="Real Estate,Financials",
         call_ltv=call_ltv,
@@ -231,30 +287,49 @@ def run_canonical_stress_tests(
         scenario_id="re_fin_floor_lock",
         name="Real Estate & Financials Floor Lock (3 Sessions)",
         description=(
-            f"3 consecutive HNX -10% floor-limit sessions ({floor_3d_pct:.1f}%) with buyer evaporation "
-            "on Real Estate & Financials collateral."
+            "3 consecutive floor-limit sessions with buyer evaporation on Real Estate & Financials collateral: "
+            f"HOSE -{hose_band * 100:.0f}%/day ({hose_3d:.1f}%), HNX -{hnx_band * 100:.0f}%/day ({hnx_3d:.1f}%)."
         ),
         hnx_band=hnx_band,
+        price_bands=bands,
     )
 
-    # Scenario 3: 2022 VN Market Crash Historical Replay (real per-ticker worst 20D shock in 2022)
-    shocks_2022 = _compute_2022_crash_shocks(price_df)
-    avg_2022_shock = round(float(np.mean(list(shocks_2022.values()))), 2) if shocks_2022 else -28.0
+    # Scenario 3: 2022-2023 VN Market Crash Historical Replay (real per-ticker worst 20-session drawdown)
+    r_start = str(replay_cfg.get("start", "2022-01-01"))
+    r_end = str(replay_cfg.get("end", "2023-12-31"))
+    r_window = int(replay_cfg.get("window_days", 20))
+    r_lock = int(replay_cfg.get("floor_lock_days", 2))
+    shocks = compute_historical_replay_shocks(
+        price_df,
+        start=r_start,
+        end=r_end,
+        window_days=r_window,
+        min_shock_pct=float(replay_cfg.get("min_shock_pct", -75.0)),
+        max_shock_pct=float(replay_cfg.get("max_shock_pct", -5.0)),
+        exchange_by_ticker=exchange_by_ticker,
+    )
+    avg_shock = round(float(np.mean(list(shocks.values()))), 2) if shocks else -28.0
+    worst = sorted(shocks.items(), key=lambda kv: kv[1])[:5]
+    worst_txt = ", ".join(f"{t} {v:.1f}%" for t, v in worst)
     s3 = run_custom_stress_test(
         accounts=accounts,
-        shock_pct=avg_2022_shock,
-        floor_lock_days=2,
+        shock_pct=avg_shock,
+        floor_lock_days=r_lock,
         target_sector="ALL",
         call_ltv=call_ltv,
         force_sell_ltv=force_sell_ltv,
-        ticker_shocks_pct=shocks_2022,
-        scenario_id="vn_crash_2022",
-        name="2022 VN Market Crash Historical Replay",
+        ticker_shocks_pct=shocks,
+        scenario_id="vn_crash_2022_2023",
+        name="2022-2023 VN Market Crash Historical Replay",
         description=(
-            f"Historical replay applying each HNX30 ticker's actual worst 20-session drop in 2022 "
-            f"(universe avg {avg_2022_shock:.1f}%) with 2-day floor-lock liquidity haircut."
+            f"Historical replay applying each of {len(shocks)} {universe_label} tickers' actual worst "
+            f"{r_window}-session adj_close drawdown between {r_start} and {r_end} (universe avg {avg_shock:.1f}%; "
+            f"worst: {worst_txt}) with {r_lock}-day exchange floor-lock liquidity haircut."
         ),
         hnx_band=hnx_band,
+        price_bands=bands,
     )
-
+    s3["replay_window"] = {"start": r_start, "end": r_end, "window_days": r_window}
+    for sc in (s1, s2, s3):
+        sc["tickers_in_book"] = n_tickers
     return [s1, s2, s3]

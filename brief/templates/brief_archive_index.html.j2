@@ -40,7 +40,7 @@
         <thead>
           <tr>
             <th>Session</th>
-            <th class="num">HNX-Index</th>
+            <th class="num">Lead Index</th>
             <th class="num">1D %</th>
             <th class="num">Adv / Dec</th>
             <th class="num">Alerts</th>
@@ -52,7 +52,7 @@
           {% for e in entries %}
           <tr>
             <td><a href="{{ e.date }}.html">{{ e.date }}</a></td>
-            <td class="num">{{ '%.2f'|format(e.index_close) if e.index_close is not none else '—' }}</td>
+            <td class="num">{{ e.index_code|default('HNXINDEX') }} {{ '%.2f'|format(e.index_close) if e.index_close is not none else '—' }}</td>
             <td class="num {{ 'pos' if e.index_change_pct > 0 else ('neg' if e.index_change_pct < 0 else '') }}">{{ '%+.2f'|format(e.index_change_pct) }}%</td>
             <td class="num">{{ e.advances }} / {{ e.declines }}</td>
             <td class="num">{{ e.alerts }}</td>
@@ -63,7 +63,11 @@
         </tbody>
       </table>
     </div>
+    {% if data_mode == 'ohlcv_live' %}
+    <p class="note">Every figure is computed from real historical HOSE + HNX OHLCV (data/vn_market_ohlcv.csv.gz: adjusted closes, order-matched volume and traded value) with zero look-ahead: the brief for session <em>t</em> uses data &le; <em>t</em> only.</p>
+    {% else %}
     <p class="note">Every figure is computed from real historical EOD closes (hnx30_daily_prices.csv) with zero look-ahead: the brief for session <em>t</em> uses data &le; <em>t</em> only. Liquidity figures are proxies while data_mode = eod_close_proxy.</p>
+    {% endif %}
   </main>
 </body>
 </html>

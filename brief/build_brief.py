@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import smtplib
 import sys
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 import jinja2
 import pandas as pd
@@ -53,6 +53,7 @@ def _archive_entry(brief: Dict[str, Any]) -> Dict[str, Any]:
         "date": brief["date"],
         "headline": brief.get("headline", ""),
         "status": brief.get("status", "FRESH"),
+        "index_code": idx[0].get("code", "HNXINDEX"),
         "index_close": idx[0].get("close"),
         "index_change_pct": float(idx[0].get("change_pct") or 0.0),
         "advances": int(breadth.get("advances", 0)),
@@ -158,6 +159,60 @@ def send_brief_email(
     return "sent"
 
 
+INDEX_DISPLAY_NAMES = {"VNINDEX": "VN-Index", "VN30": "VN30", "HNXINDEX": "HNX-Index"}
+
+# Section 5 signal priority (lower = shown first). Each ticker contributes at most one signal.
+_SIGNAL_PRIORITY = {
+    "FLOOR_LIMIT_HIT": 0,
+    "CEILING_LIMIT_HIT": 1,
+    "VOLUME_SPIKE": 2,
+    "52W_LOW": 3,
+    "52W_HIGH": 4,
+    "DEEP_DRAWDOWN": 5,
+    "VOLATILITY_SURGE": 6,
+}
+
+
+def _num(value: Any, default: float = 0.0) -> float:
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return default
+    return f if pd.notna(f) else default
+
+
+def _unusual_signal(r: pd.Series, volume_spike_min: float) -> Optional[Dict[str, str]]:
+    """Highest-priority unusual signal for one stock-session (None when nothing is unusual).
+
+    `VOLUME_SPIKE` and `52W_HIGH` / `52W_LOW` only fire when the row carries REAL volume and 52-week
+    breakout flags (`ohlcv_live`); close-only proxy rows never fabricate them.
+    """
+    tk = str(r["ticker"])
+    dd = _num(r.get("drawdown_pct"))
+    v20 = _num(r.get("vol_20d"))
+    c1d = _num(r.get("change_1d_pct"))
+    vol_ratio = _num(r.get("vol_ratio_20d"), default=float("nan")) if "vol_ratio_20d" in r.index else float("nan")
+    if bool(r["is_floor_close"]):
+        return {"ticker": tk, "signal": "FLOOR_LIMIT_HIT", "detail": f"Closed at floor ({c1d:+.2f}%); Vol 20D {v20:.1f}%"}
+    if bool(r["is_ceiling_close"]):
+        return {"ticker": tk, "signal": "CEILING_LIMIT_HIT", "detail": f"Closed at ceiling ({c1d:+.2f}%); Vol 20D {v20:.1f}%"}
+    if pd.notna(vol_ratio) and vol_ratio >= volume_spike_min:
+        return {
+            "ticker": tk,
+            "signal": "VOLUME_SPIKE",
+            "detail": f"Volume {vol_ratio:.1f}x its 20D average ({c1d:+.2f}%)",
+        }
+    if bool(r.get("is_52w_low", False)):
+        return {"ticker": tk, "signal": "52W_LOW", "detail": f"New 52W low ({c1d:+.2f}%); {dd:.1f}% below 52W high"}
+    if bool(r.get("is_52w_high", False)):
+        return {"ticker": tk, "signal": "52W_HIGH", "detail": f"New 52W high breakout ({c1d:+.2f}%); Vol 20D {v20:.1f}%"}
+    if dd <= -25.0:
+        return {"ticker": tk, "signal": "DEEP_DRAWDOWN", "detail": f"Drawdown {dd:.1f}% from 52W peak; Vol 20D {v20:.1f}%"}
+    if v20 >= 45.0:
+        return {"ticker": tk, "signal": "VOLATILITY_SURGE", "detail": f"Annualized 20D Vol {v20:.1f}% (1D {c1d:+.2f}%)"}
+    return None
+
+
 def build_morning_briefs(
     scored_df: pd.DataFrame,
     price_df: pd.DataFrame,
@@ -168,15 +223,33 @@ def build_morning_briefs(
     use_llm: bool = False,
     alerts_cfg: Optional[Dict[str, Any]] = None,
     risk_cfg: Optional[Dict[str, Any]] = None,
+    index_cols: Optional[Sequence[str]] = None,
+    ew_code: str = "HNX30_EW",
+    universe_label: str = "HNX30",
+    max_signals: int = 6,
 ) -> List[Dict[str, Any]]:
-    """Build structured morning briefs + rendered HTML for the latest `num_days` trading dates."""
-    prices = price_df.sort_index()
-    mkt_series = prices[benchmark_col] if benchmark_col in prices.columns else None
-    mkt_ret = mkt_series.pct_change() * 100.0 if mkt_series is not None else None
+    """Build structured morning briefs + rendered HTML for the latest `num_days` trading dates.
 
-    stock_cols = [c for c in prices.columns if c != benchmark_col]
-    ew_ret = prices[stock_cols].pct_change().mean(axis=1) * 100.0
+    Legacy (`index_cols=None`): `price_df` is the wide close-only frame; Section 1 shows `benchmark_col`
+    and an equal-weight index of the remaining columns.
+    `ohlcv_live` (`index_cols=["VNINDEX", "VN30", "HNXINDEX"]`): `price_df` is the wide adj_close frame;
+    Section 1 shows every listed index plus an equal-weight index (`ew_code`) built from the scored rows'
+    clean daily returns (unadjusted corporate-action sessions are already excluded there).
+    """
+    prices = price_df.sort_index()
+    if index_cols is None:
+        idx_codes = [benchmark_col] if benchmark_col in prices.columns else []
+        stock_cols = [c for c in prices.columns if c != benchmark_col]
+        ew_ret = prices[stock_cols].pct_change().mean(axis=1) * 100.0
+    else:
+        idx_codes = [c for c in index_cols if c in prices.columns]
+        ew_ret = scored_df.groupby("date")["change_1d_pct"].mean().sort_index()
+        ew_ret.index = pd.to_datetime(ew_ret.index)
+    idx_ret = {c: prices[c].dropna().pct_change() * 100.0 for c in idx_codes}
     ew_index = (1.0 + ew_ret.fillna(0.0) / 100.0).cumprod() * 100.0
+
+    vs_rule = ((alerts_cfg or {}).get("alerts", {}) or {}).get("volume_spike", {}) or {}
+    volume_spike_min = float(vs_rule.get("min_multiple", 3.0))
 
     all_dates = sorted(scored_df["date"].unique())
     target_dates = [pd.Timestamp(d) for d in all_dates[-num_days:]]
@@ -188,16 +261,24 @@ def build_morning_briefs(
         gen_dt = (dt + timedelta(days=1)).strftime("%Y-%m-%dT07:30:00+07:00")
         day_df = scored_df.loc[scored_df["date"] == dt].copy()
 
-        # 1. Indices summary
+        # 1. Indices summary (every real index printed on `dt`, then the equal-weight universe index)
         indices_summary: List[Dict[str, Any]] = []
-        if mkt_series is not None and dt in mkt_series.index:
-            m_close = round(float(mkt_series.loc[dt]), 2)
-            m_chg = round(float(mkt_ret.loc[dt]) if pd.notna(mkt_ret.loc[dt]) else 0.0, 2)
-            indices_summary.append({"code": benchmark_col, "close": m_close, "change_pct": m_chg})
+        for code in idx_codes:
+            series = prices[code]
+            if dt not in series.index or pd.isna(series.loc[dt]):
+                continue
+            chg = idx_ret[code].get(dt, float("nan"))
+            indices_summary.append(
+                {
+                    "code": code,
+                    "close": round(float(series.loc[dt]), 2),
+                    "change_pct": round(float(chg) if pd.notna(chg) else 0.0, 2),
+                }
+            )
         if dt in ew_index.index:
             indices_summary.append(
                 {
-                    "code": "HNX30_EW",
+                    "code": ew_code,
                     "close": round(float(ew_index.loc[dt]), 2),
                     "change_pct": round(float(ew_ret.loc[dt]) if pd.notna(ew_ret.loc[dt]) else 0.0, 2),
                 }
@@ -244,31 +325,15 @@ def build_morning_briefs(
             for _, r in top_turn_df.iterrows()
         ]
 
-        # 5. Unusual signals (52W low / high volatility / sharp 1D move)
-        unusual_signals: List[Dict[str, str]] = []
-        for _, r in day_df.sort_values("vol_20d", ascending=False).iterrows():
-            tk = str(r["ticker"])
-            dd = float(r["drawdown_pct"]) if pd.notna(r["drawdown_pct"]) else 0.0
-            v20 = float(r["vol_20d"]) if pd.notna(r["vol_20d"]) else 0.0
-            c1d = float(r["change_1d_pct"]) if pd.notna(r["change_1d_pct"]) else 0.0
-            if bool(r["is_floor_close"]):
-                unusual_signals.append(
-                    {"ticker": tk, "signal": "FLOOR_LIMIT_HIT", "detail": f"Closed at floor ({c1d:+.2f}%); Vol 20D {v20:.1f}%"}
-                )
-            elif bool(r["is_ceiling_close"]):
-                unusual_signals.append(
-                    {"ticker": tk, "signal": "CEILING_LIMIT_HIT", "detail": f"Closed at ceiling ({c1d:+.2f}%); Vol 20D {v20:.1f}%"}
-                )
-            elif dd <= -25.0:
-                unusual_signals.append(
-                    {"ticker": tk, "signal": "DEEP_DRAWDOWN", "detail": f"Drawdown {dd:.1f}% from 52W peak; Vol 20D {v20:.1f}%"}
-                )
-            elif v20 >= 45.0:
-                unusual_signals.append(
-                    {"ticker": tk, "signal": "VOLATILITY_SURGE", "detail": f"Annualized 20D Vol {v20:.1f}% (1D {c1d:+.2f}%)"}
-                )
-            if len(unusual_signals) >= 4:
-                break
+        # 5. Unusual signals: floor/ceiling, REAL volume spikes, 52W breakouts, deep drawdown, vol surge
+        candidates: List[tuple] = []
+        for _, r in day_df.iterrows():
+            sig = _unusual_signal(r, volume_spike_min)
+            if sig is not None:
+                candidates.append((_SIGNAL_PRIORITY[sig["signal"]], -_num(r.get("vol_20d")), sig["ticker"], sig))
+        candidates.sort(key=lambda c: c[:3])
+        legacy_cap = 4 if index_cols is None else max_signals
+        unusual_signals: List[Dict[str, str]] = [c[3] for c in candidates[:legacy_cap]]
 
         # 6. Risk alerts for date `dt`
         day_alerts = generate_alerts(
@@ -284,8 +349,9 @@ def build_morning_briefs(
         ]
 
         main_chg = indices_summary[0]["change_pct"] if indices_summary else 0.0
+        main_name = INDEX_DISPLAY_NAMES.get(indices_summary[0]["code"], indices_summary[0]["code"]) if indices_summary else "Index"
         headline = (
-            f"HNX-Index {main_chg:+.2f}% | Breadth {advances}/{declines} | "
+            f"{main_name} {main_chg:+.2f}% | Breadth {advances}/{declines} | "
             f"{len(risk_alerts)} Risk Alert{'s' if len(risk_alerts) != 1 else ''}"
         )
 
@@ -293,6 +359,7 @@ def build_morning_briefs(
             "date": dt_str,
             "generated_at": gen_dt,
             "status": "STALE" if is_stale else "FRESH",
+            "universe_label": universe_label,
             "headline": headline,
             "indices_summary": indices_summary,
             "breadth": breadth,
@@ -316,10 +383,23 @@ def main(argv: Optional[List[str]] = None) -> int:
     """
     from data_loader import validate_price_frame
     from risk.config import load_alerts_config, load_risk_config, load_universe_config
-    from risk.metrics import compute_point_in_time_metrics
+    from risk.metrics import (
+        INDEX_TICKERS,
+        LIVE_EW_CODE,
+        LIVE_UNIVERSE_LABEL,
+        compute_ohlcv_live_metrics,
+        compute_point_in_time_metrics,
+        load_ohlcv_long,
+        ohlcv_to_wide,
+    )
     from risk.scoring import compute_risk_scores
 
     parser = argparse.ArgumentParser(description="Build the 07:30 ICT Morning Market Brief.")
+    parser.add_argument(
+        "--ohlcv",
+        default=str(_REPO_ROOT / "data" / "vn_market_ohlcv.csv.gz"),
+        help="Canonical HOSE + HNX OHLCV (ohlcv_live). Falls back to --csv when the file is absent; pass '' to force it.",
+    )
     parser.add_argument("--csv", default=str(_REPO_ROOT / "hnx30_daily_prices.csv"))
     parser.add_argument("--output", default=str(_REPO_ROOT / "output_reports" / "briefs" / "latest_brief.html"))
     parser.add_argument("--num-days", type=int, default=1)
@@ -347,26 +427,46 @@ def main(argv: Optional[List[str]] = None) -> int:
     universe_cfg = load_universe_config()
     alerts_cfg = load_alerts_config()
     benchmark = str(universe_cfg.get("benchmark_index", "HNXINDEX"))
+    num_days = max(args.num_days, args.archive_days if args.archive_dir else 0)
 
-    raw = pd.read_csv(args.csv, index_col="date", parse_dates=True)
-    raw = raw.loc[:, ~raw.columns.str.contains("^Unnamed")].sort_index()
-    clean, _ = validate_price_frame(
-        raw,
-        price_band=float(risk_cfg["price_bands"]["HNX"]),
-        band_buffer=float(risk_cfg.get("dq_band_breach_buffer", 0.005)),
-    )
-    metrics_df, data_mode = compute_point_in_time_metrics(clean, risk_cfg=risk_cfg, universe_cfg=universe_cfg)
-    scored = compute_risk_scores(metrics_df, risk_cfg=risk_cfg)
-    briefs = build_morning_briefs(
-        scored,
-        clean,
-        benchmark_col=benchmark,
-        num_days=max(args.num_days, args.archive_days if args.archive_dir else 0),
-        data_mode=data_mode,
-        use_llm=args.use_llm,
-        alerts_cfg=alerts_cfg,
-        risk_cfg=risk_cfg,
-    )
+    ohlcv_path = Path(args.ohlcv) if args.ohlcv else None
+    if ohlcv_path is not None and ohlcv_path.exists():
+        ohlcv_long = load_ohlcv_long(ohlcv_path)
+        metrics_df, data_mode = compute_ohlcv_live_metrics(ohlcv_long, risk_cfg=risk_cfg, universe_cfg=universe_cfg)
+        scored = compute_risk_scores(metrics_df, risk_cfg=risk_cfg)
+        briefs = build_morning_briefs(
+            scored,
+            ohlcv_to_wide(ohlcv_long, "adj_close"),
+            benchmark_col="VNINDEX",
+            num_days=num_days,
+            data_mode=data_mode,
+            use_llm=args.use_llm,
+            alerts_cfg=alerts_cfg,
+            risk_cfg=risk_cfg,
+            index_cols=INDEX_TICKERS,
+            ew_code=LIVE_EW_CODE,
+            universe_label=LIVE_UNIVERSE_LABEL,
+        )
+    else:
+        raw = pd.read_csv(args.csv, index_col="date", parse_dates=True)
+        raw = raw.loc[:, ~raw.columns.str.contains("^Unnamed")].sort_index()
+        clean, _ = validate_price_frame(
+            raw,
+            price_band=float(risk_cfg["price_bands"]["HNX"]),
+            band_buffer=float(risk_cfg.get("dq_band_breach_buffer", 0.005)),
+        )
+        metrics_df, data_mode = compute_point_in_time_metrics(clean, risk_cfg=risk_cfg, universe_cfg=universe_cfg)
+        scored = compute_risk_scores(metrics_df, risk_cfg=risk_cfg)
+        briefs = build_morning_briefs(
+            scored,
+            clean,
+            benchmark_col=benchmark,
+            num_days=num_days,
+            data_mode=data_mode,
+            use_llm=args.use_llm,
+            alerts_cfg=alerts_cfg,
+            risk_cfg=risk_cfg,
+        )
     if not briefs:
         print("[build_brief] No trading dates available — nothing built.")
         return 1

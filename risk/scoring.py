@@ -67,7 +67,9 @@ def _build_top_reasons(row: pd.Series, weights: Dict[str, float]) -> List[str]:
         ),
         (
             float(weights["floor_streak"]) * float(row["pct_floor_streak"]),
-            f"Floor Streak: {int(row['floor_streak'])}D | Floor 60D: {int(row['floor_days_60d'])}",
+            f"Floor Streak: {int(row['floor_streak'])}D | Floor 60D: {int(row['floor_days_60d'])}"
+            if int(row["floor_streak"]) > 0
+            else f"Floor-Limit Hits 60D: {int(row['floor_days_60d'])} (Pct {row['pct_floor_streak']:.0f})",
         ),
         (
             float(weights["max_drawdown_250d"]) * float(row["pct_max_drawdown_250d"]),
@@ -78,6 +80,10 @@ def _build_top_reasons(row: pd.Series, weights: Dict[str, float]) -> List[str]:
             f"120D Beta {row['beta_120d']:.2f} (Pct {row['pct_beta_120d']:.0f})",
         ),
     ]
+    if int(row["floor_streak"]) == 0 and int(row["floor_days_60d"]) == 0:
+        # Zero-signal names share a tied mid-rank percentile; a floor reason would be misleading
+        # ("Floor Streak: 0D") because no floor-limit session was observed at all.
+        candidates = [c for c in candidates if not c[1].startswith(("Floor Streak", "Floor-Limit"))]
     candidates.sort(key=lambda x: x[0], reverse=True)
     return [c[1] for c in candidates[:3]]
 
@@ -142,6 +148,15 @@ def compute_risk_scores(
     return df
 
 
+def _opt_round(value: Any, ndigits: int) -> Optional[float]:
+    """Round a possibly-missing numeric value (NaN/None -> None so the bundle stays JSON-clean)."""
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    return round(f, ndigits) if np.isfinite(f) else None
+
+
 def build_scorecard_records(
     scored_df: pd.DataFrame,
     as_of_date: pd.Timestamp,
@@ -161,6 +176,7 @@ def build_scorecard_records(
                 "ticker": str(row["ticker"]),
                 "company_name": str(row["company_name"]),
                 "exchange": str(row["exchange"]),
+                "index_group": str(row.get("index_group", row["exchange"])),
                 "sector": str(row["sector"]),
                 "close": round(float(row["close"]), 2),
                 "change_1d_pct": round(float(row["change_1d_pct"]) if pd.notna(row["change_1d_pct"]) else 0.0, 2),
@@ -170,13 +186,17 @@ def build_scorecard_records(
                 "vol_60d": round(float(row["vol_60d"]) if pd.notna(row["vol_60d"]) else 0.0, 2),
                 "beta_120d": round(float(row["beta_120d"]) if pd.notna(row["beta_120d"]) else 1.0, 2),
                 "adtv_20d_bn_vnd": round(float(row["adtv_20d_bn_vnd"]), 2),
-                "amihud_20d": round(float(row["amihud_20d"]) if pd.notna(row["amihud_20d"]) else 0.0, 4),
+                "amihud_20d": round(float(row["amihud_20d"]) if pd.notna(row["amihud_20d"]) else 0.0, 6),
                 "days_to_liquidate": round(float(row["days_to_liquidate"]), 2),
                 "max_drawdown_250d": round(float(row["max_drawdown_250d"]), 2),
                 "floor_streak": int(row["floor_streak"]),
                 "floor_days_60d": int(row["floor_days_60d"]),
                 "is_floor_close": bool(row["is_floor_close"]),
                 "is_ceiling_close": bool(row["is_ceiling_close"]),
+                "vol_ratio_20d": _opt_round(row.get("vol_ratio_20d", row.get("volume_spike_ratio")), 2),
+                "high_52w_pct": _opt_round(row.get("high_52w_pct", row.get("drawdown_pct")), 2),
+                "is_52w_high": bool(row.get("is_52w_high", False)),
+                "is_52w_low": bool(row.get("is_52w_low", False)),
                 "risk_score": round(float(row["risk_score"]), 2),
                 "prev_risk_score_5d": round(float(row["prev_risk_score_5d"]), 2),
                 "score_change_5d": round(float(row["score_change_5d"]), 2),
@@ -254,6 +274,11 @@ def generate_alerts(
             }
         )
 
+    # ohlcv_live: real share-volume multiple (`vol_ratio_20d`); legacy proxy: turnover multiple.
+    live_volume = "vol_ratio_20d" in scored_df.columns
+    spike_noun = "volume" if live_volume else "turnover"
+    spike_label = "Volume Multiple (20D)" if live_volume else "Turnover Multiple"
+
     for _, row in recent_df.iterrows():
         dt_str = pd.Timestamp(row["date"]).strftime("%Y-%m-%d")
         ticker = str(row["ticker"])
@@ -324,10 +349,10 @@ def generate_alerts(
                 sector,
                 "VOLUME_SPIKE",
                 str(r_vs.get("severity", "MEDIUM")),
-                f"{ticker} turnover spiked {vol_ratio:.1f}x vs 20D ADTV",
+                f"{ticker} {spike_noun} spiked {vol_ratio:.1f}x vs 20D average",
                 vol_ratio,
                 min_mult,
-                "Turnover Multiple",
+                spike_label,
             )
 
         # 5. HIGH_RISK_ENTRY

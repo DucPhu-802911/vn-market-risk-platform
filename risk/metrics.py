@@ -7,6 +7,7 @@ close-only wide DataFrames (`data_mode="eod_close_proxy"`).
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
@@ -65,6 +66,262 @@ def _compute_rolling_beta(
     return beta.replace([np.inf, -np.inf], np.nan)
 
 
+INDEX_TICKERS = ("VNINDEX", "VN30", "HNXINDEX")
+LIVE_UNIVERSE_LABEL = "VN100 (HOSE + HNX)"
+LIVE_EW_CODE = "VN100_EW"
+DEFAULT_EXCHANGE_BENCHMARKS = {"HOSE": "VNINDEX", "HNX": "HNXINDEX"}
+
+# Anomaly labels emitted in the `price_anomaly` column (empty string = clean session).
+ANOMALY_CORPORATE_ACTION = "corporate_action"
+ANOMALY_VENUE_TRANSFER = "venue_band_or_transfer"
+ANOMALY_UNADJUSTED = "unadjusted_outlier"
+
+
+def load_ohlcv_long(path: Path | str) -> pd.DataFrame:
+    """Load the canonical long OHLCV dataset (`data/vn_market_ohlcv.csv.gz`)."""
+    df = pd.read_csv(path, parse_dates=["date"])
+    df["ticker"] = df["ticker"].astype(str).str.upper()
+    return df.sort_values(["ticker", "date"]).reset_index(drop=True)
+
+
+def is_ohlcv_long_frame(df: pd.DataFrame) -> bool:
+    """True when `df` is a long OHLCV frame (one row per date x ticker with `adj_close`)."""
+    return {"date", "ticker", "close", "adj_close"}.issubset(df.columns)
+
+
+def ohlcv_to_wide(ohlcv_long: pd.DataFrame, field: str = "adj_close") -> pd.DataFrame:
+    """Pivot one field of the long OHLCV frame to a wide `date x ticker` frame on the union calendar."""
+    o = ohlcv_long
+    if not pd.api.types.is_datetime64_any_dtype(o["date"]):
+        o = o.assign(date=pd.to_datetime(o["date"]))
+    wide = o.pivot_table(index="date", columns="ticker", values=field, aggfunc="last").sort_index()
+    wide.columns.name = None
+    wide.index.name = "date"
+    return wide
+
+
+def _rolling_max_drawdown_pct_fast(levels: np.ndarray, window: int = 250) -> np.ndarray:
+    """Causal trailing `window` worst peak-to-trough drawdown (%) on a level series with NaN gaps."""
+    n = len(levels)
+    out = np.full(n, np.nan, dtype=float)
+    valid_mask = np.isfinite(levels)
+    for i in range(n):
+        if not valid_mask[i]:
+            continue
+        start = max(0, i - window + 1)
+        seg = levels[start : i + 1]
+        seg = seg[np.isfinite(seg)]
+        if len(seg) < 2:
+            out[i] = 0.0
+            continue
+        out[i] = float(np.min(seg / np.maximum.accumulate(seg) - 1.0)) * 100.0
+    return out
+
+
+def classify_band_moves(
+    raw_ret: pd.Series,
+    adj_ret: pd.Series,
+    band: float,
+    band_tol: float,
+    breach_buffer: float,
+    outlier_abs: float,
+) -> Tuple[pd.Series, pd.Series, pd.Series, pd.Series]:
+    """Exchange-aware floor/ceiling detection on the RAW traded close, robust to corporate actions.
+
+    Uses only returns at `t` (close_t vs close_{t-1}) -> strictly causal.
+
+    - Normal session: `|raw_ret| <= band + breach_buffer` -> the raw move is the band-relative move.
+    - Ex-right / ex-dividend day (raw beyond band but adjusted return differs by > 1pp and is inside the
+      band): the exchange reference price was adjusted, so the adjusted return is the band-relative move.
+    - Raw move beyond band with raw ~= adj (e.g. a ticker trading on UPCoM +/-15% or HNX +/-10% before
+      transferring to HOSE): flagged `venue_band_or_transfer`; never counted as a floor/ceiling.
+    - `|adj_ret| > outlier_abs` (impossible under any VN band, e.g. unadjusted bonus shares): flagged
+      `unadjusted_outlier` and excluded from every return-based metric by the caller.
+
+    Returns `(band_ret, is_floor, is_ceiling, anomaly)`.
+    """
+    floor_thresh = -(band - band_tol)
+    ceil_thresh = band - band_tol
+    in_band_raw = raw_ret.abs() <= band + breach_buffer
+    diverged = (raw_ret - adj_ret).abs() > 0.01
+    in_band_adj = adj_ret.abs() <= band + breach_buffer
+
+    band_ret = raw_ret.where(in_band_raw)
+    ca_mask = (~in_band_raw) & diverged & in_band_adj & raw_ret.notna()
+    band_ret = band_ret.where(~ca_mask, adj_ret)
+
+    anomaly = pd.Series("", index=raw_ret.index, dtype=object)
+    beyond = (~in_band_raw) & raw_ret.notna()
+    anomaly = anomaly.mask(beyond & diverged, ANOMALY_CORPORATE_ACTION)
+    anomaly = anomaly.mask(beyond & ~diverged, ANOMALY_VENUE_TRANSFER)
+    anomaly = anomaly.mask(adj_ret.abs() > outlier_abs, ANOMALY_UNADJUSTED)
+
+    is_floor = (band_ret <= floor_thresh).fillna(False).astype(bool)
+    is_ceil = (band_ret >= ceil_thresh).fillna(False).astype(bool)
+    return band_ret, is_floor, is_ceil, anomaly
+
+
+def compute_ohlcv_live_metrics(
+    ohlcv_long: pd.DataFrame,
+    risk_cfg: Optional[Dict[str, Any]] = None,
+    universe_cfg: Optional[Dict[str, Any]] = None,
+) -> Tuple[pd.DataFrame, str]:
+    """Point-in-time risk metrics computed natively from real multi-exchange OHLCV (`ohlcv_live`).
+
+    Every value at date `t` uses rows with `date <= t` only (rolling/backward windows, no centering,
+    no full-sample statistics). Returns `(metrics_df, "ohlcv_live")`.
+
+    - Returns, volatility, beta, drawdowns and 52W levels use `adj_close` (split/dividend immune); single
+      sessions whose adjusted move is impossible under any VN price band (`return_outlier_abs`) are
+      treated as unadjusted corporate actions and excluded (return set to NaN, level index carried).
+    - `beta_120d` regresses each stock on its exchange benchmark (HOSE -> VNINDEX, HNX -> HNXINDEX).
+    - Liquidity is REAL: traded value (`value_vnd / 1e9`, fallback `close * volume / 1e6`).
+    - Floor/ceiling use the RAW traded close vs the stock's exchange band (HOSE 7%, HNX 10%).
+    """
+    risk_cfg = risk_cfg or load_risk_config()
+    universe_cfg = universe_cfg or load_universe_config()
+    meta_map = get_ticker_metadata_map(universe_cfg)
+
+    price_bands: Dict[str, float] = {k: float(v) for k, v in risk_cfg["price_bands"].items()}
+    band_tol = float(risk_cfg.get("band_detection_tolerance", 0.005))
+    breach_buf = float(risk_cfg.get("dq_band_breach_buffer", 0.005))
+    outlier_abs = float(risk_cfg.get("return_outlier_abs", 0.155))
+    liq_cfg = risk_cfg.get("liquidation", {})
+    bench_pos_bn = float(liq_cfg.get("benchmark_position_bn_vnd", 5.0))
+    max_part = float(liq_cfg.get("max_daily_volume_participation", 0.20))
+    exch_bench: Dict[str, str] = dict(
+        (universe_cfg.get("expanded_universe", {}) or {}).get("exchange_benchmarks") or DEFAULT_EXCHANGE_BENCHMARKS
+    )
+
+    o = ohlcv_long.copy()
+    o["date"] = pd.to_datetime(o["date"])
+    o["ticker"] = o["ticker"].astype(str).str.upper()
+    for col in ("close", "adj_close", "volume", "value_vnd"):
+        if col in o.columns:
+            o[col] = pd.to_numeric(o[col], errors="coerce")
+    if "value_vnd" not in o.columns:
+        o["value_vnd"] = np.nan
+    if "volume" not in o.columns:
+        o["volume"] = np.nan
+    # Real traded value in bn VND; fallback close (thousand VND) * volume / 1e6 when value is missing.
+    o["value_bn_vnd"] = (o["value_vnd"] / 1e9).where(o["value_vnd"] > 0, o["close"] * o["volume"] / 1e6)
+
+    exch_by_ticker: Dict[str, str] = (
+        o.dropna(subset=["exchange"]).groupby("ticker")["exchange"].last().astype(str).to_dict()
+        if "exchange" in o.columns
+        else {}
+    )
+
+    adj_w = ohlcv_to_wide(o, "adj_close")
+    close_w = ohlcv_to_wide(o, "close").reindex(adj_w.index)
+    vol_w = ohlcv_to_wide(o, "volume").reindex(adj_w.index)
+    val_w = ohlcv_to_wide(o, "value_bn_vnd").reindex(adj_w.index)
+    dates = adj_w.index
+
+    index_cols = [c for c in adj_w.columns if c in INDEX_TICKERS]
+    tickers = [c for c in adj_w.columns if c not in INDEX_TICKERS]
+    bench_ret = {c: adj_w[c].pct_change(fill_method=None) for c in index_cols}
+    fallback_mkt = adj_w[tickers].pct_change(fill_method=None).mean(axis=1)
+
+    frames = []
+    for ticker in tickers:
+        t_meta = meta_map.get(ticker, {})
+        exchange = str(exch_by_ticker.get(ticker) or t_meta.get("exchange", "HOSE"))
+        band = float(price_bands.get(exchange, 0.07))
+        bench_code = exch_bench.get(exchange, "VNINDEX")
+        mkt_ret = bench_ret.get(bench_code, fallback_mkt)
+
+        adj = adj_w[ticker]
+        close = close_w[ticker]
+        observed = adj.notna()
+        # Session-to-session returns over the stock's own printed sessions (a suspension gap yields one
+        # return from the last print to the next print instead of a silently dropped move).
+        adj_ret_raw = adj.dropna().pct_change().reindex(dates)
+        raw_ret = close.dropna().pct_change().reindex(dates)
+
+        band_ret, is_floor, is_ceil, anomaly = classify_band_moves(
+            raw_ret, adj_ret_raw, band, band_tol, breach_buf, outlier_abs
+        )
+        # Clean adjusted return: drop sessions whose adjusted move is impossible under any VN band.
+        ret_1d = adj_ret_raw.where(adj_ret_raw.abs() <= outlier_abs)
+        # Causal clean level index (carries the previous level across excluded outlier sessions).
+        level = (1.0 + ret_1d.fillna(0.0)).cumprod().where(observed)
+        level_ff = level.ffill()
+
+        ret_5d = level_ff / level_ff.shift(5) - 1.0
+        ret_1m = level_ff / level_ff.shift(21) - 1.0
+
+        floor_streak = pd.Series(_consecutive_streak(is_floor.to_numpy(dtype=bool)), index=dates, dtype=int)
+        floor_days_60d = is_floor.astype(int).rolling(window=60, min_periods=1).sum().astype(int)
+
+        vol_20d = ret_1d.rolling(window=20, min_periods=5).std(ddof=1) * np.sqrt(252.0) * 100.0
+        vol_60d = ret_1d.rolling(window=60, min_periods=10).std(ddof=1) * np.sqrt(252.0) * 100.0
+        beta_120d = _compute_rolling_beta(ret_1d, mkt_ret, window=120, min_periods=30)
+
+        hi_250 = level.rolling(window=250, min_periods=1).max()
+        drawdown_pct = (level / hi_250 - 1.0) * 100.0
+        max_dd_250 = pd.Series(
+            _rolling_max_drawdown_pct_fast(level.to_numpy(dtype=float), window=250), index=dates, dtype=float
+        )
+        prior_hi = level.shift(1).rolling(window=249, min_periods=249).max()
+        prior_lo = level.shift(1).rolling(window=249, min_periods=249).min()
+        is_52w_high = (level >= prior_hi).fillna(False) & observed
+        is_52w_low = (level <= prior_lo).fillna(False) & observed
+
+        daily_value_bn = val_w[ticker].clip(lower=0.0)
+        adtv_20d_bn = daily_value_bn.rolling(window=20, min_periods=1).mean()
+        amihud_daily = ret_1d.abs() / daily_value_bn.clip(lower=0.01)
+        amihud_20d = amihud_daily.rolling(window=20, min_periods=5).mean()
+        days_to_liq = bench_pos_bn / (max_part * adtv_20d_bn.clip(lower=0.05))
+        volume = vol_w[ticker]
+        trailing_vol = volume.shift(1).rolling(window=20, min_periods=5).mean()
+        vol_ratio_20d = (volume / trailing_vol.where(trailing_vol > 0)).replace([np.inf, -np.inf], np.nan)
+
+        t_df = pd.DataFrame(
+            {
+                "date": dates,
+                "ticker": ticker,
+                "company_name": str(t_meta.get("company_name", ticker)),
+                "exchange": exchange,
+                "sector": str(t_meta.get("sector", "Industrials")),
+                "index_group": str(t_meta.get("index_group", exchange)),
+                "benchmark": bench_code,
+                "close": close.to_numpy(dtype=float),
+                "adj_close": adj.to_numpy(dtype=float),
+                "volume": volume.to_numpy(dtype=float),
+                "change_1d_pct": (ret_1d * 100.0).to_numpy(dtype=float),
+                "raw_change_1d_pct": (raw_ret * 100.0).to_numpy(dtype=float),
+                "change_5d_pct": (ret_5d * 100.0).to_numpy(dtype=float),
+                "change_1m_pct": (ret_1m * 100.0).to_numpy(dtype=float),
+                "daily_value_bn_vnd": daily_value_bn.to_numpy(dtype=float),
+                "vol_20d": vol_20d.to_numpy(dtype=float),
+                "vol_60d": vol_60d.to_numpy(dtype=float),
+                "beta_120d": beta_120d.to_numpy(dtype=float),
+                "adtv_20d_bn_vnd": adtv_20d_bn.to_numpy(dtype=float),
+                "amihud_20d": amihud_20d.to_numpy(dtype=float),
+                "days_to_liquidate": days_to_liq.to_numpy(dtype=float),
+                "drawdown_pct": drawdown_pct.to_numpy(dtype=float),
+                "high_52w_pct": drawdown_pct.to_numpy(dtype=float),
+                "is_52w_high": is_52w_high.to_numpy(dtype=bool),
+                "is_52w_low": is_52w_low.to_numpy(dtype=bool),
+                "max_drawdown_250d": max_dd_250.to_numpy(dtype=float),
+                "floor_streak": floor_streak.to_numpy(dtype=int),
+                "floor_days_60d": floor_days_60d.to_numpy(dtype=int),
+                "is_floor_close": is_floor.to_numpy(dtype=bool),
+                "is_ceiling_close": is_ceil.to_numpy(dtype=bool),
+                "price_anomaly": anomaly.to_numpy(dtype=object),
+                "vol_ratio_20d": vol_ratio_20d.to_numpy(dtype=float),
+                "volume_spike_ratio": vol_ratio_20d.to_numpy(dtype=float),
+            }
+        )
+        # Only sessions where the stock actually printed (not yet listed / suspended rows are dropped).
+        frames.append(t_df.loc[observed.to_numpy()])
+
+    metrics_df = pd.concat(frames, ignore_index=True)
+    metrics_df = metrics_df.sort_values(["date", "ticker"]).reset_index(drop=True)
+    return metrics_df, "ohlcv_live"
+
+
 def compute_point_in_time_metrics(
     price_data: pd.DataFrame,
     risk_cfg: Optional[Dict[str, Any]] = None,
@@ -77,7 +334,9 @@ def compute_point_in_time_metrics(
     Parameters
     ----------
     price_data:
-        Wide DataFrame indexed by trading `date` with stock close columns and `benchmark_col`.
+        Either the canonical LONG OHLCV frame (`date, ticker, exchange, open, high, low, close, adj_close,
+        volume, value_vnd`) -> dispatched to `compute_ohlcv_live_metrics` (`data_mode="ohlcv_live"`), or a
+        legacy wide DataFrame indexed by trading `date` with stock close columns and `benchmark_col`.
     risk_cfg:
         Loaded `config/risk_weights.yml`.
     universe_cfg:
@@ -95,6 +354,9 @@ def compute_point_in_time_metrics(
     (metrics_df, data_mode)
         Long DataFrame sorted by `['date', 'ticker']` with all point-in-time risk metrics.
     """
+    if is_ohlcv_long_frame(price_data):
+        return compute_ohlcv_live_metrics(price_data, risk_cfg=risk_cfg, universe_cfg=universe_cfg)
+
     risk_cfg = risk_cfg or load_risk_config()
     universe_cfg = universe_cfg or load_universe_config()
     meta_map = get_ticker_metadata_map(universe_cfg)

@@ -191,26 +191,59 @@ def test_dashboard_bundle_matches_data_contract_and_fastapi() -> None:
         "scorecard",
         "alerts",
         "price_series",
-        "ticker_risk_history",
         "stress_test",
         "validation",
         "briefs",
         "pipeline",
     }
     assert expected_top_keys.issubset(set(bundle.keys()))
-    assert bundle["meta"]["total_tickers"] == 30
-    assert len(bundle["scorecard"]) == 30
+    meta = bundle["meta"]
+    n_accounts = int(load_risk_config()["stress_test"]["num_accounts"])
+    if meta["data_mode"] == "ohlcv_live":
+        # Lean first-paint bundle: per-ticker history lives in lazily-fetched data/tickers/<TICKER>.json.
+        assert BUNDLE_PATH.stat().st_size < 1.5 * 1024 * 1024
+        assert "ohlcv_recent" not in bundle and "ticker_risk_history" not in bundle
+        assert set(bundle["price_series"]) == {"VNINDEX", "VN30", "HNXINDEX", "VN100_EW"}
+        td = meta["ticker_data"]
+        assert td["count"] == len(bundle["scorecard"])
+        tickers_dir = BUNDLE_PATH.parent / "tickers"
+        assert {p.stem for p in tickers_dir.glob("*.json")} == {r["ticker"] for r in bundle["scorecard"]}
+        for row in bundle["scorecard"][:5]:
+            tk_data = json.loads((tickers_dir / f"{row['ticker']}.json").read_text(encoding="utf-8"))
+            assert tk_data["ticker"] == row["ticker"]
+            assert tk_data["price_series"][-1]["time"] == meta["as_of_date"]
+            assert 0 < len(tk_data["ohlcv_recent"]) <= 250
+            assert {"open", "high", "low", "close", "volume"} <= set(tk_data["ohlcv_recent"][-1])
+            assert tk_data["risk_history"] and "risk_score" in tk_data["risk_history"][-1]
+    if meta["data_mode"] == "ohlcv_live":
+        assert meta["project_name"] == "VN Market Risk Platform"
+        assert meta["universe_name"] == "VN100 (HOSE + HNX)"
+        assert meta["exchanges"] == ["HOSE", "HNX"]
+        assert meta["total_tickers"] == 100 and len(bundle["scorecard"]) == 100
+        assert {r["exchange"] for r in bundle["scorecard"]} == {"HOSE", "HNX"}
+        assert [i["code"] for i in bundle["market_overview"]["indices"]] == ["VNINDEX", "VN30", "HNXINDEX", "VN100_EW"]
+        for code in ("VNINDEX", "VN30", "HNXINDEX"):
+            # Full daily history; a handful of source-side index gaps (e.g. early Jan 2020) are left unfilled.
+            assert len(bundle["price_series"][code]) >= meta["date_range"]["trading_days"] - 5
+            assert bundle["price_series"][code][-1]["time"] == meta["as_of_date"]
+        for row in bundle["scorecard"]:
+            for key in ("index_group", "adtv_20d_bn_vnd", "amihud_20d", "vol_ratio_20d", "high_52w_pct"):
+                assert key in row, key
+        assert n_accounts == 5000
+    else:  # legacy hnx30_daily_prices.csv fallback
+        assert meta["total_tickers"] == 30 and len(bundle["scorecard"]) == 30
+        assert len(bundle["price_series"]["HNXINDEX"]) == meta["date_range"]["trading_days"]
+    assert bundle["stress_test"]["book_summary"]["total_accounts"] == n_accounts
     assert len(bundle["stress_test"]["scenarios"]) == 3
     assert len(bundle["briefs"]) == 5
     assert all(b["guarded_summary"]["guard_passed"] for b in bundle["briefs"])
     assert len(bundle["factor_heatmap"]["cells"]) == 9
     assert "HNXINDEX" in bundle["price_series"]
-    assert len(bundle["price_series"]["HNXINDEX"]) == 1467
 
     # FastAPI endpoints direct handler verification (works offline without httpx)
     health_res = health()
     assert health_res["status"] == "ok"
-    assert health_res["accounts_loaded"] == 2000
+    assert health_res["accounts_loaded"] == n_accounts
 
     api_bundle = get_bundle()
     assert api_bundle["meta"]["as_of_date"] == bundle["meta"]["as_of_date"]

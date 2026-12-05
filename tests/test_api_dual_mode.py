@@ -17,14 +17,18 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import api.main as api_main  # noqa: E402
 
+from risk.config import load_risk_config  # noqa: E402
+
 client = TestClient(api_main.app)
+BOOK_SIZE = int(load_risk_config()["stress_test"]["num_accounts"])  # 5,000 (config-driven, never hardcoded)
 
 
 def test_health_is_json_with_full_book() -> None:
     res = client.get("/api/health")
     assert res.status_code == 200 and res.headers["content-type"].startswith("application/json")
     body = res.json()
-    assert body["status"] == "ok" and body["accounts_loaded"] == 2000
+    assert BOOK_SIZE == 5000
+    assert body["status"] == "ok" and body["accounts_loaded"] == BOOK_SIZE
 
 
 def test_stress_payload_matches_frontend_contract() -> None:
@@ -35,7 +39,7 @@ def test_stress_payload_matches_frontend_contract() -> None:
     for key in ("accounts_called", "accounts_force_sell", "shortfall_bn_vnd", "locked_collateral_bn_vnd"):
         assert isinstance(body[key], (int, float)), key
     assert 0 < body["stressed_avg_ltv_pct"] < 999
-    assert body["accounts_force_sell"] <= body["accounts_called"] <= 2000
+    assert body["accounts_force_sell"] <= body["accounts_called"] <= BOOK_SIZE
     for row in body["top_impacted_tickers"]:
         assert set(row) == {"ticker", "loan_exposure_bn_vnd", "shortfall_bn_vnd", "accounts_hit"}
 
@@ -48,11 +52,11 @@ def test_deeper_shock_never_reduces_calls() -> None:
 
 
 def test_api_replays_2022_preset_exactly() -> None:
-    """Clicking the 2022 card must reproduce its full-book numbers (per-ticker shocks, not the avg)."""
+    """Clicking the 2022-2023 card must reproduce its full-book numbers (per-ticker shocks, exchange bands)."""
     import json
 
     bundle = json.loads((REPO_ROOT / "web" / "public" / "data" / "dashboard_bundle.json").read_text(encoding="utf-8"))
-    sc = next(s for s in bundle["stress_test"]["scenarios"] if s["id"] == "vn_crash_2022")
+    sc = next(s for s in bundle["stress_test"]["scenarios"] if s["id"].startswith("vn_crash_2022"))
     assert sc["ticker_shocks_pct"] and all(-80 <= v <= 0 for v in sc["ticker_shocks_pct"].values())
     summary = bundle["stress_test"]["book_summary"]
     res = client.post(

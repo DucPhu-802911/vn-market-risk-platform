@@ -42,9 +42,9 @@ def load_alerts_config(config_dir: Path | str | None = None) -> Dict[str, Any]:
 
 
 def get_ticker_metadata_map(universe_cfg: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
-    """Build a lookup dict ticker -> metadata for active HNX30 (and VN30 fallback)."""
+    """Build a lookup dict ticker -> metadata across every universe group (incl. benchmark indices)."""
     mapping: Dict[str, Dict[str, Any]] = {}
-    for group in ("vn30", "hnx30"):
+    for group in ("indices", "vn30", "hose_mid", "hnx30"):
         for item in universe_cfg.get(group, []):
             mapping[str(item["ticker"]).upper()] = dict(item)
     return mapping
