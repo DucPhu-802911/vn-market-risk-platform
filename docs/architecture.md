@@ -84,3 +84,24 @@ Gold and the web bundle are produced by the same pandas core (`databricks/ohlcv_
    - In the legacy `eod_close_proxy` fallback, causal turnover proxies depend only on the ticker's baseline tier and trailing `<= t` price dynamics.
 4. **LLM Anti-Hallucination Numeric Guard**:
    - `brief/llm_summary.py` extracts every numeric token from generated prose and verifies membership against computed summary tables before accepting any summary; ungrounded numbers trigger deterministic template fallback.
+
+## 3. AI Agent & Regulation RAG (`rag/`)
+
+```mermaid
+flowchart LR
+    RAW["Regulation PDFs / HTML<br/>(sources.json: URL + access date)"] --> PARSE["corpus.py<br/>pypdf / BeautifulSoup"]
+    PARSE --> CHUNK["chunking.py<br/>Điều / khoản + citations"]
+    CHUNK --> EMB["embeddings.py<br/>gemini-embedding-001 768d"]
+    EMB --> IDX[("data/rag/index<br/>chunks.jsonl + vectors.npy")]
+    IDX --> QD[("Qdrant<br/>:memory: or QDRANT_URL")]
+    IDX --> BM["bm25.py<br/>uni+bigram, diacritic folding"]
+    QD & BM --> RET["retriever.py<br/>vector | bm25 | RRF hybrid"]
+    RET --> TOOLS["tools.py<br/>5 tools"]
+    TOOLS --> AGENT["agent.py<br/>ReAct on Gemini function calling<br/>numeric guard + citations"]
+    AGENT --> API["/api/ai/agent · /api/rag/search"]
+    TOOLS --> MCP["mcp_server.py"]
+```
+
+- **Evaluation:** `scripts/eval_rag.py` runs offline with cached query vectors, inside CI through `tests/test_rag.py`. `scripts/eval_agent_live.py` measures the live agent. Results are in `docs/rag_eval_report.md`.
+- **Budgets:** each run is capped at 6 steps, 38 s and 12k estimated context tokens. Each search packs passages into 2,500 tokens. One model is pinned per run.
+- **Logs:** one JSON object per line (`event`, `request_id`, tool, latency, tokens). API keys and raw prompts are never logged.

@@ -8,7 +8,7 @@
 
 [![Live App on Render](https://img.shields.io/badge/Live_App-Render-46E3B7?style=for-the-badge&logo=render&logoColor=white)](https://vn-market-risk-workspace.onrender.com/)
 [![Brief Archive on GitHub Pages](https://img.shields.io/badge/Brief_Archive-GitHub_Pages-222222?style=for-the-badge&logo=githubpages&logoColor=white)](https://ducphu-802911.github.io/vn-market-risk-platform/)
-[![Tests](https://img.shields.io/badge/tests-175_passed-0d9452?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Tests](https://img.shields.io/badge/tests-200_passed-0d9452?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
 [![Cost](https://img.shields.io/badge/cost-%240%2Fmonth-0d9452?style=for-the-badge)](render.yaml)
 
 ![React](https://img.shields.io/badge/React-TypeScript-3178C6?logo=typescript&logoColor=white)
@@ -26,7 +26,7 @@
 > | **Koyfin-style risk workspace** | **[vn-market-risk-workspace.onrender.com](https://vn-market-risk-workspace.onrender.com/)** | Static site with no cold start. Press **`/`** for the command bar, then try `STRS`, `HPG` or `SHS`. |
 > | Morning Brief archive | [ducphu-802911.github.io/vn-market-risk-platform](https://ducphu-802911.github.io/vn-market-risk-platform/) | Published by `morning_brief.yml` at 07:30 ICT on weekdays. |
 > | Walk-forward validation report | [`docs/validation_report.md`](docs/validation_report.md) | Out-of-sample results, including where the model **loses** to a simpler baseline. |
-> | Visual tour | [jump ↓](#-visual-product-tour) | 10 screenshots from the verified production build. |
+> | Visual tour | [jump ↓](#-visual-product-tour) | 11 screenshots from the verified production build. |
 
 **The business problem.** Vietnamese brokers lend on margin against HOSE and HNX collateral. That collateral can hit **floor-limit locks**: sessions at the exchange's daily price limit (HOSE −7%, HNX −10%) with no buyers, when the broker cannot sell at any price. Before the 09:00 open, a risk desk needs three answers:
 
@@ -72,6 +72,8 @@ Built with strict quantitative engineering guardrails:
 | [![Dark Terminal](docs/screenshots/07_dark_terminal.png)](docs/screenshots/07_dark_terminal.png) | [![Command Palette](docs/screenshots/08_command_palette.png)](docs/screenshots/08_command_palette.png) |
 | **9 · Risk Alerts (`ALRT`)**<br>Tier downgrades, entries into the high-risk zone, 5-day score spikes and **volume spikes** (≥3× the 20-day average, from real volume), filterable by exchange and severity. Each alert links to `SEC`. | **10 · Pipeline Health & DQ (`PIPE`)**<br>Medallion run log and a DQ quarantine inspector: OHLC-envelope failures repaired from VNDirect. An **exchange price-band audit** separates corporate actions, HNX/UPCoM→HOSE venue transfers and unadjusted outliers from genuine limit moves. |
 | [![Risk Alerts](docs/screenshots/09_risk_alerts.png)](docs/screenshots/09_risk_alerts.png) | [![Pipeline Health](docs/screenshots/10_pipeline_dq.png)](docs/screenshots/10_pipeline_dq.png) |
+| **11 · AI Risk Agent (`AI`): ReAct + regulation RAG**<br>For "Compare HOSE vs HNX price bands, then stress a 15% drop with 3 floor-lock days", the agent called `search_regulations` and `run_stress_test`. It answered with figures that passed the numeric guard and cited [1]–[4], each with document, Điều/Mục, source link and status note. The trace shows every tool call with its latency and tokens. | **What the agent can call**<br>`get_scorecard`, `top_risk`, `run_stress_test` (full 5,000-account book), `get_alerts` and `search_regulations` (Qdrant vector search over 416 legal chunks, BM25 fallback). The same tools are served over MCP (`mcp_server.py`). |
+| [![AI Agent](docs/screenshots/11_ai_agent_rag.png)](docs/screenshots/11_ai_agent_rag.png) | |
 
 ---
 
@@ -137,11 +139,71 @@ Details: [`docs/architecture.md`](docs/architecture.md) · [`docs/data_contract.
 | **Walk-forward validation** | `risk/validation.py`, `portfolio_manager.py` | Monthly point-in-time tail-risk evaluation against Volatility-Only and Random baselines, broken down by exchange. Also runs zero-look-ahead Momentum and Low-Beta strategies net of 25 bps costs, with a liquidity caveat. |
 | **Morning market brief** | `brief/build_brief.py`, `brief/llm_summary.py` | 7-section Jinja2 HTML email brief (`output_reports/briefs/latest_brief.html`), stale-data banner, numeric grounding guard, optional Gemini summary. |
 | **Medallion pipeline** | `databricks/`, `.github/workflows/` | `bronze.raw_ohlcv` → `silver.fact_ohlcv_daily` + `silver.dq_quarantine` (OHLC envelope, non-positive prices, band breaches flagged and kept) → `gold.margin_risk_daily`. The pandas core in `databricks/ohlcv_medallion.py` is shared by Spark, local runs and the tests, so Gold matches the web bundle exactly. |
-| **Koyfin-style financial workspace** | `web/` (React + Vite + TypeScript) | `react-grid-layout`, a `cmdk` `/` palette, `lightweight-charts` candlesticks and volume, and a `@tanstack/react-table` scorecard. Per-ticker history loads lazily from `data/tickers/{TICKER}.json`. Includes a Gemini-backed `AI` risk copilot with a numeric guard. |
-| **Serving & deployment** | `scripts/build_dashboard_data.py`, `api/main.py`, `render.yaml` | Static `dashboard_bundle.json` (0.58 MB, 0.09 MB gzip) and 100 per-ticker files, served from a Render static site. A FastAPI service exposes `/api/bundle`, `/api/stress-test`, `/api/health` and `/api/ai/chat`. |
+| **Koyfin-style financial workspace** | `web/` (React + Vite + TypeScript) | `react-grid-layout`, a `cmdk` `/` palette, `lightweight-charts` candlesticks and volume, and a `@tanstack/react-table` scorecard. Per-ticker history loads lazily from `data/tickers/{TICKER}.json`. The `AI` tab has a Q&A copilot and a **ReAct agent** that shows each tool call and the regulation citations. |
+| **Serving & deployment** | `scripts/build_dashboard_data.py`, `api/main.py`, `render.yaml` | Static `dashboard_bundle.json` (0.58 MB, 0.09 MB gzip) and 100 per-ticker files, served from a Render static site. A FastAPI service exposes `/api/bundle`, `/api/stress-test`, `/api/health`, `/api/ai/chat`, `/api/ai/agent` and `/api/rag/search`. A `Dockerfile` and `docker-compose.yml` (API + Qdrant) run the same service locally. |
+| **Regulation RAG + ReAct agent** | `rag/`, `scripts/build_rag_*.py`, `scripts/eval_*.py`, `mcp_server.py` | Corpus parsing, legal-structure chunking, Gemini embeddings, Qdrant, BM25, token budgeting, a function-calling agent with a numeric guard over tool outputs, offline retrieval evaluation in CI and an MCP server. |
 | **Supabase + Power BI kit** | `supabase/schema.sql`, `databricks/sync_to_supabase.py`, `powerbi/` | The last Databricks task upserts the daily Gold scorecard and alerts into Supabase Postgres. Row Level Security keeps the public key out, and the secret key is stored in a Databricks secret scope. Power BI M queries and point-in-time DAX measures read those tables. |
 
 ---
+
+## 🤖 AI Risk Agent: ReAct tools + RAG over Vietnamese securities regulations
+
+The `AI` tab's **Agent** mode answers questions that need both live risk data and the rules behind it, for example "SHS đang ở hạng nào, và theo quy định chứng khoán nào được phép giao dịch ký quỹ?".
+
+```mermaid
+flowchart LR
+    Q["Question (VI/EN)"] --> A["ReAct loop<br/>Gemini function calling<br/>max 6 steps, 38 s budget"]
+    A -->|functionCall| T1["get_scorecard / top_risk"]
+    A -->|functionCall| T2["run_stress_test<br/>5,000 accounts"]
+    A -->|functionCall| T3["get_alerts"]
+    A -->|functionCall| T4["search_regulations"]
+    T4 --> R["Retriever: Qdrant vectors<br/>(gemini-embedding-001, 768d)<br/>+ BM25 fallback"]
+    R --> C[("416 chunks<br/>Điều / khoản with citations")]
+    T1 & T2 & T3 & T4 -->|functionResponse| A
+    A --> G{"Numeric guard<br/>numbers must appear<br/>in tool outputs"}
+    G -->|pass| OUT["Answer + [n] citations + trace"]
+    G -->|fail| FIX["1 repair turn, then a<br/>deterministic tool summary"]
+```
+
+**Corpus.** The search covers 7 regulation documents plus snapshots of 4 internal methodology documents. Source URLs, access dates and status notes are in `data/rag/sources.json`, and the extracted text is in `data/rag/text/`. The regulations are:
+- Luật Chứng khoán 54/2019/QH14
+- Thông tư 120/2020/TT-BTC and 121/2020/TT-BTC
+- Quy chế giao dịch ký quỹ 87/QĐ-UBCK
+- HOSE quy chế 352/QĐ-SGDHCM
+- HOSE and HNX trading-rule summaries (2025)
+
+The texts are the original promulgated versions, not consolidated with later amendments. Each citation carries that status note, and the agent repeats it.
+
+**Pipeline.**
+1. **Parsing.** PDF uses `pypdf`. For HTML, BeautifulSoup picks the DOM block that holds the most `Điều N.` lines.
+2. **Chunking.** Chunks follow the legal structure: one chunk per Điều, with long articles split on khoản. Every chunk keeps its article header. A line counts as an article heading only if its number continues the sequence, so a reference such as "theo Điều 9" cannot open a fake article. When a promulgating decision is followed by a regulation that restarts at Điều 1, the two become separate parts, cited as "87/QĐ-UBCK, Quy chế, Điều 9".
+3. **Embedding.** Chunks are embedded with `gemini-embedding-001` (768 dimensions, L2-normalised). The index is precomputed and committed: 0.6 MB of float16 vectors.
+4. **Vector store.** At API start-up the index loads into an in-process Qdrant (`:memory:`). With `docker compose` the API uses a Qdrant server instead.
+5. **Lexical search.** BM25 indexes syllable unigrams and bigrams with diacritic folding, so "ky quy" matches "ký quỹ".
+6. **Token budget.** Passages are packed into a 2,500-token budget per search; the estimate is calibrated on Gemini `countTokens` at about 3.75 characters per token for Vietnamese. Above 12,000 estimated context tokens, tool use is switched off and the model must answer. Each response reports the token count.
+
+**Measured results.** The full report is [`docs/rag_eval_report.md`](docs/rag_eval_report.md). The retrieval evaluation runs offline in CI with cached query vectors, on 31 labelled VI/EN questions with relevance set at article level:
+
+| Retriever | Hit@1 | Hit@3 | Hit@5 | MRR@10 |
+|---|---:|---:|---:|---:|
+| BM25 | 51.6% | 67.7% | 71.0% | 0.608 |
+| **Dense vector (Qdrant)** | **87.1%** | **100%** | **100%** | **0.930** |
+| Hybrid (equal-weight RRF) | 61.3% | 83.9% | 87.1% | 0.730 |
+
+> **Honest finding.** On paraphrased and English questions, lexical matching misses ("tăng giảm tối đa" vs "biên độ", "short selling" vs "bán khống"). Equal-weight RRF lets that weak ranker pull the fused ranking down. The agent therefore uses dense retrieval, with BM25 as an automatic fallback when no embedding is available (no key, quota, network). The fusion weights were deliberately **not** tuned on this 31-question set, because that would overfit the evaluation.
+
+The live agent evaluation used 10 mixed data and regulation questions on the Gemini free tier (`scripts/eval_agent_live.py`):
+- numeric-guard pass rate: **100%**
+- tool-selection accuracy: **100%** (every required tool was called)
+- citation rate when a regulation was needed: **100%**
+- end-to-end latency: **2.9 s** median, **3.4 s** max
+- about 3.9k tokens per answer
+
+**Engineering details.**
+- Gemini thinking models reject a conversation history that switches model mid-run, so the client pins the first model that answers. A per-minute quota blip (429) is retried once on that same model.
+- The numeric guard reads tool outputs value by value. Scanning a JSON dump once hid a "200%" behind an escaped newline; a regression test now covers that case.
+- Logs are structured JSON with `request_id`, tool, latency and token counts.
+- The same five tools are exposed to Claude Desktop or Cursor through an **MCP server** (`mcp_server.py`).
 
 ## Measured Quantitative Results (real HOSE + HNX OHLCV, 2020-01-02 to 2026-12-04)
 
@@ -211,6 +273,26 @@ For the initial seven-year backfill (about 20 minutes), run `ingestion/crawl_exp
 .\.venv\Scripts\uvicorn.exe api.main:app --reload --port 8000
 ```
 Endpoints: `GET /api/health`, `GET /api/bundle`, `POST /api/stress-test`, `POST /api/ai/chat`. The chat endpoint reads `GEMINI_API_KEY` from the environment and falls back to an offline grounded answer when the key is absent.
+
+### 4b. Regulation RAG, ReAct agent, MCP and Docker
+```powershell
+# Re-extract the corpus from downloaded PDFs/HTML (URLs in data/rag/sources.json), then re-embed (free tier)
+.\.venv\Scripts\pip.exe install -r requirements-rag-build.txt
+.\.venv\Scripts\python.exe scripts/build_rag_corpus.py --raw-dir <download folder>
+.\.venv\Scripts\python.exe scripts/build_rag_index.py          # --check verifies the committed index
+.\.venv\Scripts\python.exe scripts/eval_rag.py                 # offline hit@k / MRR -> docs/rag_eval_report.md
+.\.venv\Scripts\python.exe scripts/eval_agent_live.py          # live agent eval (needs GEMINI_API_KEY)
+
+# Ask the agent / inspect retrieval
+curl -X POST localhost:8000/api/ai/agent -H "Content-Type: application/json" -d '{"question":"Hạn mức cho vay ký quỹ?"}'
+curl "localhost:8000/api/rag/search?q=biên độ dao động giá HNX&mode=hybrid"
+
+# MCP server for Claude Desktop / Cursor
+.\.venv\Scripts\pip.exe install -r requirements-mcp.txt; .\.venv\Scripts\python.exe mcp_server.py
+
+# API + Qdrant server in Docker (structured JSON logs: docker compose logs -f api)
+docker compose up --build
+```
 
 ### 5. Launch the React workspace
 ```powershell
