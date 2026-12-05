@@ -1,0 +1,14 @@
+.git
+.venv
+.env
+.env.*
+**/__pycache__
+**/*.pyc
+web/node_modules
+web/dist
+data/bronze_ohlcv
+data/medallion
+output_reports/ai_cache
+docs/screenshots
+.databricks
+.vercel

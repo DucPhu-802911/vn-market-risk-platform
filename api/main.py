@@ -124,6 +124,8 @@ def health() -> Dict[str, Any]:
             "spa_ready": (WEB_DIST_DIR / "index.html").exists(),
             # [AI] view: POST /api/ai/chat is only offered when a key is configured (boolean only, never the key).
             "ai_chat_ready": bool(get_gemini_api_key()),
+            # [AI] agent mode: ReAct over tools + regulation RAG (index is committed; loading is lazy).
+            "ai_agent_ready": bool(get_gemini_api_key()) and (PROJECT_ROOT / "data" / "rag" / "index" / "chunks.jsonl").exists(),
         }
     except Exception as exc:  # noqa: BLE001 — missing/corrupt bundle must not crash the probe
         return {
@@ -376,6 +378,79 @@ def ai_chat(req: ChatRequest) -> Dict[str, Any]:
         "rejected_numbers": rejected,
         "context": ctx,
     }
+
+
+# ---------------------------------------------------------------------------------------------
+# RAG + ReAct agent: POST /api/ai/agent, GET /api/rag/search
+# ---------------------------------------------------------------------------------------------
+_rag_lock = threading.Lock()
+_rag_state: Dict[str, Any] = {}
+
+
+def _rag_retriever():
+    """Load the committed index into Qdrant once (lazy: health checks and cold starts stay fast)."""
+    with _rag_lock:
+        if "retriever" not in _rag_state:
+            from rag.embeddings import GeminiEmbedder
+            from rag.index import load_index
+            from rag.retriever import HybridRetriever
+
+            index = load_index()
+            key = get_gemini_api_key()
+            embed = GeminiEmbedder(key).embed_query if key else None
+            _rag_state["retriever"] = HybridRetriever(index, embed_query=embed)
+        return _rag_state["retriever"]
+
+
+def _toolbox():
+    from rag.tools import ToolBox
+
+    risk_cfg = load_risk_config()
+    bands = {str(k): float(v) for k, v in risk_cfg.get("price_bands", {}).items()}
+    return ToolBox(_load_bundle, _load_full_loan_book, bands, _rag_retriever())
+
+
+class AgentRequest(BaseModel):
+    question: str = Field(..., min_length=3, max_length=1000, description="Natural-language question.")
+    ticker: Optional[str] = Field(None, pattern=_TICKER_RE, description="Optional ticker scope.")
+
+
+@app.post("/api/ai/agent")
+def ai_agent(req: AgentRequest) -> Dict[str, Any]:
+    """ReAct agent: Gemini function calling over risk tools + hybrid regulation search, numeric-guarded."""
+    from rag.agent import run_agent
+    from rag.llm import GeminiChatModel, LLMError
+
+    api_key = get_gemini_api_key()
+    if not api_key:
+        raise HTTPException(status_code=503, detail="AI agent unavailable: GEMINI_API_KEY is not configured on the server.")
+    if not _chat_limiter.allow():
+        raise HTTPException(status_code=429, detail="AI rate limit reached; retry in a minute.")
+    try:
+        llm = GeminiChatModel(api_key, model=os.getenv("GEMINI_MODEL") or None, timeout=15.0, total_budget_s=38.0)
+        result = run_agent(req.question, _toolbox(), llm, ticker=req.ticker)
+    except LLMError as exc:
+        raise HTTPException(status_code=502, detail=f"Gemini upstream error: {str(exc)[:160]}") from exc
+    bundle = _load_bundle()
+    result["as_of_date"] = bundle.get("meta", {}).get("as_of_date")
+    result["data_mode"] = bundle.get("meta", {}).get("data_mode")
+    return result
+
+
+@app.get("/api/rag/search")
+def rag_search(q: str, k: int = 5, mode: str = "hybrid") -> Dict[str, Any]:
+    """Inspect retrieval directly (BM25, vector or hybrid) with citations; used by evaluation and the UI."""
+    from rag.retriever import MODES
+
+    if not (2 <= len(q) <= 300):
+        raise HTTPException(status_code=422, detail="q must be 2-300 characters")
+    if mode not in MODES:
+        raise HTTPException(status_code=422, detail=f"mode must be one of {MODES}")
+    t0 = time.perf_counter()
+    res = _rag_retriever().search(q, k=max(1, min(k, 10)), mode=mode)
+    return {"query": q, "mode": mode, "mode_used": res["mode_used"],
+            "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+            "hits": [{**h.to_citation(), "text": h.chunk["text"]} for h in res["hits"]]}
 
 
 @app.get("/api-runtime.json", include_in_schema=False)
