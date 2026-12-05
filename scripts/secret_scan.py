@@ -40,6 +40,10 @@ RULES: Tuple[Tuple[str, str, str], ...] = (
     ("github-token", "GitHub token", r"(?:gh[pousr]_[0-9A-Za-z_]{20,}|github_pat_[0-9A-Za-z_]{20,})"),
     ("sk-secret-key", "OpenAI / Anthropic / generic sk- secret key", r"(?<![0-9A-Za-z_\-])sk-(?:proj-|ant-)?[0-9A-Za-z_\-]{20,}"),
     ("supabase-secret-key", "Supabase secret / service_role key", r"sb_secret_[0-9A-Za-z_\-]{20,}"),
+    ("named-secret-value", "Long literal assigned to a *_SECRET / *_PASSWORD variable",
+     r"(?i:\b[A-Z0-9_]*(?:SECRET|PASSWORD|PASSWD)[A-Z0-9_]*\s*[:=]\s*[\"']?"
+     r"(?![^\s\"']*(?:your|change|example|placeholder|dummy|test|xxx|\$\{|process\.env))"
+     r"[A-Za-z0-9_\-+/=.!@#%^&*]{24,})"),
     ("aws-access-key", "AWS access key id", r"AKIA[0-9A-Z]{16}"),
     ("private-key", "PEM private key block", r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----"),
     ("db-url-password", "Database URL with embedded password", r"postgres(?:ql)?://[^:\s/]+:[^@\s<>{}$]+@"),
