@@ -1,6 +1,5 @@
 -- One-time Unity Catalog Bootstrap for Databricks Free Edition
--- Workspace: https://<your-workspace>.cloud.databricks.com/?o=<your-workspace-id>
--- Open Sharing ID: <your-opensharing-id>
+-- Workspace: https://<your-workspace>.cloud.databricks.com (run in your own workspace's SQL editor)
 
 CREATE CATALOG IF NOT EXISTS vnmarket
 COMMENT 'Vietnam Equity Market Data & Margin Risk Analytics Platform';

@@ -1,0 +1,28 @@
+#!/bin/sh
+# Pre-commit secret gate: blocks the commit if any staged file contains a secret / personal workspace id.
+# Enable once per clone:  git config core.hooksPath .githooks   (or scripts/install_git_hooks.ps1)
+repo_root="$(git rev-parse --show-toplevel)" || exit 1
+cd "$repo_root" || exit 1
+
+PY=""
+for cand in ".venv/Scripts/python.exe" ".venv/bin/python" python3 python; do
+    if [ -x "$cand" ] || command -v "$cand" >/dev/null 2>&1; then
+        if "$cand" -c "import sys" >/dev/null 2>&1; then PY="$cand"; break; fi
+    fi
+done
+
+if [ -z "$PY" ]; then
+    echo "pre-commit: no Python interpreter found; cannot run scripts/secret_scan.py" >&2
+    echo "pre-commit: install Python or create .venv (bypassing the gate is not recommended)." >&2
+    exit 1
+fi
+
+"$PY" scripts/secret_scan.py --staged
+status=$?
+if [ "$status" -ne 0 ]; then
+    echo "" >&2
+    echo "pre-commit: COMMIT BLOCKED by scripts/secret_scan.py (exit $status)." >&2
+    echo "pre-commit: unstage/remove the secret, move it to .env or GitHub Secrets, then commit again." >&2
+    exit 1
+fi
+exit 0

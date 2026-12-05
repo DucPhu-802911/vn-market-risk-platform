@@ -40,7 +40,7 @@ from ingestion import trigger_databricks_job, upload_to_volume  # noqa: E402
 from scripts import detect_artifact_changes  # noqa: E402
 
 VOLUME = "/Volumes/vnmarket/bronze/raw"
-HOST = "https://<your-workspace>.cloud.databricks.com"
+HOST = "https://example-workspace.cloud.databricks.com"  # RFC-2606-style placeholder, never a real workspace
 
 
 # ---------------------------------------------------------------------------
@@ -114,7 +114,7 @@ def test_volume_path_and_url_normalization() -> None:
     assert upload_to_volume.normalize_volume_path("dbfs:/Volumes/vnmarket/bronze/raw") == VOLUME
     with pytest.raises(ValueError):
         upload_to_volume.normalize_volume_path("/dbfs/tmp/raw")
-    assert upload_to_volume.normalize_host("<your-workspace>.cloud.databricks.com/") == HOST
+    assert upload_to_volume.normalize_host("example-workspace.cloud.databricks.com/") == HOST
     assert (
         upload_to_volume.files_api_url(HOST, f"{VOLUME}/hnx30 ohlcv 2025.csv")
         == f"{HOST}/api/2.0/fs/files{VOLUME}/hnx30%20ohlcv%202025.csv"
@@ -131,7 +131,7 @@ def test_upload_dry_run_lists_targets_without_credentials(tmp_path: Path, monkey
 
 def test_upload_rest_fallback_puts_files_api_with_bearer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "a.csv").write_bytes(b"date,ticker,close\n")
-    monkeypatch.setenv("DATABRICKS_HOST", "<your-workspace>.cloud.databricks.com")
+    monkeypatch.setenv("DATABRICKS_HOST", "example-workspace.cloud.databricks.com")
     monkeypatch.setenv("DATABRICKS_TOKEN", "dapi-test")
     # Force "databricks-sdk not installed" so `auto` must use the pure-requests path.
     monkeypatch.setitem(sys.modules, "databricks.sdk", None)
@@ -466,7 +466,14 @@ def test_daily_ingest_workflow_wiring() -> None:
     for key in ("DATABRICKS_HOST", "DATABRICKS_TOKEN", "DATABRICKS_JOB_ID", "DATABRICKS_VOLUME_PATH"):
         assert key in wf["env"], key
     assert wf["env"]["DATABRICKS_VOLUME_PATH"] == VOLUME
-    assert "<your-workspace>.cloud.databricks.com" in wf["env"]["DATABRICKS_HOST"]
+    # Host comes strictly from GitHub Secrets — no hardcoded workspace URL fallback in a public repo.
+    assert wf["env"]["DATABRICKS_HOST"].replace(" ", "") == "${{secrets.DATABRICKS_HOST}}"
+    wf_text = (REPO_ROOT / ".github/workflows/daily_ingest.yml").read_text(encoding="utf-8")
+    assert "dbc-" not in wf_text  # no real workspace host, not even in comments
+    gated = {s["name"]: s.get("if", "") for s in wf["jobs"]["eod-ingest"]["steps"] if "name" in s}
+    for name, cond in gated.items():
+        if "Databricks" in name:
+            assert "env.DATABRICKS_HOST != ''" in cond and "env.DATABRICKS_TOKEN != ''" in cond, name
     assert wf["permissions"]["contents"] == "write"
     steps = wf["jobs"]["eod-ingest"]["steps"]
     runs = "\n".join(s.get("run", "") for s in steps)

@@ -12,10 +12,22 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 
-# Environment & Secrets
+# Environment & Secrets (enforced by scripts/secret_scan.py + .githooks/pre-commit + CI)
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+.databrickscfg
+credentials*.json
+.netrc
+
+# AI assistant local instructions (not part of the public repo)
+CLAUDE.md
 
 # Generated runtime caches & local pipeline outputs
 data/medallion/

@@ -198,9 +198,9 @@ This repository ships with [`render.yaml`](render.yaml) configured for Render Fr
    - **`vn-market-risk-api`** *(Python FastAPI Web Service)*: serves live `/api/health`, `/api/bundle`, and `/api/stress-test` across all 2,000 synthetic accounts.
 
 ### 6. Databricks Free Edition Deployment
-Target Workspace: `https://<your-workspace>.cloud.databricks.com/?o=<your-workspace-id>` (Workspace ID `<your-workspace-id>`, Open Sharing ID `<your-opensharing-id>`).
+Target Workspace: `https://<your-workspace>.cloud.databricks.com` — the host is never committed; it is read from `DATABRICKS_HOST` (local `.env`, GitHub Secret, or a Databricks CLI profile). See [SECURITY.md](SECURITY.md).
 1. Run [`databricks/setup_unity_catalog.sql`](databricks/setup_unity_catalog.sql) once in Databricks SQL Editor to create catalog `vnmarket`, schemas `bronze/silver/gold`, and volume `/Volumes/vnmarket/bronze/raw`.
-2. Add `DATABRICKS_TOKEN` (Personal Access Token) to GitHub Repository Secrets (see [`.env.example`](.env.example)).
+2. Add `DATABRICKS_HOST` and `DATABRICKS_TOKEN` (Personal Access Token) to GitHub Repository Secrets (see [`.env.example`](.env.example)).
 3. Backfill EOD OHLCV and upload to Unity Catalog Volume:
    ```powershell
    .\.venv\Scripts\python.exe ingestion/backfill.py --start-year 2020 --end-year 2025 --universe hnx30 --cross-check
@@ -228,35 +228,6 @@ See [`powerbi/README.md`](powerbi/README.md) for Supabase Postgres connection qu
 3. **Guarded live merge (close prices only)**: `ingestion/merge_eod.py` appends verified sessions to `hnx30_daily_prices.csv`; tickers whose fetched overlap disagrees with history are quarantined and a date is held back unless the benchmark and ≥90% of tickers pass. With `--allow-ca-rescale`, a ticker whose source re-adjusted its entire history by one constant corporate-action factor (dividend/bonus/split) continues on the CSV's adjustment basis, so returns are exact but quoted price *levels* for that ticker differ from today's raw quote by that factor. Volume/value are not merged yet, so `data_mode` stays `eod_close_proxy`.
 4. **Synthetic Margin Loan Book**: Real retail brokerage client balances are confidential; stress test metrics operate on a deterministic synthetic 2,000-account book (`seed=42`).
 5. **Client-side stress engine is sampled**: The static workspace re-runs custom shocks on a deterministic 250-account sample (every 8th account), scaled ×8, using the same formula as the server engine. Untouched presets show the exact full-book result, and the Live API mode always runs all 2,000 accounts. Near threshold edges the sample can differ noticeably from the full book (e.g. −10% uniform: 376 vs 293 margin calls), so use the API engine for precise figures.
-
----
-
-## 👋 About Me & Project Evolution
-
-**Nguyen Hoang Duc Phu (Nguyễn Hoàng Đức Phú)**: Data Engineer · Data Analyst · Quantitative Risk Analyst
-GitHub: [@DucPhu-802911](https://github.com/DucPhu-802911)
-
-**Where it started.** The *HNX30 Financial Analytics Engine* began as a university project: a Python/Streamlit notebook-style app that loaded HNX30 closing prices, computed returns and volatility, and backtested a few portfolio ideas. It worked, but like many student backtests it quietly used future data, hardcoded its parameters, and could not say whether any of its signals were useful.
-
-**What I turned it into.** I rebuilt it around a question a real Vietnamese brokerage risk desk faces every morning: *which collateral should get less margin today, and how much would the loan book lose in a 2022-style crash?*
-
-| Then (university project) | Now (VN Market Risk Platform) |
-|---|---|
-| One-off scripts reading a CSV | Scheduled ingestion (CafeF + VNDirect fallback, cross-source reconciliation) → Databricks Unity Catalog Bronze/Silver/Gold with DQ quarantine → Supabase + static bundle |
-| Backtests with silent look-ahead | Point-in-time engine: every metric at date `t` uses data `<= t`, enforced by mutation tests (`tests/test_lookahead.py`) |
-| Hardcoded weights | All factor weights, tier rules and price bands in `config/risk_weights.yml` |
-| "The strategy returned X%" | Walk-forward validation against **two baselines**, published even though the simpler volatility baseline wins (2.21× vs 1.95× lift) |
-| Static charts | Koyfin-style React/TypeScript workspace, live FastAPI stress engine, Power BI kit, LLM brief with a numeric anti-hallucination guard |
-| Manual runs | GitHub Actions CI (92 tests + production build), daily refresh loop, $0/month hosting on Render + GitHub Pages |
-
-**Engineering principles I hold myself to.** Honest numbers over impressive numbers, tests that prove the invariants instead of just the happy path, and documenting limitations (proxy liquidity, survivorship bias, synthetic loan book) as plainly as the results.
-
-**Roles I'm targeting:**
-- **Data Engineer**: Medallion lakehouse design, PySpark on Databricks Serverless, Asset Bundles, idempotent ingestion, DQ gates, CI/CD.
-- **Data Analyst**: Business-facing dashboards (React workspace, Power BI/DAX), clear KPI definitions, automated daily reporting.
-- **Quantitative Risk Analyst**: Factor scoring, margin policy design, stress testing, out-of-sample validation with explicit baselines.
-
-If this project is relevant to your team, I'd be glad to walk through it: [github.com/DucPhu-802911](https://github.com/DucPhu-802911).
 
 ---
 

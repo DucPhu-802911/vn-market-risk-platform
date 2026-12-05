@@ -61,9 +61,10 @@ services:
         value: 3.12.10
       - key: CORS_ALLOW_ORIGINS
         value: "*"
+      # Optional workspace coordinates — set as Render Secret Env Vars in the dashboard (never committed).
       - key: DATABRICKS_HOST
-        value: https://<your-workspace>.cloud.databricks.com
+        sync: false
       - key: DATABRICKS_WORKSPACE_ID
-        value: "<your-workspace-id>"
+        sync: false
       - key: DATABRICKS_OPENSHARING_ID
-        value: <your-opensharing-id>
+        sync: false

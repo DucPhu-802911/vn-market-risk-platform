@@ -145,9 +145,10 @@ def main():
         st.session_state.active_page = GUIDE_LABEL # Mặc định vào trang hướng dẫn
 
     # --- KHỞI TẠO TRẠNG THÁI SESSION (Thêm đoạn này vào đầu hàm main) ---
-    # Key mặc định bạn muốn gán sẵn
-    DEFAULT_KEY = os.getenv("GEMINI_API_KEY", "")
-    
+    # Key mặc định chỉ đọc từ biến môi trường (KHÔNG BAO GIỜ hardcode key trong mã nguồn).
+    # Không có key -> giao diện vẫn chạy bình thường, các tính năng AI báo "Chưa nhập API Key".
+    DEFAULT_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+
     if 'user_api_key' not in st.session_state:
         st.session_state.user_api_key = DEFAULT_KEY
     if 'is_key_locked' not in st.session_state:
@@ -253,15 +254,16 @@ def main():
         
         if not st.session_state.is_key_locked:
             # TRẠNG THÁI 1: CHƯA KHÓA (Cho phép nhập/sửa)
+            # Không đổ key từ biến môi trường vào ô nhập (tránh gửi key của server xuống trình duyệt).
             input_key = st.text_input(
-                "Nhập Key:", 
-                value=st.session_state.user_api_key, 
+                "Nhập Key:",
+                value="",
                 type="password",
-                help="Nhập key Gemini của bạn vào đây."
+                help="Nhập key Gemini của bạn. Để trống để dùng GEMINI_API_KEY từ biến môi trường (nếu có)."
             )
-            
+
             if st.button("🔒 Khóa & Sử dụng", type="primary", use_container_width=True):
-                st.session_state.user_api_key = input_key
+                st.session_state.user_api_key = input_key.strip() or DEFAULT_KEY
                 st.session_state.is_key_locked = True
                 st.rerun() # Chạy lại app để áp dụng key mới
         else:

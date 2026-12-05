@@ -10,7 +10,24 @@ permissions:
   contents: read
 
 jobs:
+  # Security gate: blocks any push / PR that introduces a secret, a personal workspace id, or a
+  # sensitive file (.env, *.pem, ...). Stdlib-only, so it needs no dependency install.
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Scan all tracked files for secrets & sensitive data
+        run: python scripts/secret_scan.py
+
   test-python:
+    needs: secret-scan
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -47,6 +64,7 @@ jobs:
           python databricks/sync_to_supabase.py --dry-run
 
   build-web:
+    needs: secret-scan
     runs-on: ubuntu-latest
     defaults:
       run:

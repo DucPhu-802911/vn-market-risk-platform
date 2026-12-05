@@ -15,8 +15,8 @@ name: Daily EOD Market Ingestion & Medallion Sync
 #                              hosted website refreshes without manual steps.
 #
 # Configuration (Settings -> Secrets and variables -> Actions):
-#   secrets.DATABRICKS_TOKEN   PAT for https://<your-workspace>.cloud.databricks.com (optional)
-#   secrets.DATABRICKS_HOST    override host (optional; defaults to the workspace above)
+#   secrets.DATABRICKS_HOST    workspace URL, e.g. https://<your-workspace>.cloud.databricks.com (optional)
+#   secrets.DATABRICKS_TOKEN   PAT for that workspace (optional; Databricks steps run only when BOTH are set)
 #   vars.DATABRICKS_JOB_ID     numeric job id of "vn-market-risk-daily-medallion" (optional)
 #   vars.PUBLISH_ARTIFACTS     "false" disables the scheduled commit-back (default: enabled)
 #
@@ -54,7 +54,7 @@ concurrency:
 
 env:
   # Job-level so they are visible to step-level `if:` expressions (step `env:` is not).
-  DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST || 'https://<your-workspace>.cloud.databricks.com' }}
+  DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
   DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
   DATABRICKS_JOB_ID: ${{ vars.DATABRICKS_JOB_ID || secrets.DATABRICKS_JOB_ID }}
   DATABRICKS_VOLUME_PATH: /Volumes/vnmarket/bronze/raw
@@ -86,7 +86,7 @@ jobs:
           ls -la data/bronze_ohlcv || true
 
       - name: Upload to Databricks Unity Catalog Volume
-        if: env.DATABRICKS_TOKEN != ''
+        if: env.DATABRICKS_HOST != '' && env.DATABRICKS_TOKEN != ''
         run: |
           python ingestion/upload_to_volume.py \
             --local-dir data/bronze_ohlcv \
@@ -95,7 +95,7 @@ jobs:
             --allow-missing
 
       - name: Trigger Databricks Medallion job (jobs/run-now)
-        if: env.DATABRICKS_TOKEN != '' && env.DATABRICKS_JOB_ID != ''
+        if: env.DATABRICKS_HOST != '' && env.DATABRICKS_TOKEN != '' && env.DATABRICKS_JOB_ID != ''
         run: |
           WAIT_FLAG=""
           if [ "${{ github.event.inputs.wait_for_databricks }}" = "true" ]; then WAIT_FLAG="--wait"; fi

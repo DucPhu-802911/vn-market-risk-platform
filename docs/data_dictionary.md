@@ -41,4 +41,4 @@
 | `risk_tier` / `suggested_margin_ratio` | `A (<40 -> 50%)`, `B (40–60 -> 40%)`, `C (60–75 -> 30%)`, `D (75–85 -> 20%)`, `E (>=85 or ADTV < 2.5B -> 0%)` | Policy |
 
 ## 3. Stress Test & Morning Brief Contract
-Full JSON schema for `web/public/data/dashboard_bundle.json` is specified in [data_contract.md](../hnx30_daily_prices.csv).
+Full JSON schema for `web/public/data/dashboard_bundle.json` is specified in [data_contract.md](data_contract.md).
