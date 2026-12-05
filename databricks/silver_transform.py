@@ -26,6 +26,7 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from medallion_common import bootstrap_sys_path, first_existing, read_price_matrix, to_spark_df  # noqa: E402
+from ohlcv_medallion import dim_stock_rows, silver_ohlcv  # noqa: E402
 
 REPO_ROOT = bootstrap_sys_path(str(_SCRIPT))
 
@@ -173,9 +174,23 @@ def run_silver_spark(catalog: str = "vnmarket") -> None:
         ).saveAsTable(f"{catalog}.silver.{table}")
 
     universe_cfg = load_universe_config()
-    dim_rows = universe_cfg.get("hnx30", []) + universe_cfg.get("vn30", [])
-    if dim_rows:
-        _write(pd.DataFrame(dim_rows), "dim_stock")
+    risk_cfg = load_risk_config()
+    dim_df = dim_stock_rows(universe_cfg)  # VN30 + HOSE midcaps + HNX30 (100 equities)
+    if not dim_df.empty:
+        _write(dim_df, "dim_stock")
+
+    # ohlcv_live: conformed multi-exchange OHLCV fact + exchange-aware DQ (HOSE ±7%, HNX ±10%).
+    if spark.catalog.tableExists(f"{catalog}.bronze.raw_ohlcv"):
+        bronze_ohlcv = spark.table(f"{catalog}.bronze.raw_ohlcv").toPandas()
+        bands = {str(k).upper(): float(v) for k, v in risk_cfg["price_bands"].items()}
+        fact, dq = silver_ohlcv(bronze_ohlcv, bands, float(risk_cfg.get("dq_band_breach_buffer", 0.005)))
+        _write(fact, "fact_ohlcv_daily")
+        if not dq.empty:
+            to_spark_df(spark, dq).write.format("delta").mode("append").saveAsTable(f"{catalog}.silver.dq_quarantine")
+        print(
+            f"[silver_transform] Built {catalog}.silver.fact_ohlcv_daily ({len(fact):,} rows, "
+            f"{fact['ticker'].nunique()} symbols) + {len(dq)} OHLCV DQ rows"
+        )
 
     date_bounds = valid.agg(F.min("date").alias("d0")).collect()[0]
     trade_dates = [r["date"] for r in valid.select("date").distinct().collect()]

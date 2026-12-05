@@ -16,12 +16,34 @@ from typing import Any, List, Optional, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_ARTIFACTS = [
-    "hnx30_daily_prices.csv",  # advances only when ingestion/merge_eod.py appended verified live dates
+    # ohlcv_live dataset: advances only when ingestion/update_ohlcv_incremental.py spliced verified sessions
+    "data/vn_market_ohlcv.csv.gz",
+    "data/vn_market_ohlcv_audit.json",
+    "data/vn_market_ohlcv_quarantine.csv",
     "web/public/data/dashboard_bundle.json",
+    "web/public/data/tickers",  # directory: lazily-fetched per-ticker history files
     "docs/validation_report.md",
     "output_reports/briefs/latest_brief.html",
 ]
 VOLATILE_META_KEYS = {"generated_at"}
+# Crawl audit wall-clock fields (top level and inside `last_incremental_update`).
+VOLATILE_AUDIT_KEYS = {"generated_at_utc", "crawl_seconds", "ran_at_utc", "seconds"}
+
+
+def _committed_bytes(rel_path: str, ref: str = "HEAD") -> Optional[bytes]:
+    proc = subprocess.run(["git", "show", f"{ref}:{rel_path}"], cwd=REPO_ROOT, capture_output=True)
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def _committed_dir_files(rel_dir: str, ref: str = "HEAD") -> List[str]:
+    proc = subprocess.run(
+        ["git", "ls-tree", "-r", "--name-only", ref, "--", rel_dir],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    return [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()] if proc.returncode == 0 else []
 
 
 def _committed_text(rel_path: str, ref: str = "HEAD") -> Optional[str]:
@@ -38,6 +60,13 @@ def _committed_text(rel_path: str, ref: str = "HEAD") -> Optional[str]:
 def normalize_bundle(text: str) -> Any:
     """Drop wall-clock fields (build timestamp, measured step durations) that change on every run."""
     data = json.loads(text)
+    if not isinstance(data, dict):
+        return data
+    for k in VOLATILE_AUDIT_KEYS & set(data):
+        data.pop(k, None)
+    if isinstance(data.get("last_incremental_update"), dict):
+        for k in VOLATILE_AUDIT_KEYS:
+            data["last_incremental_update"].pop(k, None)
     meta = data.get("meta")
     if isinstance(meta, dict):
         for k in VOLATILE_META_KEYS:
@@ -63,13 +92,27 @@ def is_meaningful_change(rel_path: str, old_text: Optional[str], new_text: str) 
     return old_text.replace("\r\n", "\n") != new_text.replace("\r\n", "\n")
 
 
+def _file_changed(rel: str, ref: str) -> bool:
+    fp = REPO_ROOT / rel
+    if rel.endswith(".gz"):
+        # Written with gzip mtime=0, so identical content -> identical bytes.
+        return _committed_bytes(rel, ref) != fp.read_bytes()
+    return is_meaningful_change(rel, _committed_text(rel, ref), fp.read_text(encoding="utf-8"))
+
+
 def changed_artifacts(paths: Sequence[str] = DEFAULT_ARTIFACTS, ref: str = "HEAD") -> List[str]:
     changed: List[str] = []
     for rel in paths:
         fp = REPO_ROOT / rel
+        if fp.is_dir():
+            local = sorted(p.relative_to(REPO_ROOT).as_posix() for p in fp.rglob("*") if p.is_file())
+            committed = sorted(_committed_dir_files(rel, ref))
+            if local != committed or any(_file_changed(f, ref) for f in local):
+                changed.append(rel)
+            continue
         if not fp.exists():
             continue
-        if is_meaningful_change(rel, _committed_text(rel, ref), fp.read_text(encoding="utf-8")):
+        if _file_changed(rel, ref):
             changed.append(rel)
     return changed
 

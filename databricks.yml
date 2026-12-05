@@ -9,7 +9,7 @@
 #   databricks bundle run     -t free_edition vn_market_risk_daily_medallion
 #
 # The bundle root is the repository root, so `config/`, `risk/`, `data_loader.py`, `utils.py` and
-# `hnx30_daily_prices.csv` are synced next to `databricks/*.py` (the scripts resolve REPO_ROOT by
+# `hnx30_daily_prices.csv` + `data/vn_market_ohlcv.csv.gz` are synced next to `databricks/*.py` (the scripts resolve REPO_ROOT by
 # locating `config/risk_weights.yml`). The job itself is defined in `databricks/job.yml`.
 
 bundle:
@@ -35,7 +35,9 @@ sync:
   exclude:
     - web/node_modules/**
     - web/dist/**
-    - data/**
+    # Local caches only: data/vn_market_ohlcv.csv.gz (the ohlcv_live dataset) must sync for bronze_ingest.
+    - data/bronze_ohlcv/**
+    - data/medallion/**
     - .venv/**
 
 targets:

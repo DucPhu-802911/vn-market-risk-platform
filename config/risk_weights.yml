@@ -48,6 +48,10 @@ band_detection_tolerance: 0.005
 # Data-quality quarantine threshold (excess above exchange band without corporate action)
 dq_band_breach_buffer: 0.005
 
+# ohlcv_live: a single-session ADJUSTED move beyond this magnitude is impossible under any VN price band
+# (UPCoM +/-15% is the widest) -> treated as an unadjusted corporate action and excluded from returns.
+return_outlier_abs: 0.155
+
 # Liquidity liquidation horizon assumptions (for days_to_liquidate)
 liquidation:
   benchmark_position_bn_vnd: 5.0
@@ -56,12 +60,23 @@ liquidation:
 # Synthetic Margin Loan Book & Stress Test parameters
 stress_test:
   seed: 42
-  num_accounts: 2000
+  num_accounts: 5000
   min_stocks_per_account: 1
   max_stocks_per_account: 5
   call_ltv: 0.70
   force_sell_ltv: 0.85
-  account_sample_size: 250
+  account_sample_size: 400
+  # Collateral allocation: only margin-eligible tiers (A-D) are pledged; weight x ADTV^exponent
+  tier_allocation_weights: { A: 2.6, B: 2.2, C: 1.6, D: 1.1, E: 0.0 }
+  adtv_allocation_exponent: 0.4
+  # Historical replay: per-ticker worst N-session adj_close drawdown inside this window
+  historical_replay:
+    start: "2022-01-01"
+    end: "2023-12-31"
+    window_days: 20
+    floor_lock_days: 2
+    min_shock_pct: -75.0
+    max_shock_pct: -5.0
 
 # Walk-Forward Validation parameters
 validation:

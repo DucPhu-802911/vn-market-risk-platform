@@ -32,6 +32,10 @@ CLAUDE.md
 # Generated runtime caches & local pipeline outputs
 data/medallion/
 data/bronze_ohlcv/
+# Canonical ohlcv_live dataset + its crawl audit/quarantine ARE committed (ingestion/crawl_expanded_universe.py)
+!data/vn_market_ohlcv.csv.gz
+!data/vn_market_ohlcv_audit.json
+!data/vn_market_ohlcv_quarantine.csv
 .databricks/
 output_reports/ai_cache/
 output_reports/briefs/*.tmp

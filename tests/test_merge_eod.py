@@ -352,18 +352,22 @@ def test_build_script_merge_live_is_noop_without_partitions(tmp_path: Path) -> N
     assert rep is not None and not rep.merged and csv.read_bytes() == before
 
 
-def test_daily_workflow_runs_merge_after_backfill() -> None:
+def test_daily_workflow_refreshes_then_builds_then_commits_then_triggers_databricks() -> None:
     wf = yaml.safe_load((REPO_ROOT / ".github/workflows/daily_ingest.yml").read_text(encoding="utf-8"))
     runs = [s.get("run", "") for s in wf["jobs"]["eod-ingest"]["steps"]]
-    i_backfill = next(i for i, r in enumerate(runs) if "ingestion/backfill.py" in r)
-    i_build = next(i for i, r in enumerate(runs) if "build_dashboard_data.py" in r and "--merge-live" in r)
-    assert i_backfill < i_build
+    i_refresh = next(i for i, r in enumerate(runs) if "ingestion/update_ohlcv_incremental.py" in r)
+    i_build = next(i for i, r in enumerate(runs) if "build_dashboard_data.py" in r)
+    i_commit = next(i for i, r in enumerate(runs) if "git push" in r)
+    i_trigger = next(i for i, r in enumerate(runs) if "trigger_databricks_job.py" in r)
+    # The Databricks job checks out main, so it must run after the refreshed dataset is pushed.
+    assert i_refresh < i_build < i_commit < i_trigger
 
 
-def test_history_csv_is_a_published_artifact() -> None:
+def test_ohlcv_dataset_and_ticker_files_are_published_artifacts() -> None:
     from scripts.detect_artifact_changes import DEFAULT_ARTIFACTS
 
-    assert "hnx30_daily_prices.csv" in DEFAULT_ARTIFACTS
+    assert "data/vn_market_ohlcv.csv.gz" in DEFAULT_ARTIFACTS
+    assert "web/public/data/tickers" in DEFAULT_ARTIFACTS
 
 
 def test_fallback_api_parses_dchart_payload(monkeypatch: pytest.MonkeyPatch) -> None:

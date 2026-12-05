@@ -1,0 +1,251 @@
+"""Incremental daily refresh of `data/vn_market_ohlcv.csv.gz` (the `ohlcv_live` dataset).
+
+A full re-crawl of 103 symbols x 7 years takes ~20 minutes and thousands of requests. After the
+market close we only need the last few sessions, so this script:
+
+1. Pulls a short trailing window (default 45 calendar days) per symbol from CafeF, with the VNDirect
+   fallback, and runs it through the SAME normalize / validate / repair rules as the full crawl
+   (`crawl_expanded_universe.process_symbol`).
+2. Splices the window onto the stored history, ticker by ticker, only when the overlap agrees:
+   * raw traded closes on the overlap must match (|diff| <= 0.5%) - otherwise the window is rejected;
+   * the adjustment basis (adj_close / close) must differ by ONE constant factor across the overlap.
+     A factor other than 1.0 means a dividend / bonus issue / split re-adjusted the source history,
+     so the stored adj_close history is rescaled by that factor (returns stay exact). Inconsistent
+     factors reject the window for that ticker.
+3. Rejected tickers keep their stored history (they are simply not advanced that day) and are
+   reported; nothing is ever fabricated.
+
+Usage:
+    python ingestion/update_ohlcv_incremental.py                   # refresh to today
+    python ingestion/update_ohlcv_incremental.py --lookback-days 60
+"""
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import sys
+import threading
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
+import pandas as pd
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from ingestion.crawl_expanded_universe import (  # noqa: E402
+    OUTPUT_COLUMNS,
+    RateLimiter,
+    Symbol,
+    build_symbol_list,
+    fetch_symbol_raw,
+    process_symbol,
+)
+from risk.config import load_universe_config  # noqa: E402
+
+RAW_CLOSE_TOL = 0.005   # raw traded close may differ by rounding only
+BASIS_TOL = 0.005       # adj/raw factors must agree within 0.5% across the overlap
+MIN_OVERLAP = 3         # sessions shared by stored history and the fresh window
+
+
+def merge_ticker(
+    old: pd.DataFrame, new: pd.DataFrame, min_overlap: int = MIN_OVERLAP
+) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+    """Splice a fresh window `new` onto stored history `old` for ONE ticker.
+
+    Both frames use the canonical schema with `date` as datetime64. Returns (merged, report) where
+    report["status"] is one of: unchanged, appended, rescaled_and_appended, rejected_*.
+    """
+    report: Dict[str, Any] = {"stored_last": old["date"].max().strftime("%Y-%m-%d") if not old.empty else None}
+    if new.empty:
+        return old, {**report, "status": "rejected_no_fresh_data"}
+    if old.empty:
+        return old, {**report, "status": "rejected_no_stored_history"}
+
+    overlap = old.merge(new, on="date", suffixes=("_old", "_new"))
+    report["overlap_sessions"] = int(len(overlap))
+    if len(overlap) < min_overlap:
+        return old, {**report, "status": "rejected_insufficient_overlap"}
+
+    close_dev = (overlap["close_new"] / overlap["close_old"] - 1.0).abs()
+    if float(close_dev.max()) > RAW_CLOSE_TOL:
+        return old, {**report, "status": "rejected_raw_close_mismatch", "max_close_dev_pct": round(float(close_dev.max()) * 100, 3)}
+
+    f_old = overlap["adj_close_old"] / overlap["close_old"]
+    f_new = overlap["adj_close_new"] / overlap["close_new"]
+    ratio = (f_new / f_old).replace([np.inf, -np.inf], np.nan).dropna()
+    if ratio.empty:
+        return old, {**report, "status": "rejected_basis_undefined"}
+    factor = float(ratio.median())
+    if float((ratio / factor - 1.0).abs().max()) > BASIS_TOL:
+        return old, {**report, "status": "rejected_basis_inconsistent"}
+
+    merged_old = old.copy()
+    rescaled = abs(factor - 1.0) > BASIS_TOL
+    if rescaled:
+        # Source re-adjusted its whole history after a corporate action: move stored adj_close onto the
+        # new basis so returns across the splice stay exact.
+        merged_old["adj_close"] = merged_old["adj_close"] * factor
+        report["basis_factor"] = round(factor, 6)
+
+    # Fresh rows win on shared dates; stored sessions the window lacks (e.g. quarantined today) are kept.
+    merged = pd.concat([merged_old, new], ignore_index=True)
+    merged = merged.sort_values("date", kind="stable").drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
+    added = int((merged["date"] > old["date"].max()).sum())
+    report["sessions_added"] = added
+    report["new_last"] = merged["date"].max().strftime("%Y-%m-%d")
+    if added == 0 and not rescaled:
+        report["status"] = "unchanged"
+    else:
+        report["status"] = "rescaled_and_appended" if rescaled else "appended"
+    return merged, report
+
+
+def _fetch_window(
+    symbols: List[Symbol], start: datetime, end: datetime, workers: int, max_rps: float
+) -> Dict[str, Tuple[pd.DataFrame, pd.DataFrame, Dict[str, Any]]]:
+    limiter = RateLimiter(max_rps)
+    local = threading.local()
+    out: Dict[str, Tuple[pd.DataFrame, pd.DataFrame, Dict[str, Any]]] = {}
+
+    def task(sym: Symbol) -> Tuple[str, pd.DataFrame, pd.DataFrame, Dict[str, Any]]:
+        p, f = fetch_symbol_raw(sym, start, end, limiter, local)
+        clean, quar, stats = process_symbol(sym, p, f, start, end)
+        return sym.ticker, clean, quar, stats
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(task, s): s for s in symbols}
+        for i, fut in enumerate(as_completed(futures), 1):
+            sym = futures[fut]
+            try:
+                tk, clean, quar, stats = fut.result()
+                out[tk] = (clean, quar, stats)
+                print(f"[{i:3d}/{len(symbols)}] {tk:9s} fresh={len(clean):3d} quarantined={len(quar):2d}", flush=True)
+            except Exception as exc:  # network failure -> ticker not advanced today, never fabricated
+                out[sym.ticker] = (pd.DataFrame(columns=OUTPUT_COLUMNS), pd.DataFrame(), {"error": repr(exc)})
+                print(f"[{i:3d}/{len(symbols)}] {sym.ticker:9s} FETCH ERROR: {exc!r}", flush=True)
+    return out
+
+
+def run_incremental(
+    dataset_path: Path,
+    end: datetime,
+    lookback_days: int = 45,
+    workers: int = 4,
+    max_rps: float = 4.0,
+    only: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    t0 = time.monotonic()
+    stored = pd.read_csv(dataset_path, parse_dates=["date"])
+    stored_last = stored["date"].max()
+    start = (stored_last - timedelta(days=lookback_days)).to_pydatetime()
+
+    symbols = build_symbol_list(load_universe_config())
+    if only:
+        wanted = {t.upper() for t in only}
+        symbols = [s for s in symbols if s.ticker in wanted]
+
+    fresh = _fetch_window(symbols, start, end, workers, max_rps)
+
+    frames: List[pd.DataFrame] = []
+    per_ticker: Dict[str, Any] = {}
+    new_quarantine: List[pd.DataFrame] = []
+    symbol_set = {s.ticker for s in symbols}
+    for tk, old in stored.groupby("ticker", sort=True):
+        tk = str(tk)
+        if tk not in symbol_set:
+            frames.append(old)
+            continue
+        clean, quar, _stats = fresh.get(tk, (pd.DataFrame(columns=OUTPUT_COLUMNS), pd.DataFrame(), {}))
+        if not quar.empty:
+            new_quarantine.append(quar)
+        clean = clean.copy()
+        if not clean.empty:
+            clean["date"] = pd.to_datetime(clean["date"])
+        merged, rep = merge_ticker(old.reset_index(drop=True), clean)
+        per_ticker[tk] = rep
+        frames.append(merged)
+
+    out = pd.concat(frames, ignore_index=True)[OUTPUT_COLUMNS]
+    out["volume"] = out["volume"].astype("int64")
+    out["value_vnd"] = out["value_vnd"].astype("int64")
+    out = out.sort_values(["ticker", "date"]).reset_index(drop=True)
+
+    statuses: Dict[str, int] = {}
+    for rep in per_ticker.values():
+        statuses[rep["status"]] = statuses.get(rep["status"], 0) + 1
+    new_last = out["date"].max()
+    summary: Dict[str, Any] = {
+        "ran_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "window_start": start.strftime("%Y-%m-%d"),
+        "window_end": end.strftime("%Y-%m-%d"),
+        "stored_last_date": stored_last.strftime("%Y-%m-%d"),
+        "new_last_date": new_last.strftime("%Y-%m-%d"),
+        "rows_before": int(len(stored)),
+        "rows_after": int(len(out)),
+        "status_counts": statuses,
+        "rejected": {tk: r for tk, r in per_ticker.items() if r["status"].startswith("rejected")},
+        "rescaled": {tk: r["basis_factor"] for tk, r in per_ticker.items() if "basis_factor" in r},
+        "seconds": round(time.monotonic() - t0, 1),
+    }
+
+    changed = statuses.get("appended", 0) + statuses.get("rescaled_and_appended", 0) > 0
+    if changed:
+        out_csv = out.copy()
+        out_csv["date"] = out_csv["date"].dt.strftime("%Y-%m-%d")
+        out_csv.to_csv(dataset_path, index=False, compression={"method": "gzip", "compresslevel": 9, "mtime": 0})
+
+        quar_path = dataset_path.with_name("vn_market_ohlcv_quarantine.csv")
+        if new_quarantine:
+            q = pd.concat(new_quarantine, ignore_index=True)
+            q["date"] = pd.to_datetime(q["date"]).dt.strftime("%Y-%m-%d")
+            if quar_path.exists():
+                q = pd.concat([pd.read_csv(quar_path), q], ignore_index=True)
+                q = q.drop_duplicates(subset=[c for c in ("date", "ticker", "source") if c in q.columns], keep="last")
+            q.to_csv(quar_path, index=False)
+
+        audit_path = dataset_path.with_name("vn_market_ohlcv_audit.json")
+        audit: Dict[str, Any] = {}
+        if audit_path.exists():
+            audit = json.loads(audit_path.read_text(encoding="utf-8"))
+        audit.update(
+            {
+                "rows": int(len(out)),
+                "trading_sessions": int(out["date"].nunique()),
+                "date_range": [out["date"].min().strftime("%Y-%m-%d"), new_last.strftime("%Y-%m-%d")],
+                "output_bytes": dataset_path.stat().st_size,
+                "last_incremental_update": summary,
+            }
+        )
+        audit_path.write_text(json.dumps(audit, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+    summary["dataset_written"] = changed
+    return summary
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Incrementally refresh data/vn_market_ohlcv.csv.gz.")
+    parser.add_argument("--dataset", default=None, help="Defaults to expanded_universe.output_path.")
+    parser.add_argument("--end", default=datetime.now().strftime("%Y-%m-%d"))
+    parser.add_argument("--lookback-days", type=int, default=45)
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--max-rps", type=float, default=4.0)
+    parser.add_argument("--only", nargs="*", default=None)
+    args = parser.parse_args()
+
+    exp = load_universe_config().get("expanded_universe", {})
+    dataset = Path(args.dataset) if args.dataset else _REPO_ROOT / str(exp.get("output_path", "data/vn_market_ohlcv.csv.gz"))
+    if not dataset.exists():
+        raise SystemExit(f"{dataset} not found - run ingestion/crawl_expanded_universe.py for the initial backfill.")
+    summary = run_incremental(
+        dataset, datetime.strptime(args.end, "%Y-%m-%d"), args.lookback_days, args.workers, args.max_rps, args.only
+    )
+    print(json.dumps(summary, indent=2, ensure_ascii=False, default=str))
+
+
+if __name__ == "__main__":
+    main()

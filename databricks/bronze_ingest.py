@@ -29,6 +29,7 @@ _HERE = _SCRIPT.parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
+from ohlcv_medallion import iter_ohlcv_files, read_bronze_ohlcv  # noqa: E402
 from medallion_common import (  # noqa: E402
     bootstrap_sys_path,
     combine_bronze_frames,
@@ -40,6 +41,14 @@ from medallion_common import (  # noqa: E402
 
 REPO_ROOT = bootstrap_sys_path(str(_SCRIPT))
 DEFAULT_BASE_CSV = REPO_ROOT / "hnx30_daily_prices.csv"
+# Multi-exchange ohlcv_live dataset committed to the repo (refreshed daily by GitHub Actions).
+DEFAULT_OHLCV_GZ = REPO_ROOT / "data" / "vn_market_ohlcv.csv.gz"
+
+
+def ohlcv_sources(volume_path: Optional[str]) -> List[Path]:
+    """Repo OHLCV dataset first, then any landed `vn_market_ohlcv*.csv[.gz]` (later files win)."""
+    base = [DEFAULT_OHLCV_GZ] if DEFAULT_OHLCV_GZ.exists() else []
+    return base + (iter_ohlcv_files(volume_path) if volume_path else [])
 
 
 def collect_bronze_frames(
@@ -91,6 +100,9 @@ def run_bronze_local(
 
     target = out / "bronze_raw_eod_prices.csv"
     combined.to_csv(target, index=False)
+    ohlcv = read_bronze_ohlcv(ohlcv_sources(str(landing_dir) if landing_dir else None), ingested_at)
+    if not ohlcv.empty:
+        ohlcv.to_csv(out / "bronze_raw_ohlcv.csv.gz", index=False)
     duration_s = (datetime.now(timezone.utc) - start).total_seconds()
     return {
         "step": "bronze_ingest",
@@ -99,6 +111,7 @@ def run_bronze_local(
         "rows_quarantined": 0,
         "files_used": len(result["used"]),
         "files_skipped": len(result["skipped"]),
+        "ohlcv_rows": int(len(ohlcv)),
         "duration_s": round(duration_s, 3),
         "status": "SUCCESS",
         "output_path": str(target),
@@ -143,6 +156,24 @@ def run_bronze_spark(
     print(
         f"[bronze_ingest] Wrote {len(combined):,} canonical rows from {len(result['used'])} file(s) "
         f"to {catalog}.bronze.raw_eod_prices"
+    )
+
+    # ohlcv_live: full OHLCV + adj_close + exchange for the HOSE + HNX universe and 3 indices.
+    ohlcv_files = ohlcv_sources(volume_path)
+    ohlcv = read_bronze_ohlcv(ohlcv_files, ingested_at)
+    if ohlcv.empty:
+        print(f"[bronze_ingest] No OHLCV dataset found ({DEFAULT_OHLCV_GZ}); skipping {catalog}.bronze.raw_ohlcv")
+        return
+    (
+        to_spark_df(spark, ohlcv)
+        .write.format("delta")
+        .mode("overwrite")
+        .option("overwriteSchema", "true")
+        .saveAsTable(f"{catalog}.bronze.raw_ohlcv")
+    )
+    print(
+        f"[bronze_ingest] Wrote {len(ohlcv):,} OHLCV rows ({ohlcv['ticker'].nunique()} symbols) from "
+        f"{len(ohlcv_files)} file(s) to {catalog}.bronze.raw_ohlcv"
     )
 
 

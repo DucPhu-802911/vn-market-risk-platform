@@ -18,6 +18,7 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from medallion_common import bootstrap_sys_path, first_existing, read_price_matrix, to_spark_df  # noqa: E402
+from ohlcv_medallion import gold_from_fact  # noqa: E402
 
 REPO_ROOT = bootstrap_sys_path(str(_SCRIPT))
 
@@ -99,15 +100,6 @@ def run_gold_spark(catalog: str = "vnmarket") -> None:
     spark = SparkSession.builder.getOrCreate()
     spark.sql(f"CREATE SCHEMA IF NOT EXISTS {catalog}.gold")
 
-    silver_pdf = spark.table(f"{catalog}.silver.fact_price_daily").select("date", "ticker", "close").toPandas()
-    if silver_pdf.empty:
-        raise RuntimeError(f"{catalog}.silver.fact_price_daily is empty — run bronze_ingest/silver_transform first.")
-    silver_pdf["date"] = pd.to_datetime(silver_pdf["date"])
-    silver_pdf["close"] = pd.to_numeric(silver_pdf["close"], errors="coerce")
-    wide_df = silver_pdf.pivot_table(index="date", columns="ticker", values="close", aggfunc="last").sort_index()
-    wide_df.columns.name = None
-    # Same strictly-causal ffill (no bfill) as the local/bundle path, so Spark and local Gold match.
-    wide_df = wide_df.ffill()
     try:
         rows_quarantined = int(spark.table(f"{catalog}.silver.dq_quarantine").count())
     except Exception:  # noqa: BLE001 — table may not exist on the very first run
@@ -117,10 +109,27 @@ def run_gold_spark(catalog: str = "vnmarket") -> None:
     universe_cfg = load_universe_config()
     alerts_cfg = load_alerts_config()
 
-    metrics_df, data_mode = compute_point_in_time_metrics(wide_df, risk_cfg=risk_cfg, universe_cfg=universe_cfg)
-    scored_df = compute_risk_scores(metrics_df, risk_cfg=risk_cfg)
-    as_of_date = scored_df["date"].max()
-    alerts = generate_alerts(scored_df, as_of_date=as_of_date, alerts_cfg=alerts_cfg, risk_cfg=risk_cfg)
+    ohlcv_table = f"{catalog}.silver.fact_ohlcv_daily"
+    if spark.catalog.tableExists(ohlcv_table):
+        # ohlcv_live: identical scoring to the web bundle (real volume/value, exchange-matched beta & bands).
+        fact = spark.table(ohlcv_table).toPandas()
+        scored_df, alerts, data_mode, as_of_date = gold_from_fact(fact, risk_cfg, universe_cfg, alerts_cfg)
+        rows_in = int(len(fact))
+    else:
+        silver_pdf = spark.table(f"{catalog}.silver.fact_price_daily").select("date", "ticker", "close").toPandas()
+        if silver_pdf.empty:
+            raise RuntimeError(f"{catalog}.silver.fact_price_daily is empty — run bronze_ingest/silver_transform first.")
+        silver_pdf["date"] = pd.to_datetime(silver_pdf["date"])
+        silver_pdf["close"] = pd.to_numeric(silver_pdf["close"], errors="coerce")
+        wide_df = silver_pdf.pivot_table(index="date", columns="ticker", values="close", aggfunc="last").sort_index()
+        wide_df.columns.name = None
+        # Same strictly-causal ffill (no bfill) as the local/bundle path, so Spark and local Gold match.
+        wide_df = wide_df.ffill()
+        metrics_df, data_mode = compute_point_in_time_metrics(wide_df, risk_cfg=risk_cfg, universe_cfg=universe_cfg)
+        scored_df = compute_risk_scores(metrics_df, risk_cfg=risk_cfg)
+        as_of_date = scored_df["date"].max()
+        alerts = generate_alerts(scored_df, as_of_date=as_of_date, alerts_cfg=alerts_cfg, risk_cfg=risk_cfg)
+        rows_in = int(len(metrics_df))
 
     export_df = prepare_gold_export(scored_df)
     to_spark_df(spark, export_df).write.format("delta").mode("overwrite").option(
@@ -143,7 +152,7 @@ def run_gold_spark(catalog: str = "vnmarket") -> None:
                 "run_id": f"spark-{start.strftime('%Y%m%d-%H%M%S')}",
                 "date": pd.Timestamp(as_of_date).strftime("%Y-%m-%d"),
                 "step": "gold_build",
-                "rows_in": int(len(metrics_df)),
+                "rows_in": rows_in,
                 "rows_out": int(len(export_df)),
                 "rows_quarantined": rows_quarantined,
                 "duration_s": duration_s,

@@ -1,9 +1,32 @@
 # Vietnam Equity Universe Metadata
-# Primary active universe: 30 HNX30 constituents matching hnx30_daily_prices.csv
-# Secondary multi-exchange universe: VN30 (HOSE) metadata for live pipeline ingestion readiness.
+# Legacy active universe: 30 HNX30 constituents matching hnx30_daily_prices.csv (eod_close_proxy).
+# Expanded multi-exchange universe (ohlcv_live): VN30 + HOSE_MID + HNX30 = 100 equities + 3 indices,
+# crawled by ingestion/crawl_expanded_universe.py into data/vn_market_ohlcv.csv.gz.
+#
+# `exchange` is the CURRENT listing venue. Some names traded on another venue for part of 2020-2026
+# (UPCoM->HOSE / HNX->HOSE transfers); the crawler's band audit (data/vn_market_ohlcv_audit.json)
+# reports every ticker-year whose observed raw moves exceed the configured exchange band.
 
 active_universe: HNX30
 benchmark_index: HNXINDEX
+
+# Expanded HOSE + HNX universe used by the ohlcv_live pipeline.
+expanded_universe:
+  name: HOSE_HNX_100
+  groups: [vn30, hose_mid, hnx30]
+  start_date: "2020-01-01"
+  min_valid_sessions: 250
+  output_path: data/vn_market_ohlcv.csv.gz
+  # Exchange-matched market benchmark used for beta.
+  exchange_benchmarks:
+    HOSE: VNINDEX
+    HNX: HNXINDEX
+
+# Benchmark indices. `cafef_symbol` / `vndirect_symbol` are each upstream source's own code.
+indices:
+  - { ticker: VNINDEX, company_name: "VN-Index (HOSE All-Share)", exchange: HOSE, sector: Index, index_group: INDEX, cafef_symbol: VNINDEX, vndirect_symbol: VNINDEX }
+  - { ticker: VN30, company_name: "VN30 Index (HOSE Top-30 Blue-Chips)", exchange: HOSE, sector: Index, index_group: INDEX, cafef_symbol: VN30INDEX, vndirect_symbol: VN30 }
+  - { ticker: HNXINDEX, company_name: "HNX-Index (Hanoi Stock Exchange)", exchange: HNX, sector: Index, index_group: INDEX, cafef_symbol: HNX-INDEX, vndirect_symbol: HNX }
 
 # Baseline liquidity tiers used ONLY when running offline on close-only CSV (data_mode="eod_close_proxy")
 # Values represent typical baseline daily turnover in billion VND before causal volatility/price adjustments.
@@ -19,182 +42,263 @@ hnx30:
     company_name: "Bao Viet Securities JSC"
     exchange: HNX
     sector: Financials
+    index_group: HNX30
     liquidity_tier: MID_HIGH
   - ticker: CAP
     company_name: "Yen Bai Joint Stock Forest Agricultural Products and Foodstuff Co."
     exchange: HNX
     sector: Consumer
+    index_group: HNX30
     liquidity_tier: LOW
   - ticker: CEO
     company_name: "C.E.O Group JSC"
     exchange: HNX
     sector: Real Estate
+    index_group: HNX30
     liquidity_tier: HIGH
   - ticker: DHT
     company_name: "Hatay Pharmaceutical JSC"
     exchange: HNX
     sector: Healthcare
+    index_group: HNX30
     liquidity_tier: MID_LOW
   - ticker: DP3
     company_name: "Central Pharmaceutical JSC No. 3"
     exchange: HNX
     sector: Healthcare
+    index_group: HNX30
     liquidity_tier: LOW
   - ticker: DTD
     company_name: "Thanh Dat Investment Development JSC"
     exchange: HNX
     sector: Industrials
+    index_group: HNX30
     liquidity_tier: MID
   - ticker: DVM
     company_name: "Vietnam Medicinal Materials JSC"
     exchange: HNX
     sector: Healthcare
+    index_group: HNX30
     liquidity_tier: LOW
   - ticker: DXP
     company_name: "Doan Xa Port JSC"
     exchange: HNX
     sector: Industrials
+    index_group: HNX30
     liquidity_tier: MID_LOW
   - ticker: HGM
     company_name: "Ha Giang Mineral and Mechanics JSC"
     exchange: HNX
     sector: Materials
+    index_group: HNX30
     liquidity_tier: LOW
   - ticker: HUT
     company_name: "Tasco JSC"
     exchange: HNX
     sector: Industrials
+    index_group: HNX30
     liquidity_tier: HIGH
   - ticker: IDC
     company_name: "IDICO Corporation - JSC"
     exchange: HNX
     sector: Real Estate
+    index_group: HNX30
     liquidity_tier: HIGH
   - ticker: IDV
     company_name: "Vinh Phuc Infrastructure Development JSC"
     exchange: HNX
     sector: Real Estate
+    index_group: HNX30
     liquidity_tier: MID_LOW
   - ticker: L14
     company_name: "Licogi 14 JSC"
     exchange: HNX
     sector: Real Estate
+    index_group: HNX30
     liquidity_tier: MID
   - ticker: L18
     company_name: "Investment and Construction JSC No. 18"
     exchange: HNX
     sector: Industrials
+    index_group: HNX30
     liquidity_tier: MID_LOW
   - ticker: LAS
     company_name: "Lam Thao Fertilizers and Chemicals JSC"
     exchange: HNX
     sector: Materials
+    index_group: HNX30
     liquidity_tier: MID_HIGH
   - ticker: LHC
     company_name: "Lam Dong Investment Hydraulic Construction JSC"
     exchange: HNX
     sector: Industrials
+    index_group: HNX30
     liquidity_tier: LOW
   - ticker: MBS
     company_name: "MB Securities JSC"
     exchange: HNX
     sector: Financials
+    index_group: HNX30
     liquidity_tier: HIGH
   - ticker: NTP
     company_name: "Tien Phong Plastic JSC"
     exchange: HNX
     sector: Materials
+    index_group: HNX30
     liquidity_tier: MID_HIGH
   - ticker: PLC
     company_name: "Petrolimex Petrochemical Corporation - JSC"
     exchange: HNX
     sector: Materials
+    index_group: HNX30
     liquidity_tier: MID
   - ticker: PSD
     company_name: "Petroleum General Distribution Services JSC"
     exchange: HNX
     sector: Consumer
+    index_group: HNX30
     liquidity_tier: MID_LOW
   - ticker: PVB
     company_name: "PetroVietnam Coating JSC"
     exchange: HNX
     sector: Energy
+    index_group: HNX30
     liquidity_tier: MID
   - ticker: PVC
     company_name: "PetroVietnam Chemical and Services Corporation"
     exchange: HNX
     sector: Energy
+    index_group: HNX30
     liquidity_tier: MID_HIGH
   - ticker: PVI
     company_name: "PVI Holdings"
     exchange: HNX
     sector: Financials
+    index_group: HNX30
     liquidity_tier: MID_HIGH
   - ticker: PVS
     company_name: "PetroVietnam Technical Services Corporation"
     exchange: HNX
     sector: Energy
+    index_group: HNX30
     liquidity_tier: HIGH
   - ticker: SHS
     company_name: "Saigon - Hanoi Securities JSC"
     exchange: HNX
     sector: Financials
+    index_group: HNX30
     liquidity_tier: HIGH
   - ticker: SLS
     company_name: "Son La Sugar JSC"
     exchange: HNX
     sector: Consumer
+    index_group: HNX30
     liquidity_tier: LOW
   - ticker: TMB
     company_name: "Vinacomin - Northern Coal Trading JSC"
     exchange: HNX
     sector: Energy
+    index_group: HNX30
     liquidity_tier: MID_LOW
   - ticker: TNG
     company_name: "TNG Investment and Trading JSC"
     exchange: HNX
     sector: Consumer
+    index_group: HNX30
     liquidity_tier: HIGH
   - ticker: VC3
     company_name: "Nam Mekong Group JSC"
     exchange: HNX
     sector: Real Estate
+    index_group: HNX30
     liquidity_tier: MID
   - ticker: VCS
     company_name: "Vicostone JSC"
     exchange: HNX
     sector: Materials
+    index_group: HNX30
     liquidity_tier: MID_HIGH
 
-# VN30 (HOSE) metadata list for multi-exchange pipeline & Databricks backfill readiness
+# VN30 (HOSE blue-chips)
 vn30:
-  - { ticker: ACB, company_name: "Asia Commercial Joint Stock Bank", exchange: HOSE, sector: Financials }
-  - { ticker: BCM, company_name: "Becamex IDC Corp", exchange: HOSE, sector: Real Estate }
-  - { ticker: BID, company_name: "Bank for Investment and Development of Vietnam", exchange: HOSE, sector: Financials }
-  - { ticker: BVH, company_name: "Bao Viet Holdings", exchange: HOSE, sector: Financials }
-  - { ticker: CTG, company_name: "VietinBank", exchange: HOSE, sector: Financials }
-  - { ticker: FPT, company_name: "FPT Corporation", exchange: HOSE, sector: Industrials }
-  - { ticker: GAS, company_name: "PetroVietnam Gas JSC", exchange: HOSE, sector: Energy }
-  - { ticker: GVR, company_name: "Vietnam Rubber Group", exchange: HOSE, sector: Materials }
-  - { ticker: HDB, company_name: "HDBank", exchange: HOSE, sector: Financials }
-  - { ticker: HPG, company_name: "Hoa Phat Group JSC", exchange: HOSE, sector: Materials }
-  - { ticker: LPB, company_name: "LPBank", exchange: HOSE, sector: Financials }
-  - { ticker: MBB, company_name: "Military Commercial Joint Stock Bank", exchange: HOSE, sector: Financials }
-  - { ticker: MSN, company_name: "Masan Group Corporation", exchange: HOSE, sector: Consumer }
-  - { ticker: MWG, company_name: "Mobile World Investment Corporation", exchange: HOSE, sector: Consumer }
-  - { ticker: PLX, company_name: "Vietnam National Petroleum Group", exchange: HOSE, sector: Energy }
-  - { ticker: SAB, company_name: "Sabeco", exchange: HOSE, sector: Consumer }
-  - { ticker: SHB, company_name: "Saigon - Hanoi Commercial Joint Stock Bank", exchange: HOSE, sector: Financials }
-  - { ticker: SSB, company_name: "SeABank", exchange: HOSE, sector: Financials }
-  - { ticker: SSI, company_name: "SSI Securities Corporation", exchange: HOSE, sector: Financials }
-  - { ticker: STB, company_name: "Sacombank", exchange: HOSE, sector: Financials }
-  - { ticker: TCB, company_name: "Techcombank", exchange: HOSE, sector: Financials }
-  - { ticker: TPB, company_name: "TPBank", exchange: HOSE, sector: Financials }
-  - { ticker: VCB, company_name: "Vietcombank", exchange: HOSE, sector: Financials }
-  - { ticker: VHM, company_name: "Vinhomes JSC", exchange: HOSE, sector: Real Estate }
-  - { ticker: VIB, company_name: "Vietnam International Bank", exchange: HOSE, sector: Financials }
-  - { ticker: VIC, company_name: "Vingroup JSC", exchange: HOSE, sector: Real Estate }
-  - { ticker: VJC, company_name: "Vietjet Aviation JSC", exchange: HOSE, sector: Industrials }
-  - { ticker: VNM, company_name: "Vinamilk", exchange: HOSE, sector: Consumer }
-  - { ticker: VPB, company_name: "VPBank", exchange: HOSE, sector: Financials }
-  - { ticker: VRE, company_name: "Vincom Retail JSC", exchange: HOSE, sector: Real Estate }
+  - { ticker: ACB, company_name: "Asia Commercial Joint Stock Bank", exchange: HOSE, sector: Financials, index_group: VN30 }
+  - { ticker: BCM, company_name: "Becamex IDC Corp", exchange: HOSE, sector: Real Estate, index_group: VN30 }
+  - { ticker: BID, company_name: "Bank for Investment and Development of Vietnam", exchange: HOSE, sector: Financials, index_group: VN30 }
+  - { ticker: BVH, company_name: "Bao Viet Holdings", exchange: HOSE, sector: Financials, index_group: VN30 }
+  - { ticker: CTG, company_name: "VietinBank", exchange: HOSE, sector: Financials, index_group: VN30 }
+  - { ticker: FPT, company_name: "FPT Corporation", exchange: HOSE, sector: Technology, index_group: VN30 }
+  - { ticker: GAS, company_name: "PetroVietnam Gas JSC", exchange: HOSE, sector: Utilities, index_group: VN30 }
+  - { ticker: GVR, company_name: "Vietnam Rubber Group", exchange: HOSE, sector: Materials, index_group: VN30 }
+  - { ticker: HDB, company_name: "HDBank", exchange: HOSE, sector: Financials, index_group: VN30 }
+  - { ticker: HPG, company_name: "Hoa Phat Group JSC", exchange: HOSE, sector: Materials, index_group: VN30 }
+  - { ticker: MBB, company_name: "Military Commercial Joint Stock Bank", exchange: HOSE, sector: Financials, index_group: VN30 }
+  - { ticker: MSN, company_name: "Masan Group Corporation", exchange: HOSE, sector: Consumer, index_group: VN30 }
+  - { ticker: MWG, company_name: "Mobile World Investment Corporation", exchange: HOSE, sector: Consumer, index_group: VN30 }
+  - { ticker: PLX, company_name: "Vietnam National Petroleum Group", exchange: HOSE, sector: Energy, index_group: VN30 }
+  - { ticker: POW, company_name: "PetroVietnam Power Corporation", exchange: HOSE, sector: Utilities, index_group: VN30 }
+  - { ticker: SAB, company_name: "Sabeco", exchange: HOSE, sector: Consumer, index_group: VN30 }
+  - { ticker: SHB, company_name: "Saigon - Hanoi Commercial Joint Stock Bank", exchange: HOSE, sector: Financials, index_group: VN30 }
+  - { ticker: SSB, company_name: "SeABank", exchange: HOSE, sector: Financials, index_group: VN30 }
+  - { ticker: SSI, company_name: "SSI Securities Corporation", exchange: HOSE, sector: Financials, index_group: VN30 }
+  - { ticker: STB, company_name: "Sacombank", exchange: HOSE, sector: Financials, index_group: VN30 }
+  - { ticker: TCB, company_name: "Techcombank", exchange: HOSE, sector: Financials, index_group: VN30 }
+  - { ticker: TPB, company_name: "TPBank", exchange: HOSE, sector: Financials, index_group: VN30 }
+  - { ticker: VCB, company_name: "Vietcombank", exchange: HOSE, sector: Financials, index_group: VN30 }
+  - { ticker: VHM, company_name: "Vinhomes JSC", exchange: HOSE, sector: Real Estate, index_group: VN30 }
+  - { ticker: VIB, company_name: "Vietnam International Bank", exchange: HOSE, sector: Financials, index_group: VN30 }
+  - { ticker: VIC, company_name: "Vingroup JSC", exchange: HOSE, sector: Real Estate, index_group: VN30 }
+  - { ticker: VJC, company_name: "Vietjet Aviation JSC", exchange: HOSE, sector: Industrials, index_group: VN30 }
+  - { ticker: VNM, company_name: "Vinamilk", exchange: HOSE, sector: Consumer, index_group: VN30 }
+  - { ticker: VPB, company_name: "VPBank", exchange: HOSE, sector: Financials, index_group: VN30 }
+  - { ticker: VRE, company_name: "Vincom Retail JSC", exchange: HOSE, sector: Real Estate, index_group: VN30 }
+
+# HOSE mid-caps & high-beta / margin-active names (incl. 2022-2023 real-estate & floor-lock stress cases)
+hose_mid:
+  # Securities brokers
+  - { ticker: VND, company_name: "VNDirect Securities Corporation", exchange: HOSE, sector: Financials, index_group: HOSE_MID }
+  - { ticker: VCI, company_name: "Vietcap Securities JSC", exchange: HOSE, sector: Financials, index_group: HOSE_MID }
+  - { ticker: HCM, company_name: "Ho Chi Minh City Securities Corporation", exchange: HOSE, sector: Financials, index_group: HOSE_MID }
+  - { ticker: FTS, company_name: "FPT Securities JSC", exchange: HOSE, sector: Financials, index_group: HOSE_MID }
+  - { ticker: BSI, company_name: "BIDV Securities JSC", exchange: HOSE, sector: Financials, index_group: HOSE_MID }
+  - { ticker: VIX, company_name: "VIX Securities JSC", exchange: HOSE, sector: Financials, index_group: HOSE_MID }
+  # Banks
+  - { ticker: EIB, company_name: "Vietnam Export Import Commercial Joint Stock Bank (Eximbank)", exchange: HOSE, sector: Financials, index_group: HOSE_MID }
+  - { ticker: LPB, company_name: "Loc Phat Vietnam Commercial Joint Stock Bank (LPBank)", exchange: HOSE, sector: Financials, index_group: HOSE_MID }
+  - { ticker: OCB, company_name: "Orient Commercial Joint Stock Bank", exchange: HOSE, sector: Financials, index_group: HOSE_MID }
+  # Real estate / industrial parks
+  - { ticker: DIG, company_name: "Development Investment Construction JSC (DIC Corp)", exchange: HOSE, sector: Real Estate, index_group: HOSE_MID }
+  - { ticker: DXG, company_name: "Dat Xanh Group JSC", exchange: HOSE, sector: Real Estate, index_group: HOSE_MID }
+  - { ticker: NVL, company_name: "No Va Land Investment Group Corporation (Novaland)", exchange: HOSE, sector: Real Estate, index_group: HOSE_MID }
+  - { ticker: PDR, company_name: "Phat Dat Real Estate Development Corp", exchange: HOSE, sector: Real Estate, index_group: HOSE_MID }
+  - { ticker: KDH, company_name: "Khang Dien House Trading and Investment JSC", exchange: HOSE, sector: Real Estate, index_group: HOSE_MID }
+  - { ticker: NLG, company_name: "Nam Long Investment Corporation", exchange: HOSE, sector: Real Estate, index_group: HOSE_MID }
+  - { ticker: KBC, company_name: "Kinh Bac City Development Holding Corporation", exchange: HOSE, sector: Real Estate, index_group: HOSE_MID }
+  # Construction & infrastructure
+  - { ticker: VCG, company_name: "Vietnam Construction and Import-Export JSC (Vinaconex)", exchange: HOSE, sector: Industrials, index_group: HOSE_MID }
+  - { ticker: CII, company_name: "Ho Chi Minh City Infrastructure Investment JSC", exchange: HOSE, sector: Industrials, index_group: HOSE_MID }
+  - { ticker: CTD, company_name: "Coteccons Construction JSC", exchange: HOSE, sector: Industrials, index_group: HOSE_MID }
+  - { ticker: LCG, company_name: "Lizen JSC (formerly Licogi 16)", exchange: HOSE, sector: Industrials, index_group: HOSE_MID }
+  # Steel, fertilizer & chemicals
+  - { ticker: HSG, company_name: "Hoa Sen Group", exchange: HOSE, sector: Materials, index_group: HOSE_MID }
+  - { ticker: NKG, company_name: "Nam Kim Steel JSC", exchange: HOSE, sector: Materials, index_group: HOSE_MID }
+  - { ticker: DCM, company_name: "PetroVietnam Ca Mau Fertilizer JSC", exchange: HOSE, sector: Materials, index_group: HOSE_MID }
+  - { ticker: DPM, company_name: "PetroVietnam Fertilizer and Chemicals Corporation", exchange: HOSE, sector: Materials, index_group: HOSE_MID }
+  - { ticker: DGC, company_name: "Duc Giang Chemicals Group JSC", exchange: HOSE, sector: Materials, index_group: HOSE_MID }
+  # Technology distribution & consumer / retail / food
+  - { ticker: DGW, company_name: "Digiworld Corporation", exchange: HOSE, sector: Technology, index_group: HOSE_MID }
+  - { ticker: FRT, company_name: "FPT Digital Retail JSC", exchange: HOSE, sector: Consumer, index_group: HOSE_MID }
+  - { ticker: PNJ, company_name: "Phu Nhuan Jewelry JSC", exchange: HOSE, sector: Consumer, index_group: HOSE_MID }
+  - { ticker: DBC, company_name: "Dabaco Group JSC", exchange: HOSE, sector: Consumer, index_group: HOSE_MID }
+  - { ticker: ANV, company_name: "Nam Viet Corporation", exchange: HOSE, sector: Consumer, index_group: HOSE_MID }
+  - { ticker: VHC, company_name: "Vinh Hoan Corporation", exchange: HOSE, sector: Consumer, index_group: HOSE_MID }
+  - { ticker: KDC, company_name: "KIDO Group Corporation", exchange: HOSE, sector: Consumer, index_group: HOSE_MID }
+  # Oil & gas services
+  - { ticker: PVD, company_name: "PetroVietnam Drilling and Well Services Corporation", exchange: HOSE, sector: Energy, index_group: HOSE_MID }
+  - { ticker: PVT, company_name: "PetroVietnam Transportation Corporation", exchange: HOSE, sector: Energy, index_group: HOSE_MID }
+  # Power, logistics & industrial conglomerates
+  - { ticker: PC1, company_name: "PC1 Group JSC", exchange: HOSE, sector: Industrials, index_group: HOSE_MID }
+  - { ticker: GEX, company_name: "Gelex Group JSC", exchange: HOSE, sector: Industrials, index_group: HOSE_MID }
+  - { ticker: GMD, company_name: "Gemadept Corporation", exchange: HOSE, sector: Industrials, index_group: HOSE_MID }
+  - { ticker: HAH, company_name: "Hai An Transport and Stevedoring JSC", exchange: HOSE, sector: Industrials, index_group: HOSE_MID }
+  - { ticker: REE, company_name: "REE Corporation", exchange: HOSE, sector: Utilities, index_group: HOSE_MID }
+  - { ticker: HDG, company_name: "Ha Do Group JSC", exchange: HOSE, sector: Utilities, index_group: HOSE_MID }
