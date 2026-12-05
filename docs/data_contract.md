@@ -2,16 +2,40 @@
 
 Both `scripts/build_dashboard_data.py` (producer) and `web/src/types/market.ts` (consumer) MUST adhere strictly to this JSON schema.
 
+## Data modes
+
+| `meta.data_mode` | Source | Universe |
+|---|---|---|
+| `ohlcv_live` (default) | `data/vn_market_ohlcv.csv.gz`: real HOSE + HNX OHLCV, `adj_close`, order-matched `volume` / `value_vnd` | `VN100 (HOSE + HNX)`: 100 equities (70 HOSE + 30 HNX) + `VNINDEX`, `VN30`, `HNXINDEX` |
+| `eod_close_proxy` (fallback when the OHLCV file is absent) | `hnx30_daily_prices.csv` (adjusted closes only) | HNX30; ADTV / Amihud are causal tier-based proxies; `ohlcv_recent` is omitted |
+
+The `ohlcv_live` changes only **add** fields. Every field documented for `eod_close_proxy` is still present with the same type.
+
+### `ohlcv_live` field semantics
+
+- **Returns, `vol_20d`, `vol_60d`, `max_drawdown_250d`, `drawdown_pct`, `high_52w_pct`** use split/dividend-adjusted `adj_close`. A session whose adjusted move exceeds `return_outlier_abs` (15.5%, impossible under any VN price band) is excluded from returns.
+- **`beta_120d`** is exchange-matched: HOSE stocks are regressed on `VNINDEX` and HNX stocks on `HNXINDEX`.
+- **`adtv_20d_bn_vnd`** is the 20D mean of real traded value (`value_vnd / 1e9`). **`amihud_20d`** is the 20D mean of `|r_adj| / max(value_bn, 0.01)`.
+- **`vol_ratio_20d`** is today's volume divided by the mean volume of the previous 20 sessions (so today is not part of the baseline). It drives the `VOLUME_SPIKE` alerts and brief signals (`>= 3.0`).
+- **`high_52w_pct`** is the % distance of today's adjusted level from its trailing-250-session high (`<= 0`). `is_52w_high` / `is_52w_low` are true when today's level breaks the prior 249-session high or low. They drive the `52W_HIGH` / `52W_LOW` brief signals.
+- **`is_floor_close` / `is_ceiling_close` / `floor_streak`** use the RAW traded close against each stock's exchange band: HOSE ±7% gives a floor at ≤ −6.5% and a ceiling at ≥ +6.5%; HNX ±10% gives ≤ −9.5% / ≥ +9.5%. A raw move beyond the band is never counted as a floor or ceiling. On an ex-rights day the adjusted move is band-tested instead; an exchange transfer (UPCoM/HNX → HOSE) is flagged `venue_band_or_transfer`.
+- **`exchange`** is the current listing venue (`HOSE` | `HNX`). **`index_group`** is one of `VN30` | `HOSE_MID` | `HNX30`.
+
 ```json
 {
   "meta": {
-    "as_of_date": "2025-11-21",
-    "generated_at": "2026-12-04T15:40:00Z",
-    "universe_name": "HNX30 (HOSE/HNX Pipeline Ready)",
-    "total_tickers": 30,
-    "date_range": { "start": "2020-01-02", "end": "2025-11-21", "trading_days": 1467 },
-    "data_mode": "eod_close_proxy",
-    "data_mode_note": "Computed from real historical EOD adjusted close prices (hnx30_daily_prices.csv, 2020-01-02 to 2025-11-21). Liquidity (ADTV/Amihud) uses deterministic proxy estimates until live OHLCV ingestion backfill runs.",
+    "project_name": "VN Market Risk Platform",
+    "as_of_date": "2026-12-04",
+    "generated_at": "2026-12-05T10:00:00Z",
+    "universe_name": "VN100 (HOSE + HNX)",
+    "exchanges": ["HOSE", "HNX"],
+    "tickers_by_exchange": { "HOSE": 70, "HNX": 30 },
+    "index_codes": ["VNINDEX", "VN30", "HNXINDEX"],
+    "total_tickers": 100,
+    "date_range": { "start": "2020-01-02", "end": "2026-12-04", "trading_days": 1727 },
+    "data_mode": "ohlcv_live",
+    "data_mode_note": "Computed from real historical HOSE + HNX OHLCV (data/vn_market_ohlcv.csv.gz, ...).",
+    "ohlcv_recent_days": 250,
     "is_stale": false,
     "weights": {
       "vol_20d": 0.20,
@@ -24,24 +48,10 @@ Both `scripts/build_dashboard_data.py` (producer) and `web/src/types/market.ts` 
   },
   "market_overview": {
     "indices": [
-      {
-        "code": "HNXINDEX",
-        "name": "HNX-Index",
-        "close": 225.4,
-        "change_1d_pct": -0.82,
-        "change_5d_pct": -1.45,
-        "change_1m_pct": 2.10,
-        "change_ytd_pct": 8.40
-      },
-      {
-        "code": "HNX30_EW",
-        "name": "HNX30 Equal-Wt",
-        "close": 148.2,
-        "change_1d_pct": -0.64,
-        "change_5d_pct": -1.10,
-        "change_1m_pct": 1.85,
-        "change_ytd_pct": 11.20
-      }
+      { "code": "VNINDEX", "name": "VN-Index", "close": 1653.55, "change_1d_pct": 0.23, "change_5d_pct": -0.02, "change_1m_pct": -4.59, "change_ytd_pct": -7.34 },
+      { "code": "VN30", "name": "VN30", "close": 1766.97, "change_1d_pct": 0.78, "change_5d_pct": 0.77, "change_1m_pct": -5.11, "change_ytd_pct": -12.98 },
+      { "code": "HNXINDEX", "name": "HNX-Index", "close": 225.67, "change_1d_pct": 0.37, "change_5d_pct": -1.07, "change_1m_pct": -12.49, "change_ytd_pct": -9.29 },
+      { "code": "VN100_EW", "name": "VN100 Equal-Wt", "close": 358.6, "change_1d_pct": 0.69, "change_5d_pct": 0.03, "change_1m_pct": -5.57, "change_ytd_pct": -16.9 }
     ],
     "breadth": {
       "advances": 11,
@@ -86,6 +96,7 @@ Both `scripts/build_dashboard_data.py` (producer) and `web/src/types/market.ts` 
       "ticker": "SHS",
       "company_name": "Saigon - Hanoi Securities JSC",
       "exchange": "HNX",
+      "index_group": "HNX30",
       "sector": "Financials",
       "close": 15.2,
       "change_1d_pct": -2.56,
@@ -102,6 +113,10 @@ Both `scripts/build_dashboard_data.py` (producer) and `web/src/types/market.ts` 
       "floor_days_60d": 2,
       "is_floor_close": false,
       "is_ceiling_close": false,
+      "vol_ratio_20d": 0.51,
+      "high_52w_pct": -41.32,
+      "is_52w_high": false,
+      "is_52w_low": false,
       "risk_score": 76.8,
       "prev_risk_score_5d": 64.2,
       "score_change_5d": 12.6,
@@ -134,37 +149,48 @@ Both `scripts/build_dashboard_data.py` (producer) and `web/src/types/market.ts` 
     }
   ],
   "price_series": {
-    "HNXINDEX": [
-      { "time": "2020-01-02", "value": 102.34 }
-    ],
+    "VNINDEX": [ { "time": "2020-01-02", "value": 966.67 } ],
+    "VN30": [ { "time": "2020-01-02", "value": 886.88 } ],
+    "HNXINDEX": [ { "time": "2020-01-02", "value": 102.99 } ],
+    "VN100_EW": [ { "time": "2020-01-02", "value": 100.0 } ],
+    "SHS": [ { "time": "2020-01-02", "value": 2.17 } ]
+  },
+  "ohlcv_recent": {
     "SHS": [
-      { "time": "2020-01-02", "value": 4.21 }
+      { "time": "2026-12-04", "open": 12.3, "high": 12.5, "low": 12.1, "close": 12.4, "volume": 4783800 }
     ]
   },
   "ticker_risk_history": {
     "SHS": [
-      { "time": "2024-11-22", "risk_score": 61.2, "drawdown_pct": -14.2, "vol_20d": 35.1 }
+      { "time": "2026-12-04", "risk_score": 43.9, "drawdown_pct": -41.3, "vol_20d": 30.5 }
     ]
   },
   "stress_test": {
     "book_summary": {
       "seed": 42,
-      "total_accounts": 2000,
-      "total_positions": 5984,
-      "total_collateral_bn_vnd": 1850.4,
-      "total_loan_bn_vnd": 692.8,
-      "avg_ltv_pct": 37.4,
+      "total_accounts": 5000,
+      "total_positions": 15056,
+      "total_collateral_bn_vnd": 3938.98,
+      "total_loan_bn_vnd": 1843.64,
+      "avg_ltv_pct": 46.81,
       "call_threshold_ltv_pct": 70.0,
-      "force_sell_threshold_ltv_pct": 85.0
+      "force_sell_threshold_ltv_pct": 85.0,
+      "hnx_price_band_pct": 10.0,
+      "hose_price_band_pct": 7.0,
+      "price_bands_pct": { "HNX": 10.0, "HOSE": 7.0, "UPCoM": 15.0 },
+      "positions_by_exchange": { "HOSE": 13590, "HNX": 1466 },
+      "account_sample_size": 400
     },
     "scenarios": [
       {
         "id": "market_shock_10",
         "name": "Broad Market -10% (3 Sessions)",
-        "description": "Uniform -10% equity drop across all HNX30 collateral over 3 sessions.",
+        "description": "Uniform -10% equity drop across all VN100 (HOSE + HNX) collateral over 3 liquid sessions.",
         "shock_pct": -10.0,
         "floor_lock_days": 0,
+        "floor_drop_pct_by_exchange": { "HNX": 0.0, "HOSE": 0.0 },
         "target_sector": "ALL",
+        "tickers_in_book": 83,
         "accounts_called": 142,
         "accounts_force_sell": 28,
         "shortfall_bn_vnd": 4.12,
@@ -192,7 +218,7 @@ Both `scripts/build_dashboard_data.py` (producer) and `web/src/types/market.ts` 
       {
         "account_id": "ACC-0001",
         "positions": [
-          { "ticker": "SHS", "sector": "Financials", "market_value_mn_vnd": 420.0 }
+          { "ticker": "SHS", "sector": "Financials", "exchange": "HNX", "market_value_mn_vnd": 420.0 }
         ],
         "loan_mn_vnd": 210.0,
         "collateral_mn_vnd": 420.0,
@@ -296,19 +322,40 @@ Both `scripts/build_dashboard_data.py` (producer) and `web/src/types/market.ts` 
     ],
     "quarantine_sample": [
       {
-        "source_table": "silver.fact_price_daily",
-        "key": "L14|2022-05-12",
-        "check_name": "price_band_breach",
-        "observed_value": "-10.42%",
-        "run_date": "2025-11-21"
+        "source_table": "bronze.cafef_ohlcv",
+        "key": "VN30|2026-11-13",
+        "check_name": "ohlc_envelope_violation",
+        "observed_value": "O 1833.32 H 847.54 L 1831.36 C 1844.91",
+        "run_date": "2026-12-04",
+        "exchange": "HOSE",
+        "repaired_from_fallback": true
       }
     ],
     "summary": {
       "success_rate_pct": 100.0,
-      "avg_duration_s": 3.18,
-      "total_rows_processed": 44010,
-      "total_quarantined": 12
+      "avg_duration_s": 1.34,
+      "total_rows_processed": 176597,
+      "total_quarantined": 126,
+      "total_repaired": 126
+    },
+    "band_anomalies": {
+      "band_breach_sessions": 416,
+      "corporate_action": 269,
+      "venue_band_or_transfer": 142,
+      "unadjusted_outlier": 5,
+      "transfer_tickers": { "SHB": 39, "VIX": 27 },
+      "outlier_abs_pct": 15.5,
+      "raw_gt15": 138
     }
   }
 }
 ```
+
+### Additive field notes
+
+- `ohlcv_recent` (`ohlcv_live` only) holds the last `meta.ohlcv_recent_days` (250, about 1Y) sessions of RAW traded `open/high/low/close` (thousand VND) and order-matched `volume` (shares) per ticker, for the `[SEC]` candlestick + volume histogram. `price_series` stays on `adj_close`.
+- `ticker_risk_history` holds the last 200 sessions per ticker, with values rounded to 1 decimal in `ohlcv_live` to keep the bundle lean.
+- `pipeline.quarantine_sample` contains real CafeF rows rejected by the crawler's OHLC envelope / sanity validator (`data/vn_market_ohlcv_quarantine.csv`), each repaired from the VNDirect fallback.
+- `briefs[].unusual_signals[].signal` is one of `FLOOR_LIMIT_HIT`, `CEILING_LIMIT_HIT`, `VOLUME_SPIKE` (`vol_ratio_20d >= 3.0`), `52W_LOW`, `52W_HIGH`, `DEEP_DRAWDOWN`, `VOLATILITY_SURGE` (priority order, one per ticker, at most 6). `briefs[].indices_summary` lists `VNINDEX`, `VN30`, `HNXINDEX`, `VN100_EW`.
+- `stress_test.scenarios[].id` values are `market_shock_10`, `re_fin_floor_lock`, `vn_crash_2022_2023`. The replay scenario also carries `ticker_shocks_pct` and `replay_window`.
+- `validation.by_exchange` breaks the scorecard's Top-10% flags down by exchange. `validation.legacy_walkforward.low_beta_top_holdings` is a liquidity disclosure for the unconstrained Low-Beta audit.

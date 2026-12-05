@@ -5,53 +5,81 @@
 ```mermaid
 flowchart LR
     subgraph Sources["Vietnam EOD Market Feeds"]
-        CF["CafeF AJAX API\n(Primary)"]
-        VD["VNDirect dchart API\n(Fallback + Cross-Check)"]
-        CSV["hnx30_daily_prices.csv\n(Real History 2020 + guarded live merge)"]
+        CF["CafeF PriceHistory API
+(Primary OHLCV)"]
+        VD["VNDirect dchart API
+(Cross-check, gap fill, OHLC repair)"]
     end
 
-    subgraph Ingest["Ingestion & Orchestration"]
-        CLI["ingestion/client.py\nRetry + Cross-Source Audit"]
-        BF["ingestion/backfill.py\nChunked by Year"]
-        UP["ingestion/upload_to_volume.py\nUnity Catalog Volume"]
+    subgraph Ingest["Ingestion & Orchestration (GitHub Actions)"]
+        CRAWL["crawl_expanded_universe.py
+full backfill, 103 symbols"]
+        INC["update_ohlcv_incremental.py
+45-day window, overlap-verified splice,
+corporate-action rescale"]
+        GZ["data/vn_market_ohlcv.csv.gz
+(+ audit JSON, quarantine CSV)"]
+        TRIG["trigger_databricks_job.py
+POST jobs/run-now (after commit)"]
     end
 
-    subgraph Medallion["Databricks Serverless Medallion (or Local Runner)"]
-        BR["Bronze\nbronze.raw_eod_prices"]
-        SI["Silver\nfact_price_daily\ndim_stock / calendar\nindex_membership"]
-        DQ["Silver DQ\nsilver.dq_quarantine"]
-        GO["Gold Analytics\nmargin_risk_daily\nrisk_alerts / stress_test"]
+    subgraph Medallion["Databricks Serverless Medallion (Git source) or local runner"]
+        BR["Bronze
+bronze.raw_ohlcv"]
+        SI["Silver
+fact_ohlcv_daily
+dim_stock / calendar
+index_membership"]
+        DQ["Silver DQ
+silver.dq_quarantine
+(envelope, band audit)"]
+        GO["Gold
+margin_risk_daily
+risk_alerts / pipeline_runs"]
     end
 
     subgraph Serving["Serving & Delivery"]
-        JSON["web/public/data/\ndashboard_bundle.json"]
-        API["FastAPI (api/main.py)\n/api/bundle\n/api/stress-test (2,000 accts)"]
-        WEB["Koyfin-Style React Workspace\n(web/src/)"]
-        BRF["Morning Brief (brief/)\nJinja2 HTML + Numeric Guard"]
-        SB["Supabase PostgREST\n(Optional Sync)"]
+        JSON["dashboard_bundle.json (0.58 MB)
++ data/tickers/*.json (lazy)"]
+        API["FastAPI (api/main.py)
+/api/stress-test (5,000 accts)
+/api/ai/chat (numeric guard)"]
+        WEB["Koyfin-Style React Workspace
+(web/src/)"]
+        BRF["Morning Brief (brief/)
+Jinja2 HTML + Numeric Guard"]
+        SB["Supabase PostgREST
+(Optional Sync)"]
     end
 
-    CF --> CLI
-    VD --> CLI
-    CLI --> BF --> UP --> BR
-    CSV --> BR
+    CF --> CRAWL
+    VD --> CRAWL
+    CF --> INC
+    VD --> INC
+    CRAWL --> GZ
+    INC --> GZ
+    GZ -->|"Git checkout"| BR
+    TRIG --> Medallion
     BR --> SI
     BR --> DQ
     SI --> GO
-    GO --> JSON --> WEB
-    GO --> API --> WEB
-    GO --> BRF
+    GZ -->|"build_dashboard_data.py"| JSON --> WEB
+    JSON --> API --> WEB
+    JSON --> BRF
     GO --> SB
 ```
+
+Gold and the web bundle are produced by the same pandas core (`databricks/ohlcv_medallion.py` → `risk.metrics` / `risk.scoring`), and `tests/test_ohlcv_medallion.py` asserts that the Gold scorecard equals the bundle scorecard row for row.
 
 ## 2. Key Architectural Decisions
 1. **Strict Separation of Configuration and Code**:
    - `config/risk_weights.yml`, `config/universe.yml`, and `config/alerts.yml` govern all quantitative parameters, exchange price bands (`HOSE 7% / HNX 10% / UPCoM 15%`), margin tier cutoffs, and alert thresholds.
 2. **Dual-Mode Execution (Databricks Free Edition + Zero-Cost Offline Local Build)**:
    - `databricks/*.py` supports both `--mode spark` (Unity Catalog Delta tables via `databricks/job.yml`) and `--mode local` (pandas).
-   - `scripts/build_dashboard_data.py` compiles a single deterministic `web/public/data/dashboard_bundle.json` (~2.3 MB) matching `docs/data_contract.md`, enabling instant static deployment of the React workspace alongside optional live FastAPI `/api/stress-test`.
+   - `scripts/build_dashboard_data.py` compiles a deterministic `web/public/data/dashboard_bundle.json` (0.58 MB; 0.09 MB gzip) plus one lazily loaded `web/public/data/tickers/{TICKER}.json` per stock (price history, 250 OHLCV bars, risk history), matching `docs/data_contract.md`, enabling instant static deployment of the React workspace alongside optional live FastAPI `/api/stress-test`.
 3. **Causal Point-in-Time Computation**:
    - All rolling windows (`20D`, `60D`, `120D`, `250D`), cross-sectional percentile ranks (`PctRank_t`), and monthly walk-forward portfolio selections strictly filter to observations `<= t`.
-   - In `eod_close_proxy` mode, causal daily turnover proxies depend exclusively on ticker baseline tier and trailing `<= t` price/return dynamics—preserving 100% look-ahead invariance.
+   - In `ohlcv_live` mode, ADTV and Amihud use real order-matched traded value; floor/ceiling detection uses the raw close against each stock's exchange band; beta is measured against VN-Index (HOSE) or HNX-Index (HNX).
+   - In the legacy `eod_close_proxy` fallback, causal turnover proxies depend only on the ticker's baseline tier and trailing `<= t` price dynamics.
 4. **LLM Anti-Hallucination Numeric Guard**:
    - `brief/llm_summary.py` extracts every numeric token from generated prose and verifies membership against computed summary tables before accepting any summary; ungrounded numbers trigger deterministic template fallback.
