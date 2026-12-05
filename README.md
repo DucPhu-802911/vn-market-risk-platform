@@ -243,6 +243,21 @@ The workspace host is never committed. It is read from `DATABRICKS_HOST` (local 
 
 On holidays, or when a source is down, nothing is appended and `as_of_date` simply does not advance. Set the Actions variable `PUBLISH_ARTIFACTS=false` to disable the commit step.
 
+### Keeping the live API warm, still at $0
+Render free web services sleep after about 15 idle minutes, and the next request then waits 30–60 s for a cold start. [`keepalive.yml`](.github/workflows/keepalive.yml) sends `GET /api/health` every 10 minutes from 06:00 to 23:59 ICT. The web app also wakes the API on demand and retries once, which covers the remaining overnight hours.
+
+| Platform | What runs | Free-tier usage |
+|---|---|---|
+| GitHub Actions | `daily_ingest` (Mon–Fri 16:15 ICT), `morning_brief` (07:30), `keepalive` (every 10 min), CI | Unlimited minutes for public repositories |
+| Render | Static workspace (never sleeps) + FastAPI | ≈560 of the 750 free instance-hours per month. Free services are never billed; past the limit they are only suspended until the next month. |
+| Databricks Free Edition | One Serverless medallion run per trading day, triggered after the data commit | Keep-alive never touches Databricks |
+| Gemini API | Only when someone asks the `AI` copilot, or once for the morning brief | Health pings never call Gemini |
+
+`tests/test_keepalive_budget.py` enforces these limits:
+- the ping schedule stays at or under 80% of Render's free hours;
+- the workflow only calls `/api/health`;
+- the health endpoint makes no external calls.
+
 ### 8. Power BI Desktop
 See [`powerbi/README.md`](powerbi/README.md).
 

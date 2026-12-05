@@ -1,10 +1,10 @@
 name: Morning Market Brief Delivery (07:30 ICT)
 
 # Flow (Mon–Fri 07:30 ICT):
-#   1. Rebuild the dashboard bundle + latest brief from the committed hnx30_daily_prices.csv
-#      (advanced nightly by daily_ingest.yml's guarded --merge-live step).
+#   1. Rebuild the dashboard bundle + latest brief from the committed data/vn_market_ohlcv.csv.gz
+#      (100 HOSE + HNX equities + 3 indices, advanced each weekday by daily_ingest.yml's incremental refresh).
 #   2. Build a static, browsable archive: output_reports/briefs/index.html + YYYY-MM-DD.html for the
-#      last ARCHIVE_DAYS sessions. Past briefs are regenerated deterministically from the CSV (each
+#      last ARCHIVE_DAYS sessions. Past briefs are regenerated deterministically from the dataset (each
 #      session uses data <= t only), so no archive state has to be committed.
 #   3. [SMTP secrets set] e-mail the latest brief. Missing secrets -> logged skip, never a failure.
 #   4. Publish the archive to GitHub Pages.
@@ -58,7 +58,7 @@ jobs:
       - name: Build Morning Brief & Dashboard Bundle
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash-lite' }}
         run: |
           # Gemini summary only when a key is configured; the numeric guard falls back to the
           # deterministic template whenever any number in the LLM text is not grounded in the data.

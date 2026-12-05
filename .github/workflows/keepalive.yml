@@ -1,0 +1,45 @@
+name: Keep Render API Warm (free tier)
+
+# Render free web services spin down after ~15 min without traffic and need ~30-60 s to cold-start,
+# which made the [AI] copilot and the live STRS engine time out on the first request.
+# This workflow sends one GET /api/health every 10 minutes during the hours people use the workspace.
+#
+# Why it stays $0:
+#   * GitHub Actions minutes are free and unlimited for public repositories (each run is ~10 s).
+#   * Render free plan: 750 instance-hours per workspace per month. Pinging 06:00-23:59 ICT keeps the API
+#     awake ~18 h/day = ~560 h/month, leaving headroom for anything else on the same Render workspace.
+#     Free services are never billed: if the hours ran out, Render would only suspend until next month.
+#     Static sites (the workspace UI) do not sleep and do not use instance-hours.
+#   * /api/health reads the in-memory bundle only: it does NOT call Gemini (no LLM quota) and does NOT
+#     touch Databricks (the Free Edition job runs once a day from daily_ingest.yml; nothing here wakes it).
+# Overnight (00:00-06:00 ICT) the API is allowed to sleep; the web app then wakes it on demand and
+# retries once (web/src/utils/apiEngine.ts), so the first answer just takes longer.
+#
+# Configure: vars.RENDER_API_URL (default below) · vars.KEEPALIVE_ENABLED="false" turns it off.
+
+on:
+  schedule:
+    # Every 10 min, 23:00-16:59 UTC = 06:00-23:59 ICT. GitHub may delay scheduled runs by a few
+    # minutes, so 10 min (not 15) keeps the gap below Render's idle window.
+    - cron: "*/10 23,0-16 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    if: vars.KEEPALIVE_ENABLED != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      API_URL: ${{ vars.RENDER_API_URL || 'https://vn-market-risk-api.onrender.com' }}
+    steps:
+      - name: Ping /api/health (wakes the service if it is asleep)
+        run: |
+          # Up to ~2.5 min: covers a cold start. A failure only marks this run red; nothing is retried in a loop.
+          curl -fsS --retry 4 --retry-delay 15 --retry-all-errors --max-time 60 "$API_URL/api/health"
+          echo
