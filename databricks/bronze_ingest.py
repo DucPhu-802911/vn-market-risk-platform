@@ -21,7 +21,11 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
-_HERE = Path(__file__).resolve().parent
+try:
+    _SCRIPT = Path(__file__).resolve()
+except NameError:  # Databricks Serverless spark_python_task exec()s the file without defining __file__
+    _SCRIPT = Path(sys._getframe(0).f_code.co_filename).resolve()
+_HERE = _SCRIPT.parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
@@ -34,7 +38,7 @@ from medallion_common import (  # noqa: E402
     to_spark_df,
 )
 
-REPO_ROOT = bootstrap_sys_path(__file__)
+REPO_ROOT = bootstrap_sys_path(str(_SCRIPT))
 DEFAULT_BASE_CSV = REPO_ROOT / "hnx30_daily_prices.csv"
 
 

@@ -20,6 +20,7 @@ from portfolio_manager import (
     run_walkforward_momentum,
 )
 from risk.config import load_risk_config
+from utils import MONTH_END_FREQ
 
 
 def _compute_forward_bad_events(
@@ -113,7 +114,7 @@ def run_walkforward_validation(
     # Select actual last trading day of each calendar month strictly within evaluable range
     valid_dates = dates[min_hist : len(dates) - horizon_days]
     date_series = pd.Series(valid_dates, index=valid_dates)
-    eval_dates = [pd.Timestamp(d) for d in date_series.resample("ME").last().dropna().to_list()]
+    eval_dates = [pd.Timestamp(d) for d in date_series.resample(MONTH_END_FREQ).last().dropna().to_list()]
 
     scored_by_date = {pd.Timestamp(d): grp for d, grp in scored_df.groupby("date")}
 
@@ -207,7 +208,7 @@ def run_walkforward_validation(
     wf_low_beta = run_walkforward_beta(prices, lookback_months=12, num_assets=5, mode="low", transaction_cost_bps=tx_bps)
 
     # Align benchmark HNX-Index to exact same walk-forward evaluation dates
-    monthly_mkt = prices[benchmark_col].resample("ME").last().pct_change()
+    monthly_mkt = prices[benchmark_col].resample(MONTH_END_FREQ).last().pct_change()
     aligned_dates = wf_mom["monthly_returns"].index
     mkt_aligned = monthly_mkt.reindex(aligned_dates).dropna()
     wf_bench = _summarize_monthly_returns(mkt_aligned, portfolio_name="HNX-Index Benchmark")

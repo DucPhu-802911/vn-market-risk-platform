@@ -9,13 +9,17 @@ from typing import Any, Dict
 
 import pandas as pd
 
-_HERE = Path(__file__).resolve().parent
+try:
+    _SCRIPT = Path(__file__).resolve()
+except NameError:  # Databricks Serverless spark_python_task exec()s the file without defining __file__
+    _SCRIPT = Path(sys._getframe(0).f_code.co_filename).resolve()
+_HERE = _SCRIPT.parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from medallion_common import bootstrap_sys_path, first_existing, read_price_matrix, to_spark_df  # noqa: E402
 
-REPO_ROOT = bootstrap_sys_path(__file__)
+REPO_ROOT = bootstrap_sys_path(str(_SCRIPT))
 
 from data_loader import validate_price_frame  # noqa: E402
 from risk.config import load_alerts_config, load_risk_config, load_universe_config  # noqa: E402

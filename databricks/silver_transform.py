@@ -17,16 +17,21 @@ from typing import Any, Dict, Optional
 
 import pandas as pd
 
-_HERE = Path(__file__).resolve().parent
+try:
+    _SCRIPT = Path(__file__).resolve()
+except NameError:  # Databricks Serverless spark_python_task exec()s the file without defining __file__
+    _SCRIPT = Path(sys._getframe(0).f_code.co_filename).resolve()
+_HERE = _SCRIPT.parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from medallion_common import bootstrap_sys_path, first_existing, read_price_matrix, to_spark_df  # noqa: E402
 
-REPO_ROOT = bootstrap_sys_path(__file__)
+REPO_ROOT = bootstrap_sys_path(str(_SCRIPT))
 
 from data_loader import validate_price_frame  # noqa: E402
 from risk.config import load_risk_config, load_universe_config  # noqa: E402
+from utils import MONTH_END_FREQ  # noqa: E402
 
 DEFAULT_BRONZE_LOCAL = Path("data/medallion/bronze/bronze_raw_eod_prices.csv")
 
@@ -55,7 +60,7 @@ def build_trading_calendar(trade_dates: pd.DatetimeIndex) -> pd.DataFrame:
     cal_df["year"] = cal_df["trade_date"].dt.year
     cal_df["month"] = cal_df["trade_date"].dt.month
     cal_df["day_of_week"] = cal_df["trade_date"].dt.day_of_week
-    month_ends = pd.Series(idx, index=idx).resample("ME").last().dropna().values
+    month_ends = pd.Series(idx, index=idx).resample(MONTH_END_FREQ).last().dropna().values
     cal_df["is_month_end"] = cal_df["trade_date"].isin(month_ends)
     return cal_df
 

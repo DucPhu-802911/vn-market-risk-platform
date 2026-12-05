@@ -7,6 +7,24 @@ MARKET_INDEX = 'HNXINDEX' # Xác nhận từ code data.py
 DATE_COLUMN = 'date' # Xác nhận tên cột Index từ code data.py
 RISK_FREE_RATE_MONTHLY = 0.05 / 12 # Lãi suất phi rủi ro, ví dụ 5% / năm
 
+
+def _month_end_freq() -> str:
+    """Month-end resample alias valid for the installed pandas.
+
+    pandas >= 2.2 uses ``"ME"`` (``"M"`` is removed in 3.x), while older pandas shipped on
+    Databricks Serverless environments raises ``ValueError: Invalid frequency: ME``.
+    """
+    from pandas.tseries.frequencies import to_offset
+
+    try:
+        to_offset("ME")
+        return "ME"
+    except ValueError:
+        return "M"
+
+
+MONTH_END_FREQ = _month_end_freq()
+
 # --- THƯ MỤC OUTPUT ---
 OUTPUT_DIR = 'output_reports'
 EDA_OUTPUT_PATH = os.path.join(OUTPUT_DIR, 'eda')

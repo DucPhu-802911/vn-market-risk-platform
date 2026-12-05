@@ -20,7 +20,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+try:
+    _SCRIPT = Path(__file__).resolve()
+except NameError:  # Databricks Serverless spark_python_task exec()s the file without defining __file__
+    _SCRIPT = Path(sys._getframe(0).f_code.co_filename).resolve()
+REPO_ROOT = _SCRIPT.parent.parent
 DEFAULT_BUNDLE = REPO_ROOT / "web" / "public" / "data" / "dashboard_bundle.json"
 EXCLUDED_SCORECARD_KEYS = {"reasons", "pct_ranks"}
 
