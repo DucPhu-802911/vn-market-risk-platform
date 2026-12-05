@@ -349,6 +349,12 @@ def test_sync_columns_match_supabase_schema_and_bundle() -> None:
     assert scalar_keys <= set(sync_to_supabase.SCORECARD_COLUMNS)
 
 
+def test_databricks_task_scripts_never_call_sys_exit_zero() -> None:
+    """Serverless spark_python_task runs files under IPython: SystemExit(0) fails the task."""
+    for script in (REPO_ROOT / "databricks").glob("*.py"):
+        assert "sys.exit(0)" not in script.read_text(encoding="utf-8"), script.name
+
+
 def test_sync_headers_handle_new_and_legacy_keys() -> None:
     new = sync_to_supabase.supabase_headers("sb_secret_example")
     assert new["apikey"] == "sb_secret_example" and "Authorization" not in new

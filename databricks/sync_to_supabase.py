@@ -160,5 +160,6 @@ if __name__ == "__main__":
         secret_scope=args.secret_scope,
         require_credentials=args.require_credentials,
     )
+    # No explicit exit call: Databricks Serverless exec()s this file under IPython, where SystemExit -- even
+    # code 0 -- marks the task FAILED. Errors still propagate as exceptions (non-zero exit locally).
     print(result)
-    sys.exit(0)
