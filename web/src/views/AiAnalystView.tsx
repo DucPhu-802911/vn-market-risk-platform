@@ -3,7 +3,7 @@ import { CornerDownLeft } from 'lucide-react';
 import { DashboardBundle, RiskAlert, ScorecardRow } from '../types/market';
 import { TierBadge } from '../components/TickerBadges';
 import { fmtNum, fmtPct } from '../utils/format';
-import { ApiHealth, probeApiHealth, runAiChat } from '../utils/apiEngine';
+import { API_BASE_URL, ApiHealth, apiLikelyAsleep, probeApiHealth, runAiChat, wakeApi } from '../utils/apiEngine';
 import { GuardResult, verifyNumericGrounding } from '../utils/numericGuard';
 
 /**
@@ -315,6 +315,7 @@ interface AiAnalystViewProps {
 export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTicker }) => {
   const [health, setHealth] = useState<ApiHealth | null>(null);
   const [probed, setProbed] = useState(false);
+  const [waking, setWaking] = useState(false);
   const [scope, setScope] = useState<string>('ALL');
   const [question, setQuestion] = useState('');
   const [entries, setEntries] = useState<TranscriptEntry[]>([]);
@@ -326,6 +327,14 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
       if (cancelled) return;
       setHealth(h);
       setProbed(true);
+      if (h || !API_BASE_URL) return;
+      // Fast probe missed: the free-tier API is probably cold-starting. Switch to Live once it answers.
+      setWaking(true);
+      wakeApi().then((woken) => {
+        if (cancelled) return;
+        setWaking(false);
+        if (woken) setHealth(woken);
+      });
     });
     return () => {
       cancelled = true;
@@ -379,7 +388,18 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
 
     setEntries((prev) => [{ id, question: q, scope: scopeLabel, askedAt, status: 'pending', engine: 'live' }, ...prev]);
     setQuestion('');
-    const res = await runAiChat(q, ticker);
+    if (apiLikelyAsleep()) {
+      patch(id, { note: 'Waking the live API (Render free tier cold start, up to ~60 s)…' });
+      await wakeApi();
+      patch(id, { note: undefined });
+    }
+    let res = await runAiChat(q, ticker);
+    if (!res.ok && (res.error === 'Request timed out' || res.error === 'Network error')) {
+      // One retry after waking: covers a service that fell asleep since the last probe.
+      patch(id, { note: 'Live API did not answer; waking it and retrying once…' });
+      const woken = await wakeApi();
+      if (woken?.ai_chat_ready) res = await runAiChat(q, ticker);
+    }
     if (res.ok) {
       const d = res.data;
       patch(id, {
@@ -389,6 +409,7 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
         latencyMs: d.latency_ms ?? res.roundTripMs,
         source: d.source,
         guard: { passed: d.guard_passed, checked: d.checked_numbers, rejected: d.rejected_numbers },
+        note: undefined,
       });
     } else {
       patch(id, offline(`Live engine unavailable (${res.error}); answered by grounded offline synthesis.`));
@@ -396,7 +417,13 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
   };
 
   const engineLabel =
-    engine === 'live' ? 'Engine: Live Gemini API' : engine === 'offline' ? 'Engine: Grounded Offline' : 'Engine: probing…';
+    engine === 'live'
+      ? 'Engine: Live Gemini API'
+      : engine === 'offline'
+        ? waking
+          ? 'Engine: Grounded Offline · waking live API…'
+          : 'Engine: Grounded Offline'
+        : 'Engine: probing…';
 
   return (
     <div className="view-container ai-view">
@@ -509,7 +536,7 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
                   <span className="ai-entry-q">{e.question}</span>
                 </header>
                 {e.status === 'pending' ? (
-                  <div className="ai-entry-body ai-pending mono">Querying /api/ai/chat…</div>
+                  <div className="ai-entry-body ai-pending mono">{e.note ?? 'Querying /api/ai/chat…'}</div>
                 ) : (
                   <>
                     <div className="ai-entry-body">{e.answer}</div>

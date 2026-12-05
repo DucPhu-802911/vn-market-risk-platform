@@ -62,6 +62,7 @@ def gemini_generate(
     temperature: float = 0.1,
     max_output_tokens: int = 1024,
     timeout: float = 30.0,
+    total_budget_s: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Call Gemini `generateContent`, walking the model fallback chain on retryable errors.
 
@@ -81,7 +82,15 @@ def gemini_generate(
     if system_instruction:
         body["systemInstruction"] = {"parts": [{"text": system_instruction}]}
 
+    deadline = time.perf_counter() + total_budget_s if total_budget_s else None
     for m in gemini_model_chain(model):
+        per_call = timeout
+        if deadline is not None:
+            remaining = deadline - time.perf_counter()
+            if remaining < 2.0:
+                result["error"] = (result.get("error") or "") + " | time budget exhausted"
+                break  # interactive callers (web chat) must answer before the browser gives up
+            per_call = min(timeout, remaining)
         result["model"] = m
         t0 = time.perf_counter()
         try:
@@ -89,7 +98,7 @@ def gemini_generate(
                 GEMINI_ENDPOINT.format(model=m),
                 headers={"x-goog-api-key": key, "Content-Type": "application/json"},
                 json=body,
-                timeout=timeout,
+                timeout=per_call,
             )
         except requests.RequestException as exc:
             result.update(status=None, error=f"{type(exc).__name__}", latency_ms=None)

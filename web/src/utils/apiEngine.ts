@@ -15,6 +15,10 @@ import { StressScenario } from '../types/market';
 export const API_BASE_URL: string = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '');
 
 export const HEALTH_TIMEOUT_MS = 1500;
+/** Render free web services sleep after ~15 min idle and need ~30-60 s to cold-start. */
+const WAKE_TIMEOUT_MS = 75000;
+/** After this long without a successful API response, assume the free-tier service may be asleep. */
+const STALE_AFTER_MS = 10 * 60 * 1000;
 const STRESS_TIMEOUT_MS = 10000;
 
 export interface ApiHealth {
@@ -65,6 +69,33 @@ async function sameOriginApiAvailable(timeoutMs: number): Promise<boolean> {
 }
 
 let healthProbe: Promise<ApiHealth | null> | null = null;
+let wakePromise: Promise<ApiHealth | null> | null = null;
+let lastApiOkAt = 0;
+
+function markApiOk(): void {
+  lastApiOkAt = Date.now();
+}
+
+/** True when an external API is configured but has not answered for a while (likely asleep). */
+export function apiLikelyAsleep(): boolean {
+  return Boolean(API_BASE_URL) && Date.now() - lastApiOkAt > STALE_AFTER_MS;
+}
+
+/**
+ * Wake a sleeping free-tier API: one long health request (deduplicated across callers). On success the
+ * memoized probe is replaced, so later `probeApiHealth()` calls see the live engine.
+ */
+export function wakeApi(): Promise<ApiHealth | null> {
+  if (!API_BASE_URL) return Promise.resolve(null);
+  if (!wakePromise) {
+    wakePromise = probeApiHealthUncached(WAKE_TIMEOUT_MS).then((h) => {
+      wakePromise = null;
+      if (h) healthProbe = Promise.resolve(h);
+      return h;
+    });
+  }
+  return wakePromise;
+}
 
 /** Forget a cached probe result (e.g. after the backend stopped answering stress requests). */
 export function resetApiHealthProbe(): void {
@@ -76,7 +107,14 @@ export function resetApiHealthProbe(): void {
  * Memoized per page load so revisiting STRS does not re-probe.
  */
 export function probeApiHealth(timeoutMs: number = HEALTH_TIMEOUT_MS): Promise<ApiHealth | null> {
-  if (!healthProbe) healthProbe = probeApiHealthUncached(timeoutMs);
+  if (!healthProbe) {
+    healthProbe = probeApiHealthUncached(timeoutMs).then((h) => {
+      // A fast probe that fails against a configured API usually means a cold start: keep waking it in
+      // the background so the next visit (or a view awaiting wakeApi()) gets the live engine.
+      if (!h && API_BASE_URL) void wakeApi();
+      return h;
+    });
+  }
   return healthProbe;
 }
 
@@ -90,6 +128,7 @@ async function probeApiHealthUncached(timeoutMs: number): Promise<ApiHealth | nu
   if (!body || body.status !== 'ok' || typeof body.accounts_loaded !== 'number' || body.accounts_loaded <= 0) {
     return null;
   }
+  markApiOk();
   return {
     status: body.status,
     as_of_date: body.as_of_date ?? null,
@@ -98,7 +137,8 @@ async function probeApiHealthUncached(timeoutMs: number): Promise<ApiHealth | nu
   };
 }
 
-const AI_CHAT_TIMEOUT_MS = 30000;
+// Server bounds its Gemini fallback chain to 30 s; leave headroom for the network round trip.
+const AI_CHAT_TIMEOUT_MS = 45000;
 
 export interface AiChatResponse {
   answer: string;
@@ -139,6 +179,7 @@ export async function runAiChat(question: string, ticker: string | null): Promis
       const detail = body && typeof body.detail === 'string' ? body.detail : `HTTP ${res.status}`;
       return { ok: false, error: detail };
     }
+    markApiOk();
     return {
       ok: true,
       roundTripMs: Math.round(performance.now() - t0),

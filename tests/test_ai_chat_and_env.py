@@ -102,6 +102,30 @@ def test_gemini_generate_stops_on_auth_error_and_masks_key(monkeypatch: pytest.M
     assert FAKE_KEY not in str(res)
 
 
+def test_gemini_generate_respects_total_time_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Interactive chat must not walk 3 models x 30 s: the fallback chain stops when the budget is spent."""
+    clock = {"t": 1000.0}
+    timeouts: List[float] = []
+
+    def fake_post(url: str, **kw: Any) -> _Resp:
+        timeouts.append(kw["timeout"])
+        clock["t"] += 14.0  # each overloaded model burns 14 s before answering 503
+        return _Resp(503, {"error": {"status": "UNAVAILABLE", "message": "overloaded"}})
+
+    monkeypatch.setattr(llm_summary.time, "perf_counter", lambda: clock["t"])
+    monkeypatch.setattr(llm_summary.requests, "post", fake_post)
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    res = llm_summary.gemini_generate("hi", api_key=FAKE_KEY, timeout=15.0, total_budget_s=30.0)
+    assert res["text"] is None
+    assert len(timeouts) == 3 and timeouts[0] == 15.0 and timeouts[2] == pytest.approx(2.0)
+    assert clock["t"] - 1000.0 <= 30.0 + 14.0  # never a full extra 15 s call beyond the budget
+
+
+def test_ai_chat_endpoint_bounds_gemini_time() -> None:
+    src = (REPO_ROOT / "api" / "main.py").read_text(encoding="utf-8")
+    assert "total_budget_s=30.0" in src
+
+
 def test_gemini_model_chain_respects_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GEMINI_MODEL", "gemini-custom")
     chain = llm_summary.gemini_model_chain()

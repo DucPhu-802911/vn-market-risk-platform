@@ -350,7 +350,10 @@ def ai_chat(req: ChatRequest) -> Dict[str, Any]:
     prompt = f"FACTS (JSON):\n{facts_json}\n\nQUESTION: {req.question.strip()}"
     # Thinking-capable fallback models count thought tokens against maxOutputTokens; 2048 leaves room for a
     # complete <= 6-sentence answer instead of a mid-sentence cut (the prompt itself bounds the visible length).
-    res = gemini_generate(prompt, system_instruction=_CHAT_SYSTEM, api_key=api_key, max_output_tokens=2048)
+    # Bounded: one model gets <= 15 s and the whole fallback chain <= 30 s, so the browser (45 s timeout)
+    # always receives an answer or a clean 502 instead of aborting.
+    res = gemini_generate(prompt, system_instruction=_CHAT_SYSTEM, api_key=api_key, max_output_tokens=2048,
+                          timeout=15.0, total_budget_s=30.0)
     if not res.get("text"):
         status = res.get("status")
         code = 429 if status == 429 else 502
