@@ -101,7 +101,7 @@ flowchart LR
     subgraph SERVE["Serving layer"]
         BUNDLE["dashboard_bundle.json 0.58 MB<br/>+ 100 lazy ticker files"]
         API["FastAPI<br/>/api/stress-test (5,000 accts)<br/>/api/ai/chat (guarded)"]
-        SUPA[("Supabase Postgres<br/>optional sync")]
+        SUPA[("Supabase Postgres<br/>daily sync (RLS on)")]
     end
 
     subgraph USERS["Consumers"]
@@ -139,7 +139,7 @@ Details: [`docs/architecture.md`](docs/architecture.md) · [`docs/data_contract.
 | **Medallion pipeline** | `databricks/`, `.github/workflows/` | `bronze.raw_ohlcv` → `silver.fact_ohlcv_daily` + `silver.dq_quarantine` (OHLC envelope, non-positive prices, band breaches flagged and kept) → `gold.margin_risk_daily`. The pandas core in `databricks/ohlcv_medallion.py` is shared by Spark, local runs and the tests, so Gold matches the web bundle exactly. |
 | **Koyfin-style financial workspace** | `web/` (React + Vite + TypeScript) | `react-grid-layout`, a `cmdk` `/` palette, `lightweight-charts` candlesticks and volume, and a `@tanstack/react-table` scorecard. Per-ticker history loads lazily from `data/tickers/{TICKER}.json`. Includes a Gemini-backed `AI` risk copilot with a numeric guard. |
 | **Serving & deployment** | `scripts/build_dashboard_data.py`, `api/main.py`, `render.yaml` | Static `dashboard_bundle.json` (0.58 MB, 0.09 MB gzip) and 100 per-ticker files, served from a Render static site. A FastAPI service exposes `/api/bundle`, `/api/stress-test`, `/api/health` and `/api/ai/chat`. |
-| **Power BI analyst kit** | `powerbi/` | Supabase Postgres M queries and point-in-time DAX measures. |
+| **Supabase + Power BI kit** | `supabase/schema.sql`, `databricks/sync_to_supabase.py`, `powerbi/` | The last Databricks task upserts the daily Gold scorecard and alerts into Supabase Postgres. Row Level Security keeps the public key out, and the secret key is stored in a Databricks secret scope. Power BI M queries and point-in-time DAX measures read those tables. |
 
 ---
 
@@ -231,7 +231,8 @@ The workspace host is never committed. It is read from `DATABRICKS_HOST` (local 
    ```powershell
    databricks bundle validate; databricks bundle deploy -t free_edition
    ```
-3. Set the GitHub secrets `DATABRICKS_HOST` and `DATABRICKS_TOKEN` and the variable `DATABRICKS_JOB_ID`. `daily_ingest.yml` then triggers the job **after** it commits the refreshed dataset, so Databricks reads exactly the data the website shows.
+3. Optional Supabase sync: run [`supabase/schema.sql`](supabase/schema.sql) in the Supabase SQL Editor. Then store the project URL and **secret** key in the Databricks secret scope `vnmarket`, under the keys `supabase_url` and `supabase_service_role_key`. Without them the sync task logs `SKIPPED`.
+4. Set the GitHub secrets `DATABRICKS_HOST` and `DATABRICKS_TOKEN` and the variable `DATABRICKS_JOB_ID`. `daily_ingest.yml` then triggers the job **after** it commits the refreshed dataset, so Databricks reads exactly the data the website shows.
 
 ### Daily auto-refresh loop (GitHub → Render → Databricks)
 `daily_ingest.yml` runs Mon–Fri at 16:15 ICT:
@@ -250,7 +251,8 @@ Render free web services sleep after about 15 idle minutes, and the next request
 |---|---|---|
 | GitHub Actions | `daily_ingest` (Mon–Fri 16:15 ICT), `morning_brief` (07:30), `keepalive` (every 10 min), CI | Unlimited minutes for public repositories |
 | Render | Static workspace (never sleeps) + FastAPI | ≈560 of the 750 free instance-hours per month. Free services are never billed; past the limit they are only suspended until the next month. |
-| Databricks Free Edition | One Serverless medallion run per trading day, triggered after the data commit | Keep-alive never touches Databricks |
+| Databricks Free Edition | One Serverless medallion run per trading day (bronze → silver → gold → Supabase sync), triggered after the data commit | Keep-alive never touches Databricks |
+| Supabase Free | Daily upsert of 100 scorecard rows + alerts (~30k rows/year, far below 500 MB) | The daily write also keeps the free project from pausing for inactivity |
 | Gemini API | Only when someone asks the `AI` copilot, or once for the morning brief | Health pings never call Gemini |
 
 `tests/test_keepalive_budget.py` enforces these limits:

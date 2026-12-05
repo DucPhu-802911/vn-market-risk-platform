@@ -48,8 +48,9 @@ risk_alerts / pipeline_runs"]
 (web/src/)"]
         BRF["Morning Brief (brief/)
 Jinja2 HTML + Numeric Guard"]
-        SB["Supabase PostgREST
-(Optional Sync)"]
+        SB["Supabase Postgres
+(daily upsert, RLS on)
+-> Power BI"]
     end
 
     CF --> CRAWL

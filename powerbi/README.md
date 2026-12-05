@@ -38,58 +38,14 @@ stress results come from the bundle JSON. Each query reads exactly **one** sourc
 Trend visuals, Expected Shortfall (needs ≥ 30 observations) and trailing floor-lock rates only
 become meaningful after enough daily syncs, or after you backfill historical `as_of_date`s.
 
-### Expected Supabase DDL
+### Supabase schema
 
-The sync uses PostgREST `Prefer: resolution=merge-duplicates`, which needs a primary key
-on each table. If you have not created the tables yet:
+Create the tables once with [`supabase/schema.sql`](../supabase/schema.sql). Open Supabase **SQL Editor → New query**, paste the file and **Run**. The script is idempotent, so re-running it only adds missing columns. It:
+- creates both tables, with primary keys so the PostgREST upsert can merge duplicates;
+- enables **Row Level Security** with no policies for `anon` / `authenticated`, so the public publishable key can neither read nor write;
+- grants `service_role` (the secret key used by the Databricks sync) `SELECT, INSERT, UPDATE` only, with no `DELETE`.
 
-```sql
-create table if not exists public.margin_risk_scorecard (
-  as_of_date             date        not null,
-  ticker                 text        not null,
-  company_name           text,
-  exchange               text,
-  sector                 text,
-  close                  numeric,
-  change_1d_pct          numeric,
-  change_5d_pct          numeric,
-  change_1m_pct          numeric,
-  vol_20d                numeric,
-  vol_60d                numeric,
-  beta_120d              numeric,
-  adtv_20d_bn_vnd        numeric,
-  amihud_20d             numeric,
-  days_to_liquidate      numeric,
-  max_drawdown_250d      numeric,
-  floor_streak           integer,
-  floor_days_60d         integer,
-  is_floor_close         boolean,
-  is_ceiling_close       boolean,
-  risk_score             numeric,
-  prev_risk_score_5d     numeric,
-  score_change_5d        numeric,
-  risk_tier              text,
-  prev_tier_5d           text,
-  suggested_margin_ratio numeric,
-  primary key (as_of_date, ticker)
-);
-
-create table if not exists public.margin_risk_alerts (
-  id           text primary key,
-  date         date not null,
-  ticker       text not null,
-  sector       text,
-  alert_type   text not null,   -- TIER_DOWNGRADE | FLOOR_STREAK | SCORE_SPIKE_5D | ...
-  severity     text not null,   -- CRITICAL | HIGH | MEDIUM | LOW
-  title        text,
-  value        numeric,
-  threshold    numeric,
-  metric_label text
-);
-
-create index if not exists ix_scorecard_ticker on public.margin_risk_scorecard (ticker, as_of_date);
-create index if not exists ix_alerts_date      on public.margin_risk_alerts (date, alert_type);
-```
+The sync key lives in the Databricks secret scope `vnmarket` (`supabase_url`, `supabase_service_role_key`). Locally it lives in the gitignored `.env` as `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY`. It is never committed: `scripts/secret_scan.py` blocks `sb_secret_` keys.
 
 ### Read-only role for Power BI (recommended)
 
@@ -100,9 +56,9 @@ that can only read the Gold tables:
 create role powerbi_reader with login password '<generate-a-strong-password>';
 grant usage on schema public to powerbi_reader;
 grant select on public.margin_risk_scorecard, public.margin_risk_alerts to powerbi_reader;
--- If Row Level Security is enabled on these tables, also add a SELECT policy for this role:
--- create policy powerbi_read on public.margin_risk_scorecard for select to powerbi_reader using (true);
--- create policy powerbi_read on public.margin_risk_alerts    for select to powerbi_reader using (true);
+-- RLS is enabled by supabase/schema.sql, so the role also needs SELECT policies:
+create policy powerbi_read on public.margin_risk_scorecard for select to powerbi_reader using (true);
+create policy powerbi_read on public.margin_risk_alerts    for select to powerbi_reader using (true);
 ```
 
 ---

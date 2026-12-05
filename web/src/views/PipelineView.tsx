@@ -102,7 +102,7 @@ export const PipelineView: React.FC<PipelineViewProps> = ({ bundle }) => {
               <Database size={12} /> 4. Serving Layer
             </div>
             <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
-              Static JSON bundle on Render · optional Supabase sync
+              Static JSON on Render · Supabase Postgres (Power BI)
             </div>
             <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
               As of {bundle.meta.as_of_date}
