@@ -76,6 +76,11 @@ alter table public.margin_risk_scorecard enable row level security;
 alter table public.margin_risk_alerts    enable row level security;
 revoke all on public.margin_risk_scorecard from anon, authenticated;
 revoke all on public.margin_risk_alerts    from anon, authenticated;
+-- Newer Supabase projects no longer auto-grant table privileges to the Data API roles, so the secret key
+-- (role service_role) needs explicit rights for the daily upsert. No DELETE: the sync never removes rows.
+grant usage on schema public to service_role;
+grant select, insert, update on public.margin_risk_scorecard to service_role;
+grant select, insert, update on public.margin_risk_alerts    to service_role;
 
 -- -----------------------------------------------------------------------------
 -- OPTIONAL (only when you connect Power BI): read-only login for the report.

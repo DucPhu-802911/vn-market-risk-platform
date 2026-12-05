@@ -343,6 +343,7 @@ def test_sync_columns_match_supabase_schema_and_bundle() -> None:
         declared = set(re.findall(r"^\s+([a-z_0-9]+)\s+(?:date|text|numeric|integer|boolean|timestamptz)", body, re.M))
         assert set(cols) <= declared, f"{table}: missing in schema.sql {set(cols) - declared}"
     assert "enable row level security" in sql
+    assert "grant select, insert, update on public.margin_risk_scorecard to service_role" in sql
     bundle = json.loads((REPO_ROOT / "web/public/data/dashboard_bundle.json").read_text(encoding="utf-8"))
     scalar_keys = {k for k, v in bundle["scorecard"][0].items() if not isinstance(v, (list, dict))}
     assert scalar_keys <= set(sync_to_supabase.SCORECARD_COLUMNS)
