@@ -1,0 +1,276 @@
+{
+  "n_questions": 31,
+  "modes": {
+    "bm25": {
+      "hit@1": 0.5161,
+      "hit@3": 0.6774,
+      "hit@5": 0.7097,
+      "mrr@10": 0.6081,
+      "p50_latency_ms": 0.8002
+    },
+    "vector": {
+      "hit@1": 0.871,
+      "hit@3": 1.0,
+      "hit@5": 1.0,
+      "mrr@10": 0.9301,
+      "p50_latency_ms": 2.9355
+    },
+    "hybrid": {
+      "hit@1": 0.6129,
+      "hit@3": 0.8387,
+      "hit@5": 0.871,
+      "mrr@10": 0.7299,
+      "p50_latency_ms": 2.8349
+    }
+  },
+  "per_question": [
+    {
+      "id": "q01",
+      "topic": "margin",
+      "question": "Giao dịch ký quỹ chứng khoán được định nghĩa như thế nào?",
+      "bm25": 8,
+      "vector": 1,
+      "hybrid": 2
+    },
+    {
+      "id": "q02",
+      "topic": "margin",
+      "question": "Công ty chứng khoán được cho vay ký quỹ tối đa bao nhiêu so với vốn chủ sở hữu?",
+      "bm25": 1,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q03",
+      "topic": "margin",
+      "question": "Những loại chứng khoán nào đủ điều kiện để mua bằng tiền vay ký quỹ?",
+      "bm25": null,
+      "vector": 2,
+      "hybrid": 9
+    },
+    {
+      "id": "q04",
+      "topic": "margin",
+      "question": "Tỷ lệ ký quỹ ban đầu tối thiểu mà nhà đầu tư phải đáp ứng là bao nhiêu?",
+      "bm25": 2,
+      "vector": 1,
+      "hybrid": 2
+    },
+    {
+      "id": "q05",
+      "topic": "margin",
+      "question": "Khi tỷ lệ ký quỹ của khách hàng giảm xuống dưới mức duy trì thì công ty chứng khoán phải làm gì?",
+      "bm25": 1,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q06",
+      "topic": "margin",
+      "question": "Nếu nhà đầu tư không nộp thêm tiền khi bị call margin, tài sản thế chấp bị xử lý ra sao?",
+      "bm25": 1,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q07",
+      "topic": "margin",
+      "question": "Hợp đồng mở tài khoản giao dịch ký quỹ cần có những nội dung bắt buộc nào?",
+      "bm25": 1,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q08",
+      "topic": "margin",
+      "question": "Nhà đầu tư nước ngoài có được phép giao dịch ký quỹ tại Việt Nam không?",
+      "bm25": 2,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q09",
+      "topic": "margin",
+      "question": "Một nhà đầu tư được mở bao nhiêu tài khoản ký quỹ tại mỗi công ty chứng khoán?",
+      "bm25": 3,
+      "vector": 3,
+      "hybrid": 3
+    },
+    {
+      "id": "q10",
+      "topic": "margin",
+      "question": "Thời hạn khoản vay ký quỹ, lãi suất và cách tính tiền lãi được quy định thế nào?",
+      "bm25": 1,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q11",
+      "topic": "margin",
+      "question": "Ai lựa chọn và công bố danh sách cổ phiếu được phép giao dịch ký quỹ?",
+      "bm25": 1,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q12",
+      "topic": "margin",
+      "question": "Công ty chứng khoán có nghĩa vụ báo cáo gì về hoạt động cho vay ký quỹ?",
+      "bm25": 1,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q13",
+      "topic": "price_band",
+      "question": "Biên độ dao động giá cổ phiếu trong ngày trên sàn HOSE là bao nhiêu?",
+      "bm25": 1,
+      "vector": 2,
+      "hybrid": 2
+    },
+    {
+      "id": "q14",
+      "topic": "price_band",
+      "question": "Cổ phiếu niêm yết trên Sở giao dịch Hà Nội được phép tăng giảm tối đa bao nhiêu phần trăm mỗi phiên?",
+      "bm25": null,
+      "vector": 1,
+      "hybrid": null
+    },
+    {
+      "id": "q15",
+      "topic": "price_band",
+      "question": "bien do gia ngay giao dich dau tien cua co phieu moi niem yet tren HOSE",
+      "bm25": 1,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q16",
+      "topic": "price_band",
+      "question": "Giá trần và giá sàn của một mã cổ phiếu được tính như thế nào?",
+      "bm25": 1,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q17",
+      "topic": "trading",
+      "question": "Giá tham chiếu của cổ phiếu được xác định ra sao?",
+      "bm25": 1,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q18",
+      "topic": "trading",
+      "question": "Các phiên giao dịch trong ngày tại HOSE diễn ra vào những khung giờ nào?",
+      "bm25": null,
+      "vector": 1,
+      "hybrid": 4
+    },
+    {
+      "id": "q19",
+      "topic": "trading",
+      "question": "Một lô chẵn cổ phiếu trên HOSE gồm bao nhiêu cổ phiếu và bước giá là bao nhiêu?",
+      "bm25": 2,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q20",
+      "topic": "trading",
+      "question": "Trên HOSE có những loại lệnh nào như ATO, ATC, LO, MP?",
+      "bm25": 1,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q21",
+      "topic": "trading",
+      "question": "Lệnh MTL, MOK, MAK được dùng trong phiên nào trên sàn HNX?",
+      "bm25": 1,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q22",
+      "topic": "trading",
+      "question": "Chu kỳ thanh toán giao dịch chứng khoán trên HNX là bao lâu?",
+      "bm25": null,
+      "vector": 1,
+      "hybrid": 3
+    },
+    {
+      "id": "q23",
+      "topic": "trading",
+      "question": "Giao dịch cổ phiếu lô lẻ tại HNX được quy định như thế nào?",
+      "bm25": 1,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q24",
+      "topic": "trading",
+      "question": "Cơ chế ngắt mạch thị trường chứng khoán là gì?",
+      "bm25": 1,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q25",
+      "topic": "trading",
+      "question": "Nhà đầu tư được mua và bán cùng một mã trong ngày (T+0) khi nào?",
+      "bm25": 4,
+      "vector": 2,
+      "hybrid": 3
+    },
+    {
+      "id": "q26",
+      "topic": "trading",
+      "question": "Short selling có bảo đảm được quy định ra sao ở Việt Nam?",
+      "bm25": null,
+      "vector": 1,
+      "hybrid": 2
+    },
+    {
+      "id": "q27",
+      "topic": "law",
+      "question": "Luật Chứng khoán 2019 nghiêm cấm những hành vi nào trong hoạt động chứng khoán?",
+      "bm25": 2,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q28",
+      "topic": "internal",
+      "question": "What bad-event label is used to validate the margin risk scorecard out of sample?",
+      "bm25": 1,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q29",
+      "topic": "internal",
+      "question": "Sáu yếu tố rủi ro dùng để tính điểm rủi ro ký quỹ là những yếu tố nào?",
+      "bm25": null,
+      "vector": 1,
+      "hybrid": 10
+    },
+    {
+      "id": "q30",
+      "topic": "internal",
+      "question": "ADTV 20 ngày được tính từ dữ liệu nào trong hệ thống?",
+      "bm25": 7,
+      "vector": 1,
+      "hybrid": 1
+    },
+    {
+      "id": "q31",
+      "topic": "internal",
+      "question": "Dòng dữ liệu OHLCV sai được đưa vào quarantine theo những quy tắc kiểm tra nào?",
+      "bm25": null,
+      "vector": 1,
+      "hybrid": 6
+    }
+  ]
+}

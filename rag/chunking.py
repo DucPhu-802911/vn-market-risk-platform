@@ -1,0 +1,253 @@
+"""Legal-structure-aware chunking with citation metadata.
+
+* Vietnamese legal texts: one chunk per `Điều N.`; long articles are split on clause boundaries
+  (`1.`, `2.` ...) and every part repeats the article header, so a retrieved chunk is self-contained.
+  A line counts as an article heading only when its number continues the sequence (N = previous + 1),
+  so in-text references such as "theo quy định tại Điều 9." never open a fake article.
+  A promulgating decision (Điều 1-3) followed by the regulation it issues ("QUY CHẾ ...", restarting at
+  Điều 1) becomes two parts, cited as "87/QĐ-UBCK, Quyết định, Điều 1" / "87/QĐ-UBCK, Quy chế, Điều 9".
+* Section-numbered summaries (HOSE/HNX trading rules): split on top-level `1.` / `2.` sections.
+* Markdown (internal docs): split on `#`/`##`/`###` headings.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+import re
+from typing import Dict, List, Optional, Sequence, Tuple
+
+MAX_CHARS = 1800      # ~480 tokens of Vietnamese (measured ~3.75 chars/token with Gemini)
+MIN_CHARS = 120       # fragments shorter than this are merged into the previous chunk
+
+_ARTICLE = re.compile(r"^\s*Điều\s+(\d+)([a-zđ]?)\s*\.\s*(.*)$")
+_CHAPTER = re.compile(r"^\s*(Chương\s+[IVXLCDM\d]+)\b[\s.:-]*(.*)$", re.IGNORECASE)
+_CLAUSE = re.compile(r"^\s*(\d{1,2})\.\s+\S")
+_SECTION = re.compile(r"^\s*(\d{1,2})\.\s+(\S.*)$")
+_MD_HEADING = re.compile(r"^(#{1,3})\s+(.*)$")
+_PART_TITLE = re.compile(r"^\s*(QUY CHẾ|QUY ĐỊNH|ĐIỀU LỆ|PHỤ LỤC)\b")
+
+Article = Tuple[int, str, str, str, List[str], int, str]  # no, suffix, title, chapter, body, part, part_label
+
+
+@dataclass
+class Chunk:
+    chunk_id: str
+    doc_id: str
+    text: str                 # text that is embedded / BM25-indexed (header + body)
+    citation: str             # human citation, e.g. "87/QĐ-UBCK, Quy chế, Điều 9, khoản 1–3"
+    article: Optional[str] = None
+    article_title: Optional[str] = None
+    clauses: Optional[str] = None
+    chapter: Optional[str] = None
+    section: Optional[str] = None
+
+    def to_dict(self) -> Dict[str, Optional[str]]:
+        return asdict(self)
+
+
+def _strip_source_header(text: str) -> str:
+    return "\n".join(l for l in text.splitlines() if not l.startswith("# Nguồn:") and not l.startswith("# Truy cập:"))
+
+
+def _split_articles(lines: Sequence[str]) -> Tuple[List[str], List[Article]]:
+    preamble: List[str] = []
+    articles: List[Article] = []
+    last_no = 0
+    chapter = pending_chapter = ""
+    part, part_label, pending_part = 0, "", ""
+    for line in lines:
+        m = _ARTICLE.match(line)
+        if m:
+            no = int(m.group(1))
+            restart = no == 1 and last_no >= 1 and bool(pending_part)
+            if restart:
+                if all(a[5] == 0 and not a[6] for a in articles):
+                    articles[:] = [a[:6] + ("Quyết định",) for a in articles]
+                part, part_label, pending_part = part + 1, pending_part, ""
+                chapter = pending_chapter = ""
+            if restart or no == last_no + 1 or (last_no == 0 and no == 1) or (m.group(2) and no == last_no):
+                last_no = no
+                chapter = pending_chapter or chapter
+                articles.append((no, m.group(2), m.group(3).strip(), chapter, [], part, part_label))
+                continue
+        # Keep the FIRST title after the last article ("QUY CHẾ ..."), not a later chapter title
+        # such as "QUY ĐỊNH CHUNG".
+        if articles and not pending_part and _PART_TITLE.match(line) and line.strip().upper() == line.strip():
+            pending_part = {"QUY CHẾ": "Quy chế", "QUY ĐỊNH": "Quy định", "ĐIỀU LỆ": "Điều lệ",
+                            "PHỤ LỤC": "Phụ lục"}[_PART_TITLE.match(line).group(1)]
+        cm = _CHAPTER.match(line)
+        if cm and len(line) < 160:
+            pending_chapter = " ".join(p for p in (cm.group(1).strip(), cm.group(2).strip()) if p)
+            continue
+        if articles:
+            articles[-1][4].append(line)
+        else:
+            preamble.append(line)
+    return preamble, articles
+
+
+def _group(parts: List[Tuple[str, str]], max_chars: int) -> List[Tuple[str, str]]:
+    """Greedy-pack (label, text) parts into blocks of at most max_chars; labels become a range."""
+    blocks: List[Tuple[List[str], List[str]]] = []
+    for label, text in parts:
+        if blocks and sum(len(t) for t in blocks[-1][1]) + len(text) <= max_chars:
+            blocks[-1][0].append(label)
+            blocks[-1][1].append(text)
+        else:
+            blocks.append(([label], [text]))
+    out: List[Tuple[str, str]] = []
+    for labels, texts in blocks:
+        first, last = labels[0], labels[-1]
+        # Clause numbers can restart inside an article (annexes, nested lists): only show a range when it
+        # actually increases, otherwise cite the first clause.
+        ascending = first.isdigit() and last.isdigit() and int(last) > int(first)
+        rng = f"{first}–{last}" if ascending else first
+        out.append((rng, "\n".join(texts)))
+    return out
+
+
+def _split_long(text: str, budget: int) -> List[str]:
+    out: List[str] = []
+    while len(text) > budget:
+        cut = max(text.rfind("\n", 0, budget), text.rfind("; ", 0, budget), text.rfind(". ", 0, budget))
+        cut = cut if cut > budget // 2 else budget
+        out.append(text[:cut].strip())
+        text = text[cut:].strip()
+    if text:
+        out.append(text)
+    return out
+
+
+def _clause_parts(body: List[str], budget: int) -> List[Tuple[str, str]]:
+    parts: List[Tuple[str, List[str]]] = []
+    for line in body:
+        m = _CLAUSE.match(line)
+        if m or not parts:
+            parts.append((m.group(1) if m else "0", [line]))
+        else:
+            parts[-1][1].append(line)
+    out: List[Tuple[str, str]] = []
+    for label, lines in parts:
+        for piece in _split_long("\n".join(lines).strip(), budget):
+            out.append((label, piece))
+    return out
+
+
+def _paragraphs(text: str) -> List[str]:
+    return [p.strip() for p in re.split(r"\n(?=\S)", text) if p.strip()]
+
+
+def _pack_text(text: str, budget: int) -> List[str]:
+    pieces: List[str] = []
+    for para in _paragraphs(text) or [text]:
+        pieces.extend(_split_long(para, budget))
+    return [b for _, b in _group([("", p) for p in pieces], budget)]
+
+
+def _unique_ids(chunks: List[Chunk]) -> List[Chunk]:
+    """Hard-split clauses share a label; suffix repeats so every chunk id is unique and stable."""
+    seen: Dict[str, int] = {}
+    for c in chunks:
+        n = seen.get(c.chunk_id, 0)
+        seen[c.chunk_id] = n + 1
+        if n:
+            c.chunk_id = f"{c.chunk_id}#{n + 1}"
+    return chunks
+
+
+def _merge_small(chunks: List[Chunk]) -> List[Chunk]:
+    merged: List[Chunk] = []
+    for c in chunks:
+        body = c.text.split("\n", 1)[-1]
+        if merged and len(body) < MIN_CHARS and merged[-1].doc_id == c.doc_id and merged[-1].article == c.article \
+                and merged[-1].section == c.section and len(merged[-1].text) + len(body) <= MAX_CHARS + MIN_CHARS:
+            merged[-1].text += "\n" + body
+            continue
+        merged.append(c)
+    return merged
+
+
+def _finish(chunks: List[Chunk]) -> List[Chunk]:
+    return _unique_ids(_merge_small(chunks))
+
+
+def chunk_legal(doc_id: str, doc_number: str, text: str, short_name: str) -> List[Chunk]:
+    lines = [l for l in _strip_source_header(text).splitlines() if l.strip()]
+    preamble, articles = _split_articles(lines)
+    chunks: List[Chunk] = []
+    pre = "\n".join(preamble).strip()
+    for i, block in enumerate(_pack_text(pre, MAX_CHARS) if pre else []):
+        chunks.append(Chunk(f"{doc_id}:preamble:{i}", doc_id, f"{short_name}\n{block}", f"{doc_number}, phần mở đầu"))
+    for no, suffix, title, chapter, body, part, part_label in articles:
+        art = f"Điều {no}{suffix}"
+        where = f"{part_label}, {art}" if part_label else art
+        key = f"p{part}:{art}" if part_label else art
+        header = f"{short_name} — {where}. {title}".strip()
+        body_text = "\n".join(body).strip()
+        if len(header) + len(body_text) + 1 <= MAX_CHARS:
+            chunks.append(Chunk(f"{doc_id}:{key}", doc_id, f"{header}\n{body_text}".strip(), f"{doc_number}, {where}",
+                                where, title, None, chapter or None))
+            continue
+        budget = MAX_CHARS - len(header) - 1
+        for rng, block in _group(_clause_parts(body, budget), budget):
+            # "0" is the article's lead-in text before clause 1; it is covered by the header context.
+            rng = "1" + rng[1:] if rng.startswith("0–") else rng
+            clause = None if rng == "0" else f"khoản {rng}"
+            cite = f"{doc_number}, {where}" + (f", {clause}" if clause else "")
+            chunks.append(Chunk(f"{doc_id}:{key}:{rng}", doc_id, f"{header}\n{block}", cite, where, title, clause,
+                                chapter or None))
+    return _finish(chunks)
+
+
+def chunk_sections(doc_id: str, doc_number: str, text: str, short_name: str) -> List[Chunk]:
+    """Top-level numbered sections (`1. Phương thức giao dịch`), packed under the size budget."""
+    lines = [l for l in _strip_source_header(text).splitlines() if l.strip()]
+    sections: List[Tuple[str, str, List[str]]] = []
+    expected = 1
+    for line in lines:
+        m = _SECTION.match(line)
+        if m and int(m.group(1)) == expected and len(m.group(2)) < 140:
+            sections.append((m.group(1), m.group(2).strip(), []))
+            expected += 1
+        elif sections:
+            sections[-1][2].append(line)
+        else:
+            sections.append(("0", "Mở đầu", [line]))
+    chunks: List[Chunk] = []
+    for no, title, body in sections:
+        header = f"{short_name} — Mục {no}. {title}"
+        for i, block in enumerate(_pack_text("\n".join(body), MAX_CHARS - len(header) - 1)):
+            chunks.append(Chunk(f"{doc_id}:muc{no}:{i}", doc_id, f"{header}\n{block}", f"{doc_number}, Mục {no} ({title})",
+                                section=f"Mục {no}. {title}"))
+    return _finish(chunks)
+
+
+def chunk_markdown(doc_id: str, title: str, text: str) -> List[Chunk]:
+    sections: List[Tuple[str, List[str]]] = []
+    for line in text.splitlines():
+        m = _MD_HEADING.match(line)
+        if m:
+            sections.append((m.group(2).strip(), []))
+        elif sections:
+            sections[-1][1].append(line)
+        elif line.strip():
+            sections.append((title, [line]))
+    chunks: List[Chunk] = []
+    for i, (heading, body) in enumerate(sections):
+        body_text = "\n".join(body).strip()
+        if not body_text:
+            continue
+        header = f"{title} — {heading}"
+        for j, block in enumerate(_pack_text(body_text, MAX_CHARS - len(header) - 1)):
+            chunks.append(Chunk(f"{doc_id}:s{i}:{j}", doc_id, f"{header}\n{block}", f"{title}, mục \"{heading}\"",
+                                section=heading))
+    return _finish(chunks)
+
+
+def chunk_document(doc: Dict[str, str], text: str) -> List[Chunk]:
+    """Pick the chunker from the document's structure."""
+    short = doc["doc_number"] if doc["doc_number"] not in ("—", "") else doc["title"]
+    if doc["kind"] == "internal":
+        return chunk_markdown(doc["doc_id"], doc["title"], text)
+    if sum(1 for line in text.splitlines() if _ARTICLE.match(line)) >= 3:
+        return chunk_legal(doc["doc_id"], doc["doc_number"], text, short)
+    return chunk_sections(doc["doc_id"], short, text, short)

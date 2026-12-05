@@ -1,0 +1,31 @@
+{"id": "q01", "topic": "margin", "question": "Giao dịch ký quỹ chứng khoán được định nghĩa như thế nào?", "relevant": ["tt120_2020:Điều 2", "qd87_2017_ubck:p1:Điều 2"]}
+{"id": "q02", "topic": "margin", "question": "Công ty chứng khoán được cho vay ký quỹ tối đa bao nhiêu so với vốn chủ sở hữu?", "relevant": ["qd87_2017_ubck:p1:Điều 9"]}
+{"id": "q03", "topic": "margin", "question": "Những loại chứng khoán nào đủ điều kiện để mua bằng tiền vay ký quỹ?", "relevant": ["qd87_2017_ubck:p1:Điều 3", "tt120_2020:Điều 9"]}
+{"id": "q04", "topic": "margin", "question": "Tỷ lệ ký quỹ ban đầu tối thiểu mà nhà đầu tư phải đáp ứng là bao nhiêu?", "relevant": ["qd87_2017_ubck:p1:Điều 5", "tt120_2020:Điều 9"]}
+{"id": "q05", "topic": "margin", "question": "Khi tỷ lệ ký quỹ của khách hàng giảm xuống dưới mức duy trì thì công ty chứng khoán phải làm gì?", "relevant": ["qd87_2017_ubck:p1:Điều 7", "qd87_2017_ubck:p1:Điều 8"]}
+{"id": "q06", "topic": "margin", "question": "Nếu nhà đầu tư không nộp thêm tiền khi bị call margin, tài sản thế chấp bị xử lý ra sao?", "relevant": ["qd87_2017_ubck:p1:Điều 8"]}
+{"id": "q07", "topic": "margin", "question": "Hợp đồng mở tài khoản giao dịch ký quỹ cần có những nội dung bắt buộc nào?", "relevant": ["qd87_2017_ubck:p1:Điều 12", "tt120_2020:Điều 9"]}
+{"id": "q08", "topic": "margin", "question": "Nhà đầu tư nước ngoài có được phép giao dịch ký quỹ tại Việt Nam không?", "relevant": ["tt120_2020:Điều 9"]}
+{"id": "q09", "topic": "margin", "question": "Một nhà đầu tư được mở bao nhiêu tài khoản ký quỹ tại mỗi công ty chứng khoán?", "relevant": ["tt120_2020:Điều 9"]}
+{"id": "q10", "topic": "margin", "question": "Thời hạn khoản vay ký quỹ, lãi suất và cách tính tiền lãi được quy định thế nào?", "relevant": ["qd87_2017_ubck:p1:Điều 11"]}
+{"id": "q11", "topic": "margin", "question": "Ai lựa chọn và công bố danh sách cổ phiếu được phép giao dịch ký quỹ?", "relevant": ["qd87_2017_ubck:p1:Điều 4"]}
+{"id": "q12", "topic": "margin", "question": "Công ty chứng khoán có nghĩa vụ báo cáo gì về hoạt động cho vay ký quỹ?", "relevant": ["qd87_2017_ubck:p1:Điều 14"]}
+{"id": "q13", "topic": "price_band", "question": "Biên độ dao động giá cổ phiếu trong ngày trên sàn HOSE là bao nhiêu?", "relevant": ["hose_quy_dinh_gd_2025:muc4", "qd352_2021_hose:p1:Điều 9", "tt120_2020:Điều 4"]}
+{"id": "q14", "topic": "price_band", "question": "Cổ phiếu niêm yết trên Sở giao dịch Hà Nội được phép tăng giảm tối đa bao nhiêu phần trăm mỗi phiên?", "relevant": ["hnx_quy_dinh_gd_2025:muc7", "tt120_2020:Điều 4"]}
+{"id": "q15", "topic": "price_band", "question": "bien do gia ngay giao dich dau tien cua co phieu moi niem yet tren HOSE", "relevant": ["hose_quy_dinh_gd_2025:muc4", "qd352_2021_hose:p1:Điều 9", "qd352_2021_hose:p1:Điều 11"]}
+{"id": "q16", "topic": "price_band", "question": "Giá trần và giá sàn của một mã cổ phiếu được tính như thế nào?", "relevant": ["qd352_2021_hose:p1:Điều 9", "hose_quy_dinh_gd_2025:muc5"]}
+{"id": "q17", "topic": "trading", "question": "Giá tham chiếu của cổ phiếu được xác định ra sao?", "relevant": ["qd352_2021_hose:p1:Điều 10", "hose_quy_dinh_gd_2025:muc5"]}
+{"id": "q18", "topic": "trading", "question": "Các phiên giao dịch trong ngày tại HOSE diễn ra vào những khung giờ nào?", "relevant": ["hose_quy_dinh_gd_2025:muc2", "qd352_2021_hose:p1:Điều 4"]}
+{"id": "q19", "topic": "trading", "question": "Một lô chẵn cổ phiếu trên HOSE gồm bao nhiêu cổ phiếu và bước giá là bao nhiêu?", "relevant": ["hose_quy_dinh_gd_2025:muc3", "qd352_2021_hose:p1:Điều 8"]}
+{"id": "q20", "topic": "trading", "question": "Trên HOSE có những loại lệnh nào như ATO, ATC, LO, MP?", "relevant": ["hose_quy_dinh_gd_2025:muc6", "qd352_2021_hose:p1:Điều 14"]}
+{"id": "q21", "topic": "trading", "question": "Lệnh MTL, MOK, MAK được dùng trong phiên nào trên sàn HNX?", "relevant": ["hnx_quy_dinh_gd_2025:muc2"]}
+{"id": "q22", "topic": "trading", "question": "Chu kỳ thanh toán giao dịch chứng khoán trên HNX là bao lâu?", "relevant": ["hnx_quy_dinh_gd_2025:muc9"]}
+{"id": "q23", "topic": "trading", "question": "Giao dịch cổ phiếu lô lẻ tại HNX được quy định như thế nào?", "relevant": ["hnx_quy_dinh_gd_2025:muc12"]}
+{"id": "q24", "topic": "trading", "question": "Cơ chế ngắt mạch thị trường chứng khoán là gì?", "relevant": ["tt120_2020:Điều 5"]}
+{"id": "q25", "topic": "trading", "question": "Nhà đầu tư được mua và bán cùng một mã trong ngày (T+0) khi nào?", "relevant": ["tt120_2020:Điều 10"]}
+{"id": "q26", "topic": "trading", "question": "Short selling có bảo đảm được quy định ra sao ở Việt Nam?", "relevant": ["tt120_2020:Điều 11"]}
+{"id": "q27", "topic": "law", "question": "Luật Chứng khoán 2019 nghiêm cấm những hành vi nào trong hoạt động chứng khoán?", "relevant": ["luat_ck_2019:Điều 12"]}
+{"id": "q28", "topic": "internal", "question": "What bad-event label is used to validate the margin risk scorecard out of sample?", "relevant": ["internal_validation_report:s1", "internal_brd:s3"]}
+{"id": "q29", "topic": "internal", "question": "Sáu yếu tố rủi ro dùng để tính điểm rủi ro ký quỹ là những yếu tố nào?", "relevant": ["internal_brd:s3", "internal_data_dictionary:s5"]}
+{"id": "q30", "topic": "internal", "question": "ADTV 20 ngày được tính từ dữ liệu nào trong hệ thống?", "relevant": ["internal_data_dictionary:s5", "internal_validation_report:s0", "internal_data_sources:s1"]}
+{"id": "q31", "topic": "internal", "question": "Dòng dữ liệu OHLCV sai được đưa vào quarantine theo những quy tắc kiểm tra nào?", "relevant": ["internal_data_sources:s4", "internal_data_dictionary:s3", "internal_validation_report:s6"]}
