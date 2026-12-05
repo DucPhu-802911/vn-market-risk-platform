@@ -7,7 +7,7 @@ Modes
     python scripts/secret_scan.py --staged        # staged blobs only (pre-commit hook)
     python scripts/secret_scan.py --paths a b ... # explicit files (unit tests / ad-hoc)
 
-Detects API keys / tokens (Databricks, Google/Gemini, GitHub, OpenAI/Anthropic, AWS), private keys,
+Detects API keys / tokens (Databricks, Google/Gemini incl. `AQ.` AI Studio / Vertex Express keys, GitHub, OpenAI/Anthropic, AWS), private keys,
 database URLs with embedded passwords, real Databricks workspace hosts / Open Sharing IDs, and
 forbidden sensitive filenames (`.env`, `*.pem`, `id_rsa`, `.databrickscfg`, ...).
 
@@ -35,6 +35,8 @@ MAX_BYTES = 10 * 1024 * 1024  # larger files are skipped (no tracked text file c
 RULES: Tuple[Tuple[str, str, str], ...] = (
     ("databricks-pat", "Databricks personal access token", r"dapi[0-9a-fA-F]{20,}"),
     ("google-api-key", "Google / Gemini API key", r"AIza[0-9A-Za-z_\-]{30,}"),
+    ("google-aq-key", "Google AI Studio / Vertex Express API key",
+     r"(?<![0-9A-Za-z_\-.])AQ\.[A-Za-z0-9_\-]{30,}"),
     ("github-token", "GitHub token", r"(?:gh[pousr]_[0-9A-Za-z_]{20,}|github_pat_[0-9A-Za-z_]{20,})"),
     ("sk-secret-key", "OpenAI / Anthropic / generic sk- secret key", r"(?<![0-9A-Za-z_\-])sk-(?:proj-|ant-)?[0-9A-Za-z_\-]{20,}"),
     ("aws-access-key", "AWS access key id", r"AKIA[0-9A-Z]{16}"),
@@ -71,7 +73,9 @@ class Finding:
 
 
 def mask(value: str) -> str:
-    """Never reveal a secret: keep at most a 4-char prefix."""
+    """Never reveal a secret: keep at most a 4-char prefix (only the public `AQ.` scheme for AQ keys)."""
+    if value.startswith("AQ."):
+        return "AQ.****"
     return (value[:4] if len(value) > 8 else "") + "****"
 
 

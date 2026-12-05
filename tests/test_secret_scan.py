@@ -26,6 +26,7 @@ def _j(*parts: str) -> str:
 FAKES: Dict[str, str] = {
     "databricks-pat": _j("da", "pi", "0123456789abcdef0123456789abcdef"),
     "google-api-key": _j("AI", "za", "Sy", "FAKEfakeFAKEfakeFAKEfake_-12345"),
+    "google-aq-key": _j("A", "Q", ".", "Ab8RN6", "FAKEfakeFAKEfake", "-_0123456789abcdefXYZ"),
     "github-token": _j("gh", "p_", "FAKEfakeFAKEfakeFAKEfake1234"),
     "sk-secret-key": _j("s", "k-", "proj-", "FAKEfakeFAKEfakeFAKEfake"),
     "aws-access-key": _j("AK", "IA", "ABCDEFGHIJKLMNOP"),
@@ -48,6 +49,25 @@ def test_detects_every_category(rule: str) -> None:
     findings = secret_scan.scan_text("cfg.py", text)
     assert [f.rule for f in findings] == [rule]
     assert findings[0].line == 2
+
+
+def test_aq_key_detected_and_masked_to_scheme_only(tmp_path: Path) -> None:
+    """Google AI Studio / Vertex Express `AQ.` keys: flagged in code, .env-style and URL contexts; masked as AQ.****."""
+    fake = FAKES["google-aq-key"]
+    for text in (f"GEMINI_API_KEY={fake}", f"key = '{fake}'", f"https://x.googleapis.com/v1/m?key={fake}&a=1"):
+        findings = secret_scan.scan_text("x", text)
+        assert [f.rule for f in findings] == ["google-aq-key"], text
+        assert findings[0].masked == "AQ.****"
+        assert fake[3:] not in str(findings[0]) and fake not in str(findings[0])
+    # too short / embedded in a longer identifier -> not a key
+    assert secret_scan.scan_text("x", _j("A", "Q", ".", "short_value_123")) == []
+    assert secret_scan.scan_text("x", _j("SEQ.", "A", "Q.", "x" * 40)) == []
+    # CLI output never shows anything past the public scheme prefix
+    f = tmp_path / "leak.py"
+    f.write_text(f"KEY = '{fake}'\n", encoding="utf-8")
+    res = _run_cli("--paths", str(f))
+    assert res.returncode == 1 and "[google-aq-key]" in res.stdout and "AQ.****" in res.stdout
+    assert fake[3:7] not in res.stdout
 
 
 def test_detects_github_fine_grained_pat() -> None:

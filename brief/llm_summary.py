@@ -1,11 +1,121 @@
-"""Anti-hallucination numeric grounding guard and guarded summary generator."""
+"""Anti-hallucination numeric grounding guard, Gemini REST client, and guarded summary generator."""
 from __future__ import annotations
 
 import os
 import re
-from typing import Any, Dict, Iterable, List, Set, Tuple
+import time
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 import requests
+
+# ---------------------------------------------------------------------------------------------
+# Gemini REST client (Google AI Studio, `generativelanguage.googleapis.com/v1beta`)
+#
+# Verified live 2026-12-05 with an AI Studio key (`AQ.` prefix): AI Studio v1beta + `x-goog-api-key`
+# header returns HTTP 200 for gemini-2.5-flash-lite / gemini-3.5-flash / gemini-flash-lite-latest.
+# `gemini-2.5-flash` and `gemini-2.0-flash` return 404 (retired for new users); Vertex Express
+# (`aiplatform.googleapis.com`) returns 403 unless the Vertex API is enabled on the key's project.
+# ---------------------------------------------------------------------------------------------
+GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash-lite"
+FALLBACK_GEMINI_MODELS: Tuple[str, ...] = ("gemini-3.5-flash", "gemini-flash-lite-latest")
+# Statuses where another model may succeed (retired model / per-model quota / transient server error).
+_RETRYABLE_STATUS = {404, 429, 500, 502, 503, 504}
+
+
+def _ensure_local_env() -> None:
+    """Pick up `GEMINI_API_KEY` / `GEMINI_MODEL` from the gitignored repo `.env` (no-op if absent)."""
+    try:
+        from local_env import load_local_env
+    except ImportError:
+        return
+    load_local_env()
+
+
+def get_gemini_api_key() -> str:
+    _ensure_local_env()
+    return os.getenv("GEMINI_API_KEY", "").strip()
+
+
+def gemini_model_chain(preferred: Optional[str] = None) -> List[str]:
+    """Preferred model (arg > `GEMINI_MODEL` env > default) followed by de-duplicated fallbacks."""
+    first = (preferred or os.getenv("GEMINI_MODEL", "") or DEFAULT_GEMINI_MODEL).strip()
+    chain: List[str] = []
+    for m in (first, DEFAULT_GEMINI_MODEL, *FALLBACK_GEMINI_MODELS):
+        if m and m not in chain:
+            chain.append(m)
+    return chain
+
+
+def _extract_candidate_text(payload: Dict[str, Any]) -> str:
+    """Join the visible text parts of the first candidate (skips `thought` parts of thinking models)."""
+    parts = payload.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+    return "".join(p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought")).strip()
+
+
+def gemini_generate(
+    prompt: str,
+    *,
+    system_instruction: Optional[str] = None,
+    api_key: Optional[str] = None,
+    model: Optional[str] = None,
+    temperature: float = 0.1,
+    max_output_tokens: int = 1024,
+    timeout: float = 30.0,
+) -> Dict[str, Any]:
+    """Call Gemini `generateContent`, walking the model fallback chain on retryable errors.
+
+    The key is sent ONLY in the `x-goog-api-key` header (never in the URL, logs, or the return value).
+    Returns ``{"text", "model", "status", "latency_ms", "error"}``; ``text`` is None on failure.
+    """
+    key = (api_key if api_key is not None else get_gemini_api_key()).strip()
+    result: Dict[str, Any] = {"text": None, "model": None, "status": None, "latency_ms": None, "error": None}
+    if not key:
+        result["error"] = "GEMINI_API_KEY not configured"
+        return result
+
+    body: Dict[str, Any] = {
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": temperature, "maxOutputTokens": max_output_tokens},
+    }
+    if system_instruction:
+        body["systemInstruction"] = {"parts": [{"text": system_instruction}]}
+
+    for m in gemini_model_chain(model):
+        result["model"] = m
+        t0 = time.perf_counter()
+        try:
+            resp = requests.post(
+                GEMINI_ENDPOINT.format(model=m),
+                headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+                json=body,
+                timeout=timeout,
+            )
+        except requests.RequestException as exc:
+            result.update(status=None, error=f"{type(exc).__name__}", latency_ms=None)
+            continue
+        result["latency_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
+        result["status"] = resp.status_code
+        if resp.status_code == 200:
+            try:
+                text = _extract_candidate_text(resp.json())
+            except (ValueError, KeyError, IndexError, AttributeError, TypeError):
+                text = ""
+            if text:
+                result.update(text=text, error=None)
+            else:
+                # Safety-blocked / empty candidate: deterministic callers fall back, don't burn more quota.
+                result["error"] = "empty or blocked candidate"
+            return result
+        try:
+            err = resp.json().get("error", {})
+            msg = f"{err.get('status', '')} {str(err.get('message', ''))[:160]}".strip()
+        except (ValueError, AttributeError):
+            msg = f"HTTP {resp.status_code}"
+        result["error"] = msg.replace(key, "****")
+        if resp.status_code not in _RETRYABLE_STATUS:
+            return result  # 400/401/403: key or request problem — another model won't help
+    return result
 
 # Matches standalone numbers such as 225.40, -0.82, 11, 1,234.56 (including unit suffixes like 189.35B, 4.00%, 3.2x)
 # while excluding alphanumeric identifiers like L14, DP3, HNX30, 52W, 20D.
@@ -168,50 +278,44 @@ def generate_guarded_summary(
     falls back cleanly to the deterministic grounded template.
     """
     allowed_numbers = _collect_allowed_numbers(brief_data)
-    candidate_text: str | None = None
+    llm_meta: Dict[str, Any] = {"source": "deterministic_template", "model": None, "llm_rejected_numbers": []}
 
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    api_key = get_gemini_api_key() if use_llm else ""
     if use_llm and api_key:
-        prompt = (
-            "Write a strict 3-sentence institutional Vietnam equity market brief using ONLY the exact numbers below. "
-            "Do not invent or round any number differently.\n"
-            f"Data: {brief_data.get('indices_summary')}, Breadth: {brief_data.get('breadth')}, "
-            f"Top sectors: {brief_data.get('top_sectors')}, Bottom sectors: {brief_data.get('bottom_sectors')}, "
-            f"Top turnover: {brief_data.get('top_turnover')}, Alert count: {len(brief_data.get('risk_alerts', []))}."
+        system = (
+            "You are a sell-side equity strategist writing the 07:30 ICT morning brief for a Vietnamese broker. "
+            "Numeric discipline is mandatory: every number you write must appear verbatim in the DATA block. "
+            "Never compute differences, ratios, sums or averages; never round differently; never write dates, "
+            "years, list numbering or numbers that are not in DATA. Ticker codes may be used as-is."
         )
-        try:
-            # gemini-1.5-* models are retired; model is configurable via GEMINI_MODEL.
-            model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-            # Key goes in a header, not the query string, so it never lands in request/proxy logs.
-            resp = requests.post(
-                url,
-                headers={"x-goog-api-key": api_key},
-                json={"contents": [{"parts": [{"text": prompt}]}]},
-                timeout=12,
-            )
-            if resp.status_code == 200:
-                payload = resp.json()
-                candidate_text = (
-                    payload.get("candidates", [{}])[0]
-                    .get("content", {})
-                    .get("parts", [{}])[0]
-                    .get("text", "")
-                    .strip()
-                )
-        except (requests.RequestException, ValueError, KeyError, IndexError, AttributeError, TypeError):
-            # Network failure or malformed/blocked response (e.g. `candidates: []`) -> deterministic fallback.
-            candidate_text = None
-
-    if candidate_text:
-        passed, checked, rejected = verify_numeric_grounding(candidate_text, allowed_numbers)
-        if passed:
-            return {
-                "text": candidate_text,
-                "guard_passed": True,
-                "checked_numbers": checked,
-                "rejected_numbers": rejected,
-            }
+        prompt = (
+            "Write exactly 3 sentences of plain prose (no markdown, no bullet points) summarising the session: "
+            "(1) index move and breadth, (2) sector leadership vs laggards, (3) turnover concentration and the "
+            "number of margin risk alerts.\n"
+            f"DATA\nIndices: {brief_data.get('indices_summary')}\nBreadth: {brief_data.get('breadth')}\n"
+            f"Top sectors: {brief_data.get('top_sectors')}\nBottom sectors: {brief_data.get('bottom_sectors')}\n"
+            f"Top turnover: {brief_data.get('top_turnover')}\n"
+            f"Alert count: {len(brief_data.get('risk_alerts', []))}"
+        )
+        res = gemini_generate(prompt, system_instruction=system, api_key=api_key, max_output_tokens=400)
+        llm_meta["model"] = res.get("model")
+        candidate_text = res.get("text")
+        if candidate_text:
+            passed, checked, rejected = verify_numeric_grounding(candidate_text, allowed_numbers)
+            if passed:
+                return {
+                    "text": candidate_text,
+                    "guard_passed": True,
+                    "checked_numbers": checked,
+                    "rejected_numbers": rejected,
+                    "source": "gemini",
+                    "model": res.get("model"),
+                    "llm_rejected_numbers": [],
+                }
+            # Hallucinated number(s) -> discard the LLM text entirely, record why.
+            llm_meta.update(source="deterministic_fallback_guard_rejected", llm_rejected_numbers=rejected)
+        else:
+            llm_meta["source"] = "deterministic_fallback_llm_unavailable"
 
     fallback_text = _build_deterministic_summary(brief_data)
     passed, checked, rejected = verify_numeric_grounding(fallback_text, allowed_numbers)
@@ -220,4 +324,5 @@ def generate_guarded_summary(
         "guard_passed": passed,
         "checked_numbers": checked,
         "rejected_numbers": rejected,
+        **llm_meta,
     }

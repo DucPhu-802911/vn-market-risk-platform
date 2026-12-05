@@ -24,51 +24,30 @@ st.set_page_config(
     layout="wide"
 )
 
-# --- CẤU HÌNH AI (CHẨN ĐOÁN LỖI) ---
-import requests
+# --- CẤU HÌNH AI ---
 import json
 import hashlib
 import os
 import streamlit as st
 
-# ⚠️ Dán Key MỚI của bạn vào đây
-GEMINI_API_KEY = None 
+# Key chỉ đọc từ biến môi trường hoặc file .env cục bộ (gitignored) — KHÔNG BAO GIỜ hardcode trong mã nguồn.
+try:
+    from local_env import load_local_env
+    load_local_env()
+except ImportError:
+    pass
+from brief.llm_summary import gemini_generate
+
+GEMINI_API_KEY = None  # gán trong main() từ session_state (ô nhập liệu) hoặc GEMINI_API_KEY env/.env
 
 # Cache directory
 CACHE_DIR = os.path.join("output_reports", "ai_cache")
 try: os.makedirs(CACHE_DIR, exist_ok=True)
 except: CACHE_DIR = None
 
-# Biến toàn cục lưu tên model
-if 'valid_model_name' not in st.session_state:
-    st.session_state.valid_model_name = None
-
-def find_working_model():
-    """Hỏi Google danh sách model (Timeout tăng lên 10s)"""
-    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}"
-    try:
-        response = requests.get(url, timeout=10) # <--- Tăng lên 10s
-        if response.status_code != 200: return None
-        
-        data = response.json()
-        valid_models = [
-            m['name'] for m in data.get('models', []) 
-            if 'generateContent' in m.get('supportedGenerationMethods', [])
-        ]
-        
-        if not valid_models: return None
-
-        # Ưu tiên Flash -> Pro
-        for m in valid_models:
-            if 'flash' in m and '1.5' in m: return m
-        for m in valid_models:
-            if 'gemini-pro' in m: return m
-            
-        return valid_models[0]
-    except:
-        return None
 
 def get_ai_insight_auto(prompt, force_refresh: bool = False):
+    """Gọi Gemini qua client dùng chung (header `x-goog-api-key`, tự fallback model đã ngừng hỗ trợ)."""
     if not GEMINI_API_KEY: return "⚠️ Chưa nhập API Key."
 
     # 1. Cache
@@ -81,51 +60,24 @@ def get_ai_insight_auto(prompt, force_refresh: bool = False):
                 with open(cache_file, 'r', encoding='utf-8') as f:
                     j = json.load(f)
                     return j.get('response', '') + f"\n\n(⚡ Cache - {j.get('model', 'Unknown')})"
-        except: pass
+        except Exception: pass
 
-    # 2. Tìm Model (Nếu chưa có)
-    if not st.session_state.valid_model_name:
-        found_name = find_working_model()
-        if found_name:
-            st.session_state.valid_model_name = found_name
-        else:
-            st.session_state.valid_model_name = "models/gemini-1.5-flash" # Fallback cứng
-
-    model_to_use = st.session_state.valid_model_name
-
-    # 3. Gọi API (Timeout tăng lên 60s)
-    url = f"https://generativelanguage.googleapis.com/v1beta/{model_to_use}:generateContent?key={GEMINI_API_KEY}"
-    headers = {'Content-Type': 'application/json'}
-    payload = {"contents": [{"parts": [{"text": prompt}]}]}
-
-    try:
-        # --- THAY ĐỔI QUAN TRỌNG Ở ĐÂY: timeout=60 ---
-        response = requests.post(url, headers=headers, json=payload, timeout=120)
-        
-        if response.status_code == 200:
-            result = response.json()
+    # 2. Gọi API (model: GEMINI_MODEL env -> mặc định đã kiểm chứng -> fallback)
+    res = gemini_generate(prompt, api_key=GEMINI_API_KEY, temperature=0.3, max_output_tokens=2048, timeout=120)
+    if res.get("text"):
+        if cache_file:
             try:
-                text = result['candidates'][0]['content']['parts'][0]['text']
-                if cache_file:
-                    with open(cache_file, 'w', encoding='utf-8') as f:
-                        json.dump({'response': text, 'model': model_to_use}, f, ensure_ascii=False)
-                return text
-            except:
-                return "⚠️ AI không trả lời nội dung (Lỗi format)."
-        
-        elif response.status_code == 429:
-            return "⚠️ Google đang quá tải (Rate Limit). Vui lòng đợi 1 phút."
-        elif response.status_code == 404:
-            # Nếu model dò tìm được mà vẫn lỗi, thử fallback về pro cũ
-            if "pro" not in model_to_use:
-                 st.session_state.valid_model_name = "models/gemini-pro"
-                 return "⚠️ Lỗi model 404. Đang thử chuyển sang model cũ hơn, vui lòng bấm lại lần nữa."
-            return f"❌ Lỗi 404 Model '{model_to_use}'."
-        else:
-            return f"Lỗi API {response.status_code}: {response.text}"
-
-    except Exception as e:
-        return f"Lỗi kết nối/Timeout: {e}"
+                with open(cache_file, 'w', encoding='utf-8') as f:
+                    json.dump({'response': res["text"], 'model': res.get("model")}, f, ensure_ascii=False)
+            except OSError:
+                pass
+        return res["text"]
+    status = res.get("status")
+    if status == 429:
+        return "⚠️ Google đang quá tải (Rate Limit). Vui lòng đợi 1 phút."
+    if status in (401, 403):
+        return f"❌ API Key bị từ chối ({status}). Kiểm tra lại key Google AI Studio."
+    return f"Lỗi API {status or 'kết nối/Timeout'}: {res.get('error')}"
 
 # --- HÀM TẢI DỮ LIỆU ---
 def get_data_safe():
