@@ -39,6 +39,7 @@ RULES: Tuple[Tuple[str, str, str], ...] = (
      r"(?<![0-9A-Za-z_\-.])AQ\.[A-Za-z0-9_\-]{30,}"),
     ("github-token", "GitHub token", r"(?:gh[pousr]_[0-9A-Za-z_]{20,}|github_pat_[0-9A-Za-z_]{20,})"),
     ("sk-secret-key", "OpenAI / Anthropic / generic sk- secret key", r"(?<![0-9A-Za-z_\-])sk-(?:proj-|ant-)?[0-9A-Za-z_\-]{20,}"),
+    ("supabase-secret-key", "Supabase secret / service_role key", r"sb_secret_[0-9A-Za-z_\-]{20,}"),
     ("aws-access-key", "AWS access key id", r"AKIA[0-9A-Z]{16}"),
     ("private-key", "PEM private key block", r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----"),
     ("db-url-password", "Database URL with embedded password", r"postgres(?:ql)?://[^:\s/]+:[^@\s<>{}$]+@"),

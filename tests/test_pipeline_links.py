@@ -325,9 +325,34 @@ def test_sync_payload_is_json_safe() -> None:
         "alerts": [{"ticker": "BVS", "value": float("inf")}],
     }
     as_of, rows, alerts = sync_to_supabase.build_sync_payload(payload)
-    assert rows == [{"as_of_date": "2025-11-21", "ticker": "BVS", "beta_120d": None}]
-    assert alerts == [{"ticker": "BVS", "value": None}]
+    assert list(rows[0]) == list(sync_to_supabase.SCORECARD_COLUMNS)  # uniform keys (PostgREST PGRST102)
+    assert rows[0]["as_of_date"] == "2025-11-21" and rows[0]["ticker"] == "BVS" and rows[0]["beta_120d"] is None
+    assert "reasons" not in rows[0] and "pct_ranks" not in rows[0]
+    assert list(alerts[0]) == list(sync_to_supabase.ALERT_COLUMNS) and alerts[0]["value"] is None
     json.dumps(rows, allow_nan=False)
+
+
+def test_sync_columns_match_supabase_schema_and_bundle() -> None:
+    """Every synced column exists in supabase/schema.sql, and every scalar bundle field is synced."""
+    import re
+
+    sql = sync_to_supabase.SCHEMA_SQL.read_text(encoding="utf-8")
+    for table, cols in (("margin_risk_scorecard", sync_to_supabase.SCORECARD_COLUMNS),
+                        ("margin_risk_alerts", sync_to_supabase.ALERT_COLUMNS)):
+        body = sql.split(f"create table if not exists public.{table} (")[1].split(");")[0]
+        declared = set(re.findall(r"^\s+([a-z_0-9]+)\s+(?:date|text|numeric|integer|boolean|timestamptz)", body, re.M))
+        assert set(cols) <= declared, f"{table}: missing in schema.sql {set(cols) - declared}"
+    assert "enable row level security" in sql
+    bundle = json.loads((REPO_ROOT / "web/public/data/dashboard_bundle.json").read_text(encoding="utf-8"))
+    scalar_keys = {k for k, v in bundle["scorecard"][0].items() if not isinstance(v, (list, dict))}
+    assert scalar_keys <= set(sync_to_supabase.SCORECARD_COLUMNS)
+
+
+def test_sync_headers_handle_new_and_legacy_keys() -> None:
+    new = sync_to_supabase.supabase_headers("sb_secret_example")
+    assert new["apikey"] == "sb_secret_example" and "Authorization" not in new
+    legacy = sync_to_supabase.supabase_headers("eyJhbGciOi.legacy.jwt")
+    assert legacy["Authorization"] == "Bearer eyJhbGciOi.legacy.jwt"
 
 
 # ---------------------------------------------------------------------------
