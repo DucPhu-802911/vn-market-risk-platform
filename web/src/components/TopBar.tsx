@@ -36,6 +36,7 @@ const FN_TITLES: Record<FunctionCode, string> = {
   VAL: 'Walk-Forward Validation',
   PIPE: 'Pipeline Health',
   SEC: 'Security Analysis',
+  AI: 'AI Risk Analyst',
 };
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -151,6 +152,16 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
           </>
         )}
+
+        <button
+          type="button"
+          className={`shell-icon-btn ${activeFn === 'AI' ? 'active' : ''}`}
+          onClick={() => onNavigateFn('AI')}
+          title="AI Risk Analyst [AI]"
+          aria-label="Open AI Risk Analyst"
+        >
+          <span className="mono" style={{ fontSize: 10.5, fontWeight: 700 }}>[AI]</span>
+        </button>
 
         <button
           type="button"

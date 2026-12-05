@@ -18,6 +18,7 @@ import { BriefView } from './views/BriefView';
 import { ValidationView } from './views/ValidationView';
 import { PipelineView } from './views/PipelineView';
 import { SecurityView } from './views/SecurityView';
+import { AiAnalystView } from './views/AiAnalystView';
 
 const THEME_STORAGE_KEY = 'vn_risk_theme_v1';
 
@@ -259,6 +260,8 @@ export const App: React.FC = () => {
           {activeFn === 'VAL' && <ValidationView bundle={bundle} theme={theme} />}
 
           {activeFn === 'PIPE' && <PipelineView bundle={bundle} />}
+
+          {activeFn === 'AI' && <AiAnalystView bundle={bundle} onSelectTicker={handleSelectTicker} />}
 
           {activeFn === 'SEC' && (
             <SecurityView

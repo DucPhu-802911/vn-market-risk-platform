@@ -21,6 +21,8 @@ export interface ApiHealth {
   status: string;
   as_of_date: string | null;
   accounts_loaded: number;
+  /** `true` when the server has GEMINI_API_KEY configured (POST /api/ai/chat available). */
+  ai_chat_ready: boolean;
 }
 
 export interface ServerStressParams {
@@ -92,7 +94,73 @@ async function probeApiHealthUncached(timeoutMs: number): Promise<ApiHealth | nu
     status: body.status,
     as_of_date: body.as_of_date ?? null,
     accounts_loaded: body.accounts_loaded,
+    ai_chat_ready: body.ai_chat_ready === true,
   };
+}
+
+const AI_CHAT_TIMEOUT_MS = 30000;
+
+export interface AiChatResponse {
+  answer: string;
+  source: string;
+  model: string | null;
+  latency_ms: number | null;
+  ticker: string | null;
+  as_of_date: string | null;
+  data_mode: string | null;
+  guard_passed: boolean;
+  checked_numbers: string[];
+  rejected_numbers: string[];
+}
+
+export type AiChatResult =
+  | { ok: true; data: AiChatResponse; roundTripMs: number }
+  | { ok: false; error: string };
+
+/**
+ * POST /api/ai/chat (grounded Gemini Q&A). Only called after `probeApiHealth()` reported
+ * `ai_chat_ready`, so static hosts never issue this request. Errors are returned, never thrown or logged.
+ */
+export async function runAiChat(question: string, ticker: string | null): Promise<AiChatResult> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), AI_CHAT_TIMEOUT_MS);
+  const t0 = performance.now();
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/ai/chat`, {
+      method: 'POST',
+      cache: 'no-store',
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(ticker ? { question, ticker } : { question }),
+    });
+    const isJson = (res.headers.get('content-type') ?? '').includes('application/json');
+    const body = isJson ? ((await res.json()) as Partial<AiChatResponse> & { detail?: unknown }) : null;
+    if (!res.ok || !body || typeof body.answer !== 'string') {
+      const detail = body && typeof body.detail === 'string' ? body.detail : `HTTP ${res.status}`;
+      return { ok: false, error: detail };
+    }
+    return {
+      ok: true,
+      roundTripMs: Math.round(performance.now() - t0),
+      data: {
+        answer: body.answer,
+        source: body.source ?? 'gemini',
+        model: body.model ?? null,
+        latency_ms: typeof body.latency_ms === 'number' ? body.latency_ms : null,
+        ticker: body.ticker ?? null,
+        as_of_date: body.as_of_date ?? null,
+        data_mode: body.data_mode ?? null,
+        guard_passed: body.guard_passed === true,
+        checked_numbers: Array.isArray(body.checked_numbers) ? body.checked_numbers : [],
+        rejected_numbers: Array.isArray(body.rejected_numbers) ? body.rejected_numbers : [],
+      },
+    };
+  } catch (err) {
+    const aborted = err instanceof DOMException && err.name === 'AbortError';
+    return { ok: false, error: aborted ? 'Request timed out' : 'Network error' };
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 /** POST /api/stress-test over the full server-side book. Returns `null` on any failure. */

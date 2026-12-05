@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   RotateCcw,
   ShieldCheck,
+  Sparkle,
   Table2,
 } from 'lucide-react';
 import {
@@ -41,6 +42,7 @@ const NAV_ITEMS: { code: FunctionCode; label: string; icon: React.ReactNode }[] 
   { code: 'BRF', label: 'Morning Brief', icon: <FileText size={14} /> },
   { code: 'VAL', label: 'Validation', icon: <ShieldCheck size={14} /> },
   { code: 'PIPE', label: 'Pipeline Health', icon: <Cpu size={14} /> },
+  { code: 'AI', label: 'AI Risk Analyst', icon: <Sparkle size={14} /> },
 ];
 
 const PRESETS: { id: WorkspacePreset; label: string }[] = [

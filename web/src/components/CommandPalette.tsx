@@ -38,6 +38,7 @@ const FUNCTIONS: { code: FunctionCode; title: string; desc: string }[] = [
   { code: 'VAL', title: 'Walk-Forward Validation', desc: 'Out-of-sample Precision@K, Lift & baseline comparison' },
   { code: 'PIPE', title: 'Pipeline Health & DQ', desc: 'Medallion runs & data quality quarantine log' },
   { code: 'SEC', title: 'Security Analysis', desc: '6-factor breakdown, price/drawdown & peer metrics' },
+  { code: 'AI', title: 'AI Risk Analyst', desc: 'Grounded Gemini risk Q&A with numeric guard (offline synthesis on static hosts)' },
 ];
 
 const FN_CODES = new Set<string>(FUNCTIONS.map((f) => f.code));

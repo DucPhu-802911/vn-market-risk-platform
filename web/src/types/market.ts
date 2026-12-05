@@ -1,4 +1,4 @@
-export type FunctionCode = 'RISK' | 'SCR' | 'ALRT' | 'STRS' | 'BRF' | 'VAL' | 'PIPE' | 'SEC';
+export type FunctionCode = 'RISK' | 'SCR' | 'ALRT' | 'STRS' | 'BRF' | 'VAL' | 'PIPE' | 'SEC' | 'AI';
 export type ThemeMode = 'classic' | 'dark';
 export type RiskTier = 'A' | 'B' | 'C' | 'D' | 'E';
 export type AlertSeverity = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';

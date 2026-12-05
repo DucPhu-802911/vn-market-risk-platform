@@ -68,3 +68,9 @@ services:
         sync: false
       - key: DATABRICKS_OPENSHARING_ID
         sync: false
+      # [AI] Risk Copilot -> POST /api/ai/chat (grounded Gemini answers + numeric guard).
+      # Secret: paste the key in Render Dashboard -> vn-market-risk-api -> Environment (never committed).
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash-lite

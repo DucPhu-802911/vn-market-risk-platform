@@ -114,6 +114,8 @@ def health() -> Dict[str, Any]:
             "data_mode": bundle.get("meta", {}).get("data_mode"),
             "accounts_loaded": len(_load_full_loan_book()),
             "spa_ready": (WEB_DIST_DIR / "index.html").exists(),
+            # [AI] view: POST /api/ai/chat is only offered when a key is configured (boolean only, never the key).
+            "ai_chat_ready": bool(get_gemini_api_key()),
         }
     except Exception as exc:  # noqa: BLE001 — missing/corrupt bundle must not crash the probe
         return {
@@ -328,7 +330,9 @@ def ai_chat(req: ChatRequest) -> Dict[str, Any]:
     allowed = extract_numeric_tokens(facts_json) + extract_numeric_tokens(req.question) + window_lengths
 
     prompt = f"FACTS (JSON):\n{facts_json}\n\nQUESTION: {req.question.strip()}"
-    res = gemini_generate(prompt, system_instruction=_CHAT_SYSTEM, api_key=api_key, max_output_tokens=700)
+    # Thinking-capable fallback models count thought tokens against maxOutputTokens; 2048 leaves room for a
+    # complete <= 6-sentence answer instead of a mid-sentence cut (the prompt itself bounds the visible length).
+    res = gemini_generate(prompt, system_instruction=_CHAT_SYSTEM, api_key=api_key, max_output_tokens=2048)
     if not res.get("text"):
         status = res.get("status")
         code = 429 if status == 429 else 502
