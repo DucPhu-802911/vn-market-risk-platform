@@ -8,13 +8,16 @@
 
 [![Live App on Render](https://img.shields.io/badge/Live_App-Render-46E3B7?style=for-the-badge&logo=render&logoColor=white)](https://vn-market-risk-workspace.onrender.com/)
 [![Brief Archive on GitHub Pages](https://img.shields.io/badge/Brief_Archive-GitHub_Pages-222222?style=for-the-badge&logo=githubpages&logoColor=white)](https://ducphu-802911.github.io/vn-market-risk-platform/)
-[![Tests](https://img.shields.io/badge/tests-200_passed-0d9452?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Tests](https://img.shields.io/badge/tests-205_passed-0d9452?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
 [![Cost](https://img.shields.io/badge/cost-%240%2Fmonth-0d9452?style=for-the-badge)](render.yaml)
 
 ![React](https://img.shields.io/badge/React-TypeScript-3178C6?logo=typescript&logoColor=white)
 ![PySpark](https://img.shields.io/badge/PySpark-Databricks-FF3621?logo=databricks&logoColor=white)
 ![Unity Catalog](https://img.shields.io/badge/Unity_Catalog-Medallion-FF3621?logo=databricks&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Python_3.12-009688?logo=fastapi&logoColor=white)
+![Qdrant](https://img.shields.io/badge/Qdrant-Vector_Search-DC244C)
+![LangChain](https://img.shields.io/badge/LangChain-LangGraph-1C3C3C)
+![AutoGen](https://img.shields.io/badge/AutoGen-Multi--Agent-0078D4)
 ![Power BI](https://img.shields.io/badge/Power_BI-DAX-F2C811?logo=powerbi&logoColor=black)
 ![GitHub Actions](https://img.shields.io/badge/CI%2FCD-GitHub_Actions-2088FF?logo=githubactions&logoColor=white)
 
@@ -36,11 +39,11 @@
 
 This platform answers all three every trading day, at **$0/month** infrastructure cost.
 
-| For a hiring manager | What it demonstrates |
-|---|---|
-| **Data Engineer** | Daily pipeline: GitHub Actions → incremental OHLCV refresh (CafeF primary, VNDirect cross-check and gap fill, overlap-verified splicing, corporate-action rescaling) → Databricks Unity Catalog Bronze/Silver/Gold (Serverless, Asset Bundles, Git source), with DQ quarantine and an exchange price-band audit → static JSON + lazily loaded per-ticker files on Render |
-| **Data Analyst** | Koyfin-style React workspace with OHLC candles and volume, HOSE/HNX filters and VN-Index / VN30 / HNX-Index comparison; 7-section broker brief with a numeric anti-hallucination guard; Power BI kit (M queries + DAX) |
-| **Quantitative Risk Analyst** | 6-factor point-in-time risk score → tiers A–E → suggested margin ratio 0–50%. Real ADTV and Amihud liquidity. Exchange-aware floor detection. 5,000-account LTV stress test with a 2022–2023 crash replay. Walk-forward validation against baselines with zero look-ahead. |
+**What this repository contains:**
+- **Daily market data pipeline:** GitHub Actions incremental OHLCV refresh (CafeF primary, VNDirect cross-check and gap fill, overlap-verified splicing, corporate-action rescaling) feeding a Databricks Unity Catalog Bronze/Silver/Gold Medallion job with DQ quarantine and exchange price-band auditing, plus daily upsert to Supabase Postgres.
+- **Quantitative margin risk & stress engine:** 6-factor point-in-time risk scorecard (`A–E` tiers, 0–50% suggested margin ratios), real ADTV/Amihud liquidity metrics, exchange-aware floor-limit detection (`HOSE ±7%`, `HNX ±10%`), a 5,000-account synthetic loan-book stress test (including a 2022–2023 crash replay), and zero-look-ahead monthly walk-forward validation.
+- **Analytics workspace & reporting:** Koyfin-style React/TypeScript workspace (OHLC candles, HOSE/HNX filters, index comparison, drag-and-drop grid, `/` command bar), a 7-section morning broker brief with GitHub Pages archive, and a Power BI kit (M queries + DAX).
+- **Regulation RAG & multi-framework AI agents:** Qdrant vector search over 416 legal chunks of Vietnamese securities regulations (`gemini-embedding-001`, BM25 fallback), three agent runtimes sharing the same 5 tools (custom ReAct, LangChain/LangGraph ReAct, and an AutoGen 3-agent Margin Risk Committee), a value-level numeric anti-hallucination guard, and an MCP server (`mcp_server.py`).
 
 ---
 
@@ -102,7 +105,7 @@ flowchart LR
 
     subgraph SERVE["Serving layer"]
         BUNDLE["dashboard_bundle.json 0.58 MB<br/>+ 100 lazy ticker files"]
-        API["FastAPI<br/>/api/stress-test (5,000 accts)<br/>/api/ai/chat (guarded)"]
+        API["FastAPI<br/>/api/stress-test (5,000 accts)<br/>/api/ai/chat · /agent · /committee"]
         SUPA[("Supabase Postgres<br/>daily sync (RLS on)")]
     end
 
@@ -139,29 +142,35 @@ Details: [`docs/architecture.md`](docs/architecture.md) · [`docs/data_contract.
 | **Walk-forward validation** | `risk/validation.py`, `portfolio_manager.py` | Monthly point-in-time tail-risk evaluation against Volatility-Only and Random baselines, broken down by exchange. Also runs zero-look-ahead Momentum and Low-Beta strategies net of 25 bps costs, with a liquidity caveat. |
 | **Morning market brief** | `brief/build_brief.py`, `brief/llm_summary.py` | 7-section Jinja2 HTML email brief (`output_reports/briefs/latest_brief.html`), stale-data banner, numeric grounding guard, optional Gemini summary. |
 | **Medallion pipeline** | `databricks/`, `.github/workflows/` | `bronze.raw_ohlcv` → `silver.fact_ohlcv_daily` + `silver.dq_quarantine` (OHLC envelope, non-positive prices, band breaches flagged and kept) → `gold.margin_risk_daily`. The pandas core in `databricks/ohlcv_medallion.py` is shared by Spark, local runs and the tests, so Gold matches the web bundle exactly. |
-| **Koyfin-style financial workspace** | `web/` (React + Vite + TypeScript) | `react-grid-layout`, a `cmdk` `/` palette, `lightweight-charts` candlesticks and volume, and a `@tanstack/react-table` scorecard. Per-ticker history loads lazily from `data/tickers/{TICKER}.json`. The `AI` tab has a Q&A copilot and a **ReAct agent** that shows each tool call and the regulation citations. |
-| **Serving & deployment** | `scripts/build_dashboard_data.py`, `api/main.py`, `render.yaml` | Static `dashboard_bundle.json` (0.58 MB, 0.09 MB gzip) and 100 per-ticker files, served from a Render static site. A FastAPI service exposes `/api/bundle`, `/api/stress-test`, `/api/health`, `/api/ai/chat`, `/api/ai/agent` and `/api/rag/search`. A `Dockerfile` and `docker-compose.yml` (API + Qdrant) run the same service locally. |
-| **Regulation RAG + ReAct agent** | `rag/`, `scripts/build_rag_*.py`, `scripts/eval_*.py`, `mcp_server.py` | Corpus parsing, legal-structure chunking, Gemini embeddings, Qdrant, BM25, token budgeting, a function-calling agent with a numeric guard over tool outputs, offline retrieval evaluation in CI and an MCP server. |
+| **Koyfin-style financial workspace** | `web/` (React + Vite + TypeScript) | `react-grid-layout`, a `cmdk` `/` palette, `lightweight-charts` candlesticks and volume, and a `@tanstack/react-table` scorecard. Per-ticker history loads lazily from `data/tickers/{TICKER}.json`. The `AI` tab supports four modes: **ReAct**, **LangChain**, **AutoGen · Committee** (3-agent deliberation transcript), and **Q&A**, displaying tool traces, citations and the Guard Ledger. |
+| **Serving & deployment** | `scripts/build_dashboard_data.py`, `api/main.py`, `render.yaml` | Static `dashboard_bundle.json` (0.58 MB, 0.09 MB gzip) and 100 per-ticker files, served from a Render static site. FastAPI exposes `/api/bundle`, `/api/stress-test`, `/api/health`, `/api/ai/chat`, `/api/ai/agent` (`engine=custom\|langchain`), `/api/ai/committee` and `/api/rag/search`. A `Dockerfile` and `docker-compose.yml` (API + Qdrant) run the same service locally. |
+| **Regulation RAG + AI agents** | `rag/`, `scripts/build_rag_*.py`, `scripts/eval_*.py`, `mcp_server.py` | Legal-structure chunking (416 chunks), `gemini-embedding-001` vectors in Qdrant, BM25 fallback, token budgeting, three agent runtimes over 5 shared tools (`rag/agent.py` custom ReAct, `rag/langchain_agent.py` LangChain/LangGraph ReAct, `rag/autogen_committee.py` AutoGen 3-agent committee), numeric grounding guard, offline retrieval evaluation in CI and an MCP server. |
 | **Supabase + Power BI kit** | `supabase/schema.sql`, `databricks/sync_to_supabase.py`, `powerbi/` | The last Databricks task upserts the daily Gold scorecard and alerts into Supabase Postgres. Row Level Security keeps the public key out, and the secret key is stored in a Databricks secret scope. Power BI M queries and point-in-time DAX measures read those tables. |
 
 ---
 
-## 🤖 AI Risk Agent: ReAct tools + RAG over Vietnamese securities regulations
+## 🤖 AI Risk Agents & Regulation RAG (`rag/`)
 
-The `AI` tab's **Agent** mode answers questions that need both live risk data and the rules behind it, for example "SHS đang ở hạng nào, và theo quy định chứng khoán nào được phép giao dịch ký quỹ?".
+The `AI` tab answers questions that combine live market-risk data with Vietnamese securities regulations, using five shared tools (`get_scorecard`, `top_risk`, `run_stress_test`, `get_alerts`, `search_regulations`) and a value-level numeric guard. Three orchestration runtimes are available in the API and UI:
+
+| Runtime | Implementation | Endpoint | How it works |
+|---|---|---|---|
+| **Custom ReAct** | `rag/agent.py` | `POST /api/ai/agent` (`engine="custom"`) | Native Gemini function-calling loop (max 6 steps, 38 s / 12k-token budget, pinned model per run, 1 repair turn). |
+| **LangChain / LangGraph ReAct** | `rag/langchain_agent.py` | `POST /api/ai/agent` (`engine="langchain"`) | Wraps the 5 `ToolBox` functions as Pydantic-validated LangChain `StructuredTool`s inside `langgraph.prebuilt.create_react_agent` with `ChatGoogleGenerativeAI`, model fallback chain, and 1 guard repair turn. |
+| **AutoGen 3-Agent Committee** | `rag/autogen_committee.py` | `POST /api/ai/committee` | `autogen-agentchat` `RoundRobinGroupChat` with three roles: `Quant_Risk_Analyst` (4 risk/stress tools) → `Compliance_Officer` (`search_regulations`) → `Risk_Committee_Chair` (synthesizes committee memo, verified by the numeric guard), via Gemini's OpenAI-compatible endpoint. |
 
 ```mermaid
 flowchart LR
-    Q["Question (VI/EN)"] --> A["ReAct loop<br/>Gemini function calling<br/>max 6 steps, 38 s budget"]
-    A -->|functionCall| T1["get_scorecard / top_risk"]
-    A -->|functionCall| T2["run_stress_test<br/>5,000 accounts"]
-    A -->|functionCall| T3["get_alerts"]
-    A -->|functionCall| T4["search_regulations"]
+    Q["Question (VI/EN)"] --> ORCH["Agent Runtime<br/>Custom ReAct | LangGraph ReAct | AutoGen Committee"]
+    ORCH -->|tool call| T1["get_scorecard / top_risk"]
+    ORCH -->|tool call| T2["run_stress_test<br/>5,000 accounts"]
+    ORCH -->|tool call| T3["get_alerts"]
+    ORCH -->|tool call| T4["search_regulations"]
     T4 --> R["Retriever: Qdrant vectors<br/>(gemini-embedding-001, 768d)<br/>+ BM25 fallback"]
     R --> C[("416 chunks<br/>Điều / khoản with citations")]
-    T1 & T2 & T3 & T4 -->|functionResponse| A
-    A --> G{"Numeric guard<br/>numbers must appear<br/>in tool outputs"}
-    G -->|pass| OUT["Answer + [n] citations + trace"]
+    T1 & T2 & T3 & T4 -->|tool result| ORCH
+    ORCH --> G{"Numeric guard<br/>numbers must appear<br/>in tool outputs"}
+    G -->|pass| OUT["Answer + [n] citations + trace / turns"]
     G -->|fail| FIX["1 repair turn, then a<br/>deterministic tool summary"]
 ```
 
@@ -200,7 +209,9 @@ The live agent evaluation used 10 mixed data and regulation questions on the Gem
 - about 3.9k tokens per answer
 
 **Engineering details.**
-- Gemini thinking models reject a conversation history that switches model mid-run, so the client pins the first model that answers. A per-minute quota blip (429) is retried once on that same model.
+- Gemini thinking models reject a conversation history that switches model mid-run, so the custom ReAct client pins the first model that answers and retries a per-minute 429 on that same model.
+- In the AutoGen committee, `Quant_Risk_Analyst` and `Compliance_Officer` run with `reflect_on_tool_use=False` because Gemini's OpenAI-compatible endpoint rejects AutoGen's internal tool-reflection turn with HTTP 400 when `thought_signature` is absent; passing tool outputs directly into `RoundRobinGroupChat` also cuts LLM calls per committee run from 5 to 3.
+- LangChain, LangGraph and AutoGen modules are imported lazily on request so `/api/health` and cold starts stay lightweight; full-stack process RSS with FastAPI + Qdrant + LangGraph + AutoGen loaded is ~160 MB (within Render's 512 MB free tier).
 - The numeric guard reads tool outputs value by value. Scanning a JSON dump once hid a "200%" behind an escaped newline; a regression test now covers that case.
 - Logs are structured JSON with `request_id`, tool, latency and token counts.
 - The same five tools are exposed to Claude Desktop or Cursor through an **MCP server** (`mcp_server.py`).
@@ -274,7 +285,7 @@ For the initial seven-year backfill (about 20 minutes), run `ingestion/crawl_exp
 ```
 Endpoints: `GET /api/health`, `GET /api/bundle`, `POST /api/stress-test`, `POST /api/ai/chat`. The chat endpoint reads `GEMINI_API_KEY` from the environment and falls back to an offline grounded answer when the key is absent.
 
-### 4b. Regulation RAG, ReAct agent, MCP and Docker
+### 4b. Regulation RAG, AI Agents (ReAct / LangChain / AutoGen), MCP and Docker
 ```powershell
 # Re-extract the corpus from downloaded PDFs/HTML (URLs in data/rag/sources.json), then re-embed (free tier)
 .\.venv\Scripts\pip.exe install -r requirements-rag-build.txt
@@ -283,8 +294,10 @@ Endpoints: `GET /api/health`, `GET /api/bundle`, `POST /api/stress-test`, `POST 
 .\.venv\Scripts\python.exe scripts/eval_rag.py                 # offline hit@k / MRR -> docs/rag_eval_report.md
 .\.venv\Scripts\python.exe scripts/eval_agent_live.py          # live agent eval (needs GEMINI_API_KEY)
 
-# Ask the agent / inspect retrieval
-curl -X POST localhost:8000/api/ai/agent -H "Content-Type: application/json" -d '{"question":"Hạn mức cho vay ký quỹ?"}'
+# Ask the agents (custom ReAct, LangChain/LangGraph, AutoGen 3-agent committee) or inspect retrieval
+curl -X POST localhost:8000/api/ai/agent -H "Content-Type: application/json" -d '{"question":"Hạn mức cho vay ký quỹ?","engine":"custom"}'
+curl -X POST localhost:8000/api/ai/agent -H "Content-Type: application/json" -d '{"question":"Hạn mức cho vay ký quỹ?","engine":"langchain"}'
+curl -X POST localhost:8000/api/ai/committee -H "Content-Type: application/json" -d '{"question":"Thẩm định hạn mức margin mã GVR và quy định UBCK","ticker":"GVR"}'
 curl "localhost:8000/api/rag/search?q=biên độ dao động giá HNX&mode=hybrid"
 
 # MCP server for Claude Desktop / Cursor

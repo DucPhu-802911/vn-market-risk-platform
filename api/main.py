@@ -10,6 +10,7 @@ hashed `/assets/*`, `/data/*`, root-level static files, and an `index.html` fall
 from __future__ import annotations
 
 from functools import lru_cache
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,7 @@ import re
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -110,11 +111,19 @@ def _load_full_loan_book() -> List[Dict[str, Any]]:
     return loan_book["accounts"]
 
 
+@lru_cache(maxsize=8)
+def _pkg_available(module_name: str) -> bool:
+    """Lightweight package check without importing heavy libraries on /api/health."""
+    return importlib.util.find_spec(module_name) is not None
+
+
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
     """Service liveness and data freshness probe (always HTTP 200 so Render keeps the instance up)."""
     try:
         bundle = _load_bundle()
+        has_key = bool(get_gemini_api_key())
+        has_rag_index = (PROJECT_ROOT / "data" / "rag" / "index" / "chunks.jsonl").exists()
         return {
             "status": "ok",
             "bundle_ready": True,
@@ -123,9 +132,11 @@ def health() -> Dict[str, Any]:
             "accounts_loaded": len(_load_full_loan_book()),
             "spa_ready": (WEB_DIST_DIR / "index.html").exists(),
             # [AI] view: POST /api/ai/chat is only offered when a key is configured (boolean only, never the key).
-            "ai_chat_ready": bool(get_gemini_api_key()),
+            "ai_chat_ready": has_key,
             # [AI] agent mode: ReAct over tools + regulation RAG (index is committed; loading is lazy).
-            "ai_agent_ready": bool(get_gemini_api_key()) and (PROJECT_ROOT / "data" / "rag" / "index" / "chunks.jsonl").exists(),
+            "ai_agent_ready": has_key and has_rag_index,
+            "ai_langchain_ready": has_key and has_rag_index and _pkg_available("langgraph") and _pkg_available("langchain_google_genai"),
+            "ai_autogen_ready": has_key and has_rag_index and _pkg_available("autogen_agentchat"),
         }
     except Exception as exc:  # noqa: BLE001 — missing/corrupt bundle must not crash the probe
         return {
@@ -413,11 +424,20 @@ def _toolbox():
 class AgentRequest(BaseModel):
     question: str = Field(..., min_length=3, max_length=1000, description="Natural-language question.")
     ticker: Optional[str] = Field(None, pattern=_TICKER_RE, description="Optional ticker scope.")
+    engine: Literal["custom", "langchain"] = Field(
+        "custom",
+        description="Agent runtime: 'custom' (native Gemini ReAct loop) or 'langchain' (LangGraph create_react_agent).",
+    )
+
+
+class CommitteeRequest(BaseModel):
+    question: str = Field(..., min_length=3, max_length=1000, description="Natural-language committee request.")
+    ticker: Optional[str] = Field(None, pattern=_TICKER_RE, description="Optional ticker scope.")
 
 
 @app.post("/api/ai/agent")
 def ai_agent(req: AgentRequest) -> Dict[str, Any]:
-    """ReAct agent: Gemini function calling over risk tools + hybrid regulation search, numeric-guarded."""
+    """ReAct agent: native Gemini or LangChain/LangGraph over risk tools + hybrid regulation RAG, numeric-guarded."""
     from rag.agent import run_agent
     from rag.llm import GeminiChatModel, LLMError
 
@@ -427,8 +447,50 @@ def ai_agent(req: AgentRequest) -> Dict[str, Any]:
     if not _chat_limiter.allow():
         raise HTTPException(status_code=429, detail="AI rate limit reached; retry in a minute.")
     try:
-        llm = GeminiChatModel(api_key, model=os.getenv("GEMINI_MODEL") or None, timeout=15.0, total_budget_s=38.0)
-        result = run_agent(req.question, _toolbox(), llm, ticker=req.ticker)
+        if req.engine == "langchain":
+            from rag.langchain_agent import run_langchain_agent
+
+            result = run_langchain_agent(
+                req.question,
+                _toolbox(),
+                api_key,
+                model=os.getenv("GEMINI_MODEL") or None,
+                ticker=req.ticker,
+            )
+        else:
+            llm = GeminiChatModel(api_key, model=os.getenv("GEMINI_MODEL") or None, timeout=15.0, total_budget_s=38.0)
+            result = run_agent(req.question, _toolbox(), llm, ticker=req.ticker)
+            result.setdefault("engine", "custom")
+    except LLMError as exc:
+        raise HTTPException(status_code=502, detail=f"Gemini upstream error: {str(exc)[:160]}") from exc
+    bundle = _load_bundle()
+    result["as_of_date"] = bundle.get("meta", {}).get("as_of_date")
+    result["data_mode"] = bundle.get("meta", {}).get("data_mode")
+    return result
+
+
+@app.post("/api/ai/committee")
+async def ai_committee(req: CommitteeRequest) -> Dict[str, Any]:
+    """AutoGen 3-agent Margin Risk Committee (Quant -> Compliance -> Chair), numeric-guarded."""
+    from rag.autogen_committee import run_autogen_committee
+    from rag.llm import LLMError
+
+    api_key = get_gemini_api_key()
+    if not api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="AI committee unavailable: GEMINI_API_KEY is not configured on the server.",
+        )
+    if not _chat_limiter.allow():
+        raise HTTPException(status_code=429, detail="AI rate limit reached; retry in a minute.")
+    try:
+        result = await run_autogen_committee(
+            req.question,
+            _toolbox(),
+            api_key,
+            model=os.getenv("GEMINI_MODEL") or None,
+            ticker=req.ticker,
+        )
     except LLMError as exc:
         raise HTTPException(status_code=502, detail=f"Gemini upstream error: {str(exc)[:160]}") from exc
     bundle = _load_bundle()

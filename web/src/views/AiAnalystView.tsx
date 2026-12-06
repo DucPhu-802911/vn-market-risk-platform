@@ -8,10 +8,12 @@ import {
   AgentCitation,
   AgentStep,
   ApiHealth,
+  CommitteeTurn,
   apiLikelyAsleep,
   probeApiHealth,
   runAgent,
   runAiChat,
+  runCommittee,
   wakeApi,
 } from '../utils/apiEngine';
 import { GuardResult, verifyNumericGrounding } from '../utils/numericGuard';
@@ -27,6 +29,7 @@ import { GuardResult, verifyNumericGrounding } from '../utils/numericGuard';
 
 type Intent = 'top5' | 'factor' | 'shock' | 'alerts' | 'overview';
 type EngineState = 'probing' | 'live' | 'offline';
+type AiMode = 'agent' | 'langchain' | 'committee' | 'qa';
 
 interface QuickQuery {
   intent: Intent;
@@ -68,7 +71,8 @@ interface TranscriptEntry {
   source?: string;
   guard?: GuardResult;
   note?: string;
-  mode?: 'agent' | 'qa';
+  mode?: AiMode;
+  turns?: CommitteeTurn[];
   steps?: AgentStep[];
   citations?: AgentCitation[];
   totalTokens?: number;
@@ -78,6 +82,11 @@ interface TranscriptEntry {
 const AGENT_QUERIES: string[] = [
   'Hạn mức cho vay giao dịch ký quỹ của công ty chứng khoán được quy định thế nào?',
   'So sánh biên độ giá HOSE và HNX, rồi chạy stress test giảm 15% với 3 phiên khóa sàn',
+];
+
+const COMMITTEE_QUERIES: string[] = [
+  'Thẩm định hạn mức margin cho nhóm mã rủi ro cao nhất: phân tích định lượng và đối chiếu quy định UBCK',
+  'Đánh giá rủi ro toàn sổ vay khi thị trường giảm 15% kèm 2 phiên khóa sàn và cơ sở pháp lý xử lý ký quỹ',
 ];
 
 /** Trim to at most `d` decimals, no grouping changes beyond en-US thousands separators. */
@@ -336,7 +345,7 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
   const [health, setHealth] = useState<ApiHealth | null>(null);
   const [probed, setProbed] = useState(false);
   const [waking, setWaking] = useState(false);
-  const [mode, setMode] = useState<'agent' | 'qa'>('agent');
+  const [mode, setMode] = useState<AiMode>('agent');
   const [scope, setScope] = useState<string>('ALL');
   const [question, setQuestion] = useState('');
   const [entries, setEntries] = useState<TranscriptEntry[]>([]);
@@ -414,19 +423,62 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
       await wakeApi();
       patch(id, { note: undefined });
     }
-    if (mode === 'agent' && health?.ai_agent_ready) {
-      patch(id, { note: 'Agent reasoning: choosing tools (scorecard / stress / alerts / regulation search)…' });
-      let ar = await runAgent(q, scopeTicker);
+    if (mode === 'committee' && health?.ai_autogen_ready) {
+      patch(id, {
+        note: 'AutoGen Committee: Quant_Risk_Analyst -> Compliance_Officer -> Risk_Committee_Chair…',
+      });
+      let cr = await runCommittee(q, scopeTicker);
+      if (!cr.ok && (cr.error === 'Request timed out' || cr.error === 'Network error')) {
+        patch(id, { note: 'Live API did not answer; waking it and retrying once…' });
+        const woken = await wakeApi();
+        if (woken?.ai_autogen_ready) cr = await runCommittee(q, scopeTicker);
+      }
+      if (cr.ok) {
+        const d = cr.data;
+        patch(id, {
+          status: 'done',
+          mode: 'committee',
+          answer: d.answer,
+          turns: d.turns,
+          model: d.models.join(' → ') || null,
+          latencyMs: d.latency_ms,
+          source: d.source,
+          guard: { passed: d.guard.passed, checked: d.guard.checked, rejected: d.guard.rejected },
+          repaired: d.guard.repaired,
+          steps: d.steps,
+          citations: d.citations,
+          totalTokens: d.tokens.total_tokens,
+          note: undefined,
+        });
+      } else {
+        patch(id, offline(`AutoGen committee unavailable (${cr.error}); answered by grounded offline synthesis.`));
+      }
+      return;
+    }
+    if (
+      (mode === 'agent' && health?.ai_agent_ready) ||
+      (mode === 'langchain' && health?.ai_langchain_ready)
+    ) {
+      const engineParam: 'custom' | 'langchain' = mode === 'langchain' ? 'langchain' : 'custom';
+      patch(id, {
+        note:
+          engineParam === 'langchain'
+            ? 'LangChain / LangGraph ReAct: invoking StructuredTools & Qdrant regulation RAG…'
+            : 'Agent reasoning: choosing tools (scorecard / stress / alerts / regulation search)…',
+      });
+      let ar = await runAgent(q, scopeTicker, engineParam);
       if (!ar.ok && (ar.error === 'Request timed out' || ar.error === 'Network error')) {
         patch(id, { note: 'Live API did not answer; waking it and retrying once…' });
         const woken = await wakeApi();
-        if (woken?.ai_agent_ready) ar = await runAgent(q, scopeTicker);
+        if (woken && (engineParam === 'langchain' ? woken.ai_langchain_ready : woken.ai_agent_ready)) {
+          ar = await runAgent(q, scopeTicker, engineParam);
+        }
       }
       if (ar.ok) {
         const d = ar.data;
         patch(id, {
           status: 'done',
-          mode: 'agent',
+          mode,
           answer: d.answer,
           model: d.models.join(' → ') || null,
           latencyMs: d.latency_ms,
@@ -525,21 +577,44 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
                 {entries.filter((e) => e.status === 'done').length} answered · newest first
               </span>
             </div>
-            {engine === 'live' && health?.ai_agent_ready && (
-              <div className="segmented" role="tablist" aria-label="AI mode">
-                <button
-                  type="button"
-                  className={mode === 'agent' ? 'active' : ''}
-                  onClick={() => setMode('agent')}
-                  title="ReAct agent: Gemini function calling over scorecard, stress test, alerts and regulation RAG"
-                >
-                  Agent · ReAct + RAG
-                </button>
-                <button type="button" className={mode === 'qa' ? 'active' : ''} onClick={() => setMode('qa')}>
-                  Q&amp;A
-                </button>
-              </div>
-            )}
+            {engine === 'live' &&
+              (health?.ai_agent_ready || health?.ai_langchain_ready || health?.ai_autogen_ready) && (
+                <div className="segmented" role="tablist" aria-label="AI mode">
+                  {health?.ai_agent_ready && (
+                    <button
+                      type="button"
+                      className={mode === 'agent' ? 'active' : ''}
+                      onClick={() => setMode('agent')}
+                      title="Custom ReAct agent: native Gemini function calling over 5 risk tools + Qdrant RAG"
+                    >
+                      ReAct
+                    </button>
+                  )}
+                  {health?.ai_langchain_ready && (
+                    <button
+                      type="button"
+                      className={mode === 'langchain' ? 'active' : ''}
+                      onClick={() => setMode('langchain')}
+                      title="LangChain / LangGraph ReAct agent (StructuredTool + create_react_agent)"
+                    >
+                      LangChain
+                    </button>
+                  )}
+                  {health?.ai_autogen_ready && (
+                    <button
+                      type="button"
+                      className={mode === 'committee' ? 'active' : ''}
+                      onClick={() => setMode('committee')}
+                      title="AutoGen 3-agent Margin Risk Committee (Quant -> Compliance -> Chair)"
+                    >
+                      AutoGen · Committee
+                    </button>
+                  )}
+                  <button type="button" className={mode === 'qa' ? 'active' : ''} onClick={() => setMode('qa')}>
+                    Q&amp;A
+                  </button>
+                </div>
+              )}
           </div>
 
           <div className="ai-chips" role="toolbar" aria-label="Quick institutional queries">
@@ -556,12 +631,21 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
               </button>
             ))}
             {engine === 'live' &&
-              health?.ai_agent_ready &&
-              mode === 'agent' &&
+              (mode === 'agent' || mode === 'langchain') &&
+              (health?.ai_agent_ready || health?.ai_langchain_ready) &&
               AGENT_QUERIES.map((aq, i) => (
                 <button key={aq} type="button" className="ai-chip ai-chip-agent" disabled={pending} onClick={() => ask(aq)}>
                   <span className="ai-chip-idx mono">{QUICK_QUERIES.length + i + 1}</span>
                   {aq}
+                </button>
+              ))}
+            {engine === 'live' &&
+              mode === 'committee' &&
+              health?.ai_autogen_ready &&
+              COMMITTEE_QUERIES.map((cq, i) => (
+                <button key={cq} type="button" className="ai-chip ai-chip-agent" disabled={pending} onClick={() => ask(cq)}>
+                  <span className="ai-chip-idx mono">{QUICK_QUERIES.length + i + 1}</span>
+                  {cq}
                 </button>
               ))}
           </div>
@@ -614,6 +698,21 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
                 ) : (
                   <>
                     <div className="ai-entry-body ai-answer">{e.answer}</div>
+                    {e.turns && e.turns.length > 0 && (
+                      <details className="ai-turns" open>
+                        <summary className="mono">
+                          Committee deliberation ({e.turns.length} agent turn{e.turns.length === 1 ? '' : 's'})
+                        </summary>
+                        <ol className="ai-turn-list">
+                          {e.turns.map((t, i) => (
+                            <li key={i} className="ai-turn-item">
+                              <span className="ai-turn-agent mono">{t.agent}</span>
+                              <div className="ai-turn-text">{t.content}</div>
+                            </li>
+                          ))}
+                        </ol>
+                      </details>
+                    )}
                     {e.steps && e.steps.length > 0 && (
                       <ol className="ai-trace mono" aria-label="Agent reasoning trace">
                         {e.steps.map((s, i) => (
@@ -653,9 +752,13 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
                       <span>
                         {e.engine !== 'live'
                           ? 'Grounded Offline'
-                          : e.mode === 'agent'
-                            ? 'ReAct Agent · Gemini'
-                            : 'Live Gemini API'}
+                          : e.mode === 'committee'
+                            ? 'AutoGen · 3-Agent Committee'
+                            : e.mode === 'langchain'
+                              ? 'LangChain · LangGraph ReAct'
+                              : e.mode === 'agent'
+                                ? 'ReAct Agent · Gemini'
+                                : 'Live Gemini API'}
                       </span>
                       <span>Model: {e.model ?? '—'}</span>
                       <span>Latency: {e.latencyMs != null ? `${fmtNum(e.latencyMs, 0)} ms` : '—'}</span>

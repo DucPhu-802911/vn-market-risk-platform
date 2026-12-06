@@ -29,6 +29,10 @@ export interface ApiHealth {
   ai_chat_ready: boolean;
   /** `true` when POST /api/ai/agent (ReAct + regulation RAG) is available. */
   ai_agent_ready: boolean;
+  /** `true` when POST /api/ai/agent?engine=langchain (LangGraph ReAct) is available. */
+  ai_langchain_ready: boolean;
+  /** `true` when POST /api/ai/committee (AutoGen 3-agent committee) is available. */
+  ai_autogen_ready: boolean;
 }
 
 export interface ServerStressParams {
@@ -137,6 +141,8 @@ async function probeApiHealthUncached(timeoutMs: number): Promise<ApiHealth | nu
     accounts_loaded: body.accounts_loaded,
     ai_chat_ready: body.ai_chat_ready === true,
     ai_agent_ready: body.ai_agent_ready === true,
+    ai_langchain_ready: body.ai_langchain_ready === true,
+    ai_autogen_ready: body.ai_autogen_ready === true,
   };
 }
 
@@ -264,6 +270,7 @@ export interface AgentCitation {
 
 export interface AgentResponse {
   request_id: string;
+  engine?: string;
   answer: string;
   source: string;
   models: string[];
@@ -277,16 +284,22 @@ export interface AgentResponse {
 
 export type AgentResult = { ok: true; data: AgentResponse } | { ok: false; error: string };
 
-export async function runAgent(question: string, ticker: string | null): Promise<AgentResult> {
+export async function runAgent(
+  question: string,
+  ticker: string | null,
+  engine: 'custom' | 'langchain' = 'custom'
+): Promise<AgentResult> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), AI_AGENT_TIMEOUT_MS);
   try {
+    const payload: Record<string, unknown> = { question, engine };
+    if (ticker) payload.ticker = ticker;
     const res = await fetch(`${API_BASE_URL}/api/ai/agent`, {
       method: 'POST',
       cache: 'no-store',
       signal: controller.signal,
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(ticker ? { question, ticker } : { question }),
+      body: JSON.stringify(payload),
     });
     const isJson = (res.headers.get('content-type') ?? '').includes('application/json');
     const body = isJson ? ((await res.json()) as Partial<AgentResponse> & { detail?: unknown }) : null;
@@ -298,9 +311,68 @@ export async function runAgent(question: string, ticker: string | null): Promise
       ok: true,
       data: {
         request_id: body.request_id ?? '',
+        engine: body.engine ?? engine,
         answer: body.answer,
-        source: body.source ?? 'gemini_agent',
+        source: body.source ?? (engine === 'langchain' ? 'langchain_agent' : 'gemini_agent'),
         models: Array.isArray(body.models) ? body.models : [],
+        steps: Array.isArray(body.steps) ? body.steps : [],
+        citations: Array.isArray(body.citations) ? body.citations : [],
+        stop_reason: body.stop_reason ?? 'answered',
+        guard: body.guard ?? { passed: false, checked: [], rejected: [], repaired: false },
+        tokens: body.tokens ?? { prompt_tokens: 0, output_tokens: 0, total_tokens: 0, estimated_context_tokens: 0 },
+        latency_ms: typeof body.latency_ms === 'number' ? body.latency_ms : 0,
+      },
+    };
+  } catch (err) {
+    const aborted = err instanceof DOMException && err.name === 'AbortError';
+    return { ok: false, error: aborted ? 'Request timed out' : 'Network error' };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// POST /api/ai/committee — AutoGen 3-agent Margin Risk Committee (Quant -> Compliance -> Chair)
+// ---------------------------------------------------------------------------------------------
+const AI_COMMITTEE_TIMEOUT_MS = 65000;
+
+export interface CommitteeTurn {
+  agent: string;
+  content: string;
+}
+
+export interface CommitteeResponse extends AgentResponse {
+  turns: CommitteeTurn[];
+}
+
+export type CommitteeResult = { ok: true; data: CommitteeResponse } | { ok: false; error: string };
+
+export async function runCommittee(question: string, ticker: string | null): Promise<CommitteeResult> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), AI_COMMITTEE_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/ai/committee`, {
+      method: 'POST',
+      cache: 'no-store',
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(ticker ? { question, ticker } : { question }),
+    });
+    const isJson = (res.headers.get('content-type') ?? '').includes('application/json');
+    const body = isJson ? ((await res.json()) as Partial<CommitteeResponse> & { detail?: unknown }) : null;
+    if (!res.ok || !body || typeof body.answer !== 'string') {
+      return { ok: false, error: body && typeof body.detail === 'string' ? body.detail : `HTTP ${res.status}` };
+    }
+    markApiOk();
+    return {
+      ok: true,
+      data: {
+        request_id: body.request_id ?? '',
+        engine: body.engine ?? 'autogen',
+        answer: body.answer,
+        source: body.source ?? 'autogen_committee',
+        models: Array.isArray(body.models) ? body.models : [],
+        turns: Array.isArray(body.turns) ? body.turns : [],
         steps: Array.isArray(body.steps) ? body.steps : [],
         citations: Array.isArray(body.citations) ? body.citations : [],
         stop_reason: body.stop_reason ?? 'answered',

@@ -1,0 +1,422 @@
+"""AutoGen multi-agent Margin Risk Committee (`Quant_Risk_Analyst` -> `Compliance_Officer` -> `Risk_Committee_Chair`).
+
+Uses `autogen-agentchat` (`AssistantAgent`, `RoundRobinGroupChat`) backed by Gemini's OpenAI-compatible
+endpoint (`https://generativelanguage.googleapis.com/v1beta/openai/`) with the same shared `ToolBox`
+and Qdrant regulation RAG. The Chair's final committee decision passes through `verify_numeric_grounding`.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from typing import Any, Dict, List, Optional
+
+from brief.llm_summary import extract_numeric_tokens, gemini_model_chain, verify_numeric_grounding
+from rag.agent import _deterministic_fallback, _numbers_from
+from rag.jsonlog import log_event, new_request_id
+from rag.llm import LLMError
+from rag.tokens import estimate_tokens
+from rag.tools import ToolBox, preview, result_tokens
+
+GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+DECISION_MARKER = "COMMITTEE_DECISION_FINAL"
+
+_QUANT_PROMPT = (
+    "You are Quant_Risk_Analyst on a Vietnamese brokerage Margin Risk Committee (VN100: HOSE + HNX). "
+    "Call the most relevant quantitative tool (get_scorecard, top_risk, run_stress_test, or get_alerts) "
+    "to fetch exact live numbers for the request."
+)
+
+_COMPLIANCE_PROMPT = (
+    "You are Compliance_Officer on a Vietnamese brokerage Margin Risk Committee. "
+    "Call search_regulations (query in Vietnamese works best) to retrieve applicable Vietnamese securities rules "
+    "(Decision 87/QD-UBCK, Circular 120/2020/TT-BTC, Circular 121/2020/TT-BTC, HOSE 352/QD-SGDHCM, HNX rules)."
+)
+
+_CHAIR_PROMPT = (
+    "You are Risk_Committee_Chair. Synthesize the quantitative tool data from Quant_Risk_Analyst and legal passages "
+    "from Compliance_Officer into a concise Margin Committee Memo (under 170 words, plain text and '-' bullets only; "
+    "answer in Vietnamese if the user request is in Vietnamese, otherwise match the request language): "
+    "- Quantitative risk findings, "
+    "- Regulatory basis with [ref] citations (and note any amendment/status caveat), "
+    "- Operational margin stance (maintain / tighten / monitor). "
+    "Strict rules: copy every number VERBATIM with exact decimals from tool outputs (e.g. write 39.75, NEVER round "
+    "39.75 to 39.7; never compute sums/differences; never use numbered lists like 1. 2. 3.). "
+    "End your response with the exact token COMMITTEE_DECISION_FINAL on its own line."
+)
+
+_WINDOW_KEY_RE = re.compile(r"_(\d{1,3})d\b")
+
+
+def _window_numbers(obj: Any) -> List[str]:
+    out: List[str] = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            out.extend(_WINDOW_KEY_RE.findall(str(k)))
+            out.extend(_window_numbers(v))
+    elif isinstance(obj, (list, tuple)):
+        for item in obj:
+            out.extend(_window_numbers(item))
+    return out
+
+
+def _model_candidates(preferred: Optional[str] = None) -> List[str]:
+    return gemini_model_chain(preferred)
+
+
+def _make_gemini_openai_client(api_key: str, model_name: str) -> Any:
+    from autogen_core.models import ModelFamily, ModelInfo
+    from autogen_ext.models.openai import OpenAIChatCompletionClient
+
+    return OpenAIChatCompletionClient(
+        model=model_name,
+        api_key=api_key,
+        base_url=GEMINI_OPENAI_BASE_URL,
+        temperature=0.0,
+        max_tokens=900,
+        timeout=14.0,
+        max_retries=0,
+        model_info=ModelInfo(
+            vision=False,
+            function_calling=True,
+            json_output=True,
+            family=ModelFamily.UNKNOWN,
+            structured_output=True,
+        ),
+    )
+
+
+def _build_traced_tools(
+    toolbox: ToolBox,
+    steps: List[Dict[str, Any]],
+    allowed: List[str],
+    request_id: str,
+):
+    def _record(name: str, args: Dict[str, Any]) -> str:
+        t0 = time.perf_counter()
+        clean = {k: v for k, v in args.items() if v is not None}
+        result = toolbox.call(name, clean)
+        ms = round((time.perf_counter() - t0) * 1000, 1)
+        allowed.extend(_numbers_from(result))
+        allowed.extend(_window_numbers(result))
+        step_no = len(steps) + 1
+        step = {
+            "step": step_no,
+            "thought": None,
+            "tool": name,
+            "args": clean,
+            "latency_ms": ms,
+            "llm_latency_ms": None,
+            "result_tokens": result_tokens(result),
+            "ok": "error" not in result,
+            "result_preview": preview(result),
+        }
+        steps.append(step)
+        log_event(
+            "autogen.tool",
+            request_id=request_id,
+            step=step_no,
+            tool=name,
+            ok=step["ok"],
+            latency_ms=ms,
+            result_tokens=step["result_tokens"],
+        )
+        return json.dumps(result, ensure_ascii=False, default=str)
+
+    def get_scorecard(ticker: str) -> str:
+        """Point-in-time margin-risk scorecard of ONE ticker (score 0-100, tier A-E, suggested margin, 6 factors)."""
+        return _record("get_scorecard", {"ticker": ticker})
+
+    def top_risk(n: int = 5, exchange: str = "ALL", sector: Optional[str] = None) -> str:
+        """Highest-risk tickers today, optionally filtered by exchange (ALL/HOSE/HNX) or ICB sector."""
+        return _record("top_risk", {"n": n, "exchange": exchange, "sector": sector})
+
+    def run_stress_test(
+        shock_pct: float,
+        floor_lock_days: int = 0,
+        target_sector: str = "ALL",
+        call_ltv: float = 0.70,
+        force_sell_ltv: float = 0.85,
+    ) -> str:
+        """Run a margin stress test over the 5,000-account synthetic book with exchange-aware floor locks."""
+        return _record(
+            "run_stress_test",
+            {
+                "shock_pct": shock_pct,
+                "floor_lock_days": floor_lock_days,
+                "target_sector": target_sector,
+                "call_ltv": call_ltv,
+                "force_sell_ltv": force_sell_ltv,
+            },
+        )
+
+    def get_alerts(ticker: Optional[str] = None, severity: Optional[str] = None, limit: int = 10) -> str:
+        """Active automated risk alerts (tier downgrades, score spikes, volume spikes, high-risk entries)."""
+        return _record("get_alerts", {"ticker": ticker, "severity": severity, "limit": limit})
+
+    def search_regulations(query: str, k: int = 4) -> str:
+        """Semantic search over Vietnamese securities regulations and methodology docs with [ref] citations."""
+        return _record("search_regulations", {"query": query, "k": k})
+
+    return [get_scorecard, top_risk, run_stress_test, get_alerts], [search_regulations]
+
+
+async def _run_team_once(
+    model_client: Any,
+    user_text: str,
+    quant_tools: List[Any],
+    compliance_tools: List[Any],
+    max_messages: int,
+) -> Any:
+    from autogen_agentchat.agents import AssistantAgent
+    from autogen_agentchat.conditions import MaxMessageTermination, TextMentionTermination
+    from autogen_agentchat.teams import RoundRobinGroupChat
+
+    # `reflect_on_tool_use=False`: Gemini's OpenAI-compatible endpoint rejects AutoGen's internal tool-reflection
+    # follow-up when thinking models require `thought_signature` on echoed function calls (HTTP 400). Passing tool
+    # outputs directly into the RoundRobinGroupChat stream also halves LLM calls & latency.
+    quant = AssistantAgent(
+        name="Quant_Risk_Analyst",
+        model_client=model_client,
+        tools=quant_tools,
+        reflect_on_tool_use=False,
+        system_message=_QUANT_PROMPT,
+    )
+    compliance = AssistantAgent(
+        name="Compliance_Officer",
+        model_client=model_client,
+        tools=compliance_tools,
+        reflect_on_tool_use=False,
+        system_message=_COMPLIANCE_PROMPT,
+    )
+    chair = AssistantAgent(
+        name="Risk_Committee_Chair",
+        model_client=model_client,
+        system_message=_CHAIR_PROMPT,
+    )
+
+    termination = TextMentionTermination(DECISION_MARKER) | MaxMessageTermination(max_messages)
+    team = RoundRobinGroupChat(
+        participants=[quant, compliance, chair],
+        termination_condition=termination,
+    )
+    return await team.run(task=user_text)
+
+
+def _strip_marker(text: str) -> str:
+    return text.replace(DECISION_MARKER, "").strip()
+
+
+def _format_turn_content(agent: str, raw: str) -> str:
+    """Render raw ToolCallSummaryMessage JSON into concise committee notes for UI display."""
+    cleaned = _strip_marker(raw)
+    if not cleaned.startswith("{"):
+        return cleaned
+    try:
+        payload = json.loads(cleaned)
+    except Exception:
+        return cleaned[:420]
+    if not isinstance(payload, dict):
+        return cleaned[:420]
+    if "passages" in payload and isinstance(payload["passages"], list):
+        refs = [f"[{p.get('ref')}] {p.get('citation')}" for p in payload["passages"][:4] if isinstance(p, dict)]
+        mode = payload.get("retrieval_mode", "vector")
+        return f"Retrieved {len(payload['passages'])} legal passage(s) via {mode}: " + "; ".join(refs)
+    if "ticker" in payload and "risk_score" in payload:
+        return (
+            f"{payload.get('ticker')} ({payload.get('exchange')}, {payload.get('sector')}): "
+            f"risk_score {payload.get('risk_score')}, tier {payload.get('risk_tier')}, "
+            f"suggested_margin {payload.get('suggested_margin_ratio')}%, "
+            f"vol_20d {payload.get('vol_20d')}%, adtv_20d {payload.get('adtv_20d_bn_vnd')} bn VND."
+        )
+    if "tickers" in payload and isinstance(payload["tickers"], list):
+        top = ", ".join(
+            f"{t.get('ticker')} ({t.get('risk_score')}, Tier {t.get('risk_tier')})"
+            for t in payload["tickers"][:5]
+            if isinstance(t, dict)
+        )
+        return f"Top risk ({payload.get('exchange', 'ALL')}): {top}"
+    if "accounts_called" in payload:
+        return (
+            f"Stress test ({payload.get('shock_pct')}% shock, {payload.get('floor_lock_days', 0)}D lock): "
+            f"{payload.get('accounts_called')} called, {payload.get('accounts_force_sell')} force-sell, "
+            f"shortfall {payload.get('shortfall_bn_vnd')} bn VND."
+        )
+    if "alerts" in payload and isinstance(payload["alerts"], list):
+        return f"Fetched {len(payload['alerts'])} active alert(s)."
+    return cleaned[:320]
+
+
+async def _repair_chair_memo(
+    client: Any,
+    answer: str,
+    rejected: List[str],
+    allowed: List[str],
+) -> Optional[str]:
+    try:
+        from autogen_core.models import SystemMessage, UserMessage
+
+        prompt = (
+            f"Your previous committee memo contained ungrounded numbers not found verbatim in tool data: "
+            f"{rejected}. Rewrite the memo keeping the same language and '-' bullets, copying every number "
+            f"with its EXACT decimals from the tool outputs (no rounding, no calculations, no numbered lists).\n\n"
+            f"Previous memo:\n{answer}"
+        )
+        res = await client.create([SystemMessage(content=_CHAIR_PROMPT), UserMessage(content=prompt, source="user")])
+        txt = _strip_marker(str(getattr(res, "content", "") or ""))
+        if txt:
+            ok, _, _ = verify_numeric_grounding(txt, allowed)
+            if ok:
+                return txt
+    except Exception:
+        return None
+    return None
+
+
+async def run_autogen_committee(
+    question: str,
+    toolbox: ToolBox,
+    api_key: Optional[str] = None,
+    *,
+    model: Optional[str] = None,
+    ticker: Optional[str] = None,
+    request_id: Optional[str] = None,
+    max_messages: int = 9,
+    model_client: Any = None,
+) -> Dict[str, Any]:
+    """Run the 3-agent AutoGen Margin Risk Committee and verify the final memo via `verify_numeric_grounding`."""
+    rid = request_id or new_request_id()
+    t_start = time.perf_counter()
+    toolbox.citations = []
+    user_text = question.strip() + (f"\n(Scope: ticker {ticker.upper()})" if ticker else "")
+    allowed: List[str] = extract_numeric_tokens(user_text)
+    steps: List[Dict[str, Any]] = []
+    models_used: List[str] = []
+
+    quant_tools, compliance_tools = _build_traced_tools(toolbox, steps, allowed, rid)
+
+    task_result: Any = None
+    active_model: Optional[str] = None
+    last_err: Optional[Exception] = None
+
+    if model_client is not None:
+        models_used.append(getattr(model_client, "model", None) or "custom_autogen_model")
+        task_result = await _run_team_once(model_client, user_text, quant_tools, compliance_tools, max_messages)
+    else:
+        if not api_key:
+            raise LLMError("GEMINI_API_KEY is required for AutoGen committee.")
+        for cand in _model_candidates(model):
+            steps.clear()
+            toolbox.citations = []
+            allowed[:] = extract_numeric_tokens(user_text)
+            client = _make_gemini_openai_client(api_key, cand)
+            try:
+                task_result = await _run_team_once(client, user_text, quant_tools, compliance_tools, max_messages)
+                models_used = [cand]
+                active_model = cand
+                break
+            except Exception as exc:
+                last_err = exc
+                msg = str(exc)
+                if any(
+                    tok in msg
+                    for tok in ("429", "RESOURCE_EXHAUSTED", "404", "NOT_FOUND", "500", "502", "503", "504", "DEADLINE_EXCEEDED", "UNAVAILABLE", "timed out")
+                ):
+                    continue
+                raise LLMError(f"AutoGen Gemini error ({cand}): {msg[:180]}") from exc
+            finally:
+                try:
+                    await client.close()
+                except Exception:
+                    pass
+        if task_result is None:
+            raise LLMError(f"AutoGen Gemini models exhausted: {str(last_err)[:180]}")
+
+    # Extract per-agent text turns & token usage from AutoGen TaskResult.messages
+    turns: List[Dict[str, Any]] = []
+    usage = {"prompt_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+    agent_names = {"Quant_Risk_Analyst", "Compliance_Officer", "Risk_Committee_Chair"}
+
+    for msg in getattr(task_result, "messages", []) or []:
+        mu = getattr(msg, "models_usage", None)
+        if mu is not None:
+            pt = int(getattr(mu, "prompt_tokens", 0) or 0)
+            ct = int(getattr(mu, "completion_tokens", 0) or 0)
+            usage["prompt_tokens"] += pt
+            usage["output_tokens"] += ct
+            usage["total_tokens"] += pt + ct
+        src = getattr(msg, "source", "")
+        content = getattr(msg, "content", None)
+        if src in agent_names and isinstance(content, str) and content.strip():
+            turns.append({"agent": src, "content": _format_turn_content(src, content)})
+
+    chair_turn = next((t["content"] for t in reversed(turns) if t["agent"] == "Risk_Committee_Chair"), "")
+    answer = chair_turn or (turns[-1]["content"] if turns else "")
+
+    for c in toolbox.citations:
+        allowed.extend(extract_numeric_tokens(f"{c['citation']} {c.get('doc_number') or ''} [{c['ref']}]"))
+        allowed.append(str(c["ref"]))
+
+    passed, checked, rejected = verify_numeric_grounding(answer, allowed)
+    repaired = False
+    if answer and not passed:
+        repair_client = model_client
+        owned_client = False
+        if repair_client is None and api_key and active_model:
+            repair_client = _make_gemini_openai_client(api_key, active_model)
+            owned_client = True
+        if repair_client is not None:
+            try:
+                fixed = await _repair_chair_memo(repair_client, answer, rejected, allowed)
+                if fixed:
+                    answer = fixed
+                    passed, checked, rejected = verify_numeric_grounding(answer, allowed)
+                    repaired = True
+                    for t in reversed(turns):
+                        if t["agent"] == "Risk_Committee_Chair":
+                            t["content"] = fixed
+                            break
+            finally:
+                if owned_client:
+                    try:
+                        await repair_client.close()
+                    except Exception:
+                        pass
+
+    source = "autogen_committee"
+    if not answer or not passed:
+        answer, source = _deterministic_fallback(steps, toolbox.citations), "guard_fallback"
+        passed, checked, rejected = verify_numeric_grounding(answer, allowed + _numbers_from(steps))
+
+    total_ms = round((time.perf_counter() - t_start) * 1000, 1)
+    est_ctx = estimate_tokens("\n".join(t["content"] for t in turns))
+    out = {
+        "request_id": rid,
+        "engine": "autogen",
+        "answer": answer,
+        "source": source,
+        "models": models_used,
+        "turns": turns,
+        "steps": steps,
+        "citations": toolbox.citations,
+        "stop_reason": str(getattr(task_result, "stop_reason", "answered") or "answered"),
+        "guard": {"passed": passed, "checked": checked, "rejected": rejected, "repaired": repaired},
+        "tokens": {**usage, "estimated_context_tokens": est_ctx},
+        "latency_ms": total_ms,
+    }
+    log_event(
+        "autogen.final",
+        request_id=rid,
+        turns=len(turns),
+        steps=len(steps),
+        tools=[s["tool"] for s in steps],
+        source=source,
+        guard_passed=passed,
+        rejected=len(rejected),
+        citations=len(toolbox.citations),
+        latency_ms=total_ms,
+        total_tokens=usage["total_tokens"],
+        models=models_used,
+    )
+    return out

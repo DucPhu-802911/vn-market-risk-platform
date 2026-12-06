@@ -2243,3 +2243,41 @@ select {
 .ai-cites a { color: var(--text-primary); text-decoration: underline; text-underline-offset: 2px; }
 .ai-cite-doc { color: var(--text-secondary); }
 .ai-cite-note { color: var(--text-muted); font-size: 10px; }
+
+/* ---- [AI] AutoGen multi-agent committee deliberation ---- */
+.ai-turns {
+  margin: 6px 12px 0;
+  border: 1px solid var(--panel-border-subtle);
+  background: var(--panel-header-bg);
+  font-size: 11px;
+}
+.ai-turns summary {
+  cursor: pointer;
+  padding: 5px 8px;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  user-select: none;
+}
+.ai-turn-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 8px 6px;
+  display: grid;
+  gap: 6px;
+}
+.ai-turn-item {
+  border-top: 1px solid var(--panel-border-subtle);
+  padding-top: 5px;
+}
+.ai-turn-agent {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin-bottom: 2px;
+}
+.ai-turn-text {
+  white-space: pre-line;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}

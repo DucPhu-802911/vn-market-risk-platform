@@ -7,7 +7,7 @@ Every figure below is copied from a reproducible artifact. Nothing is rounded up
 | `docs/validation_report.md` | Walk-forward precision / lift for the scorecard and both baselines, sample sizes, by-exchange breakdown, legacy-strategy audit, DQ classification |
 | `web/public/data/dashboard_bundle.json` (`meta`, `stress_test`, `pipeline`) | Universe, date range, loan-book size, stress scenario outputs, DQ quarantine counts |
 | `data/vn_market_ohlcv_audit.json` | Row counts, source mix (CafeF vs VNDirect), cross-source agreement per ticker |
-| `.\.venv\Scripts\pytest.exe -v` | Automated test count (**175 passed**) |
+| `.\.venv\Scripts\pytest.exe -v` | Automated test count (**205 passed**) |
 
 > **Honesty guardrails for interviews**
 > - The 6-factor scorecard did **not** beat the volatility-only baseline on the walk-forward test (lift **2.12x** vs **2.35x**). Both beat random selection (**1.00x**). Present this as a measured finding, not as a win.
@@ -28,7 +28,7 @@ Every figure below is copied from a reproducible artifact. Nothing is rounded up
   - A ticker is spliced only when raw closes agree on the overlap (±0.5%).
   - A dividend, bonus issue or split that re-bases the source history is detected as one constant adjustment factor; the stored `adj_close` is then rescaled so returns stay exact.
   - Inconsistent tickers are not advanced that day; nothing is fabricated.
-  - **175 pytest tests** cover the pipeline, including the splice rules, look-ahead and Gold-vs-web parity.
+  - **205 pytest tests** cover the pipeline, including the splice rules, look-ahead, RAG/agents and Gold-vs-web parity.
 - Built Silver-layer data-quality checks (OHLC envelope, non-positive prices, exchange price-band audit).
   - **126** CafeF rows failed and were repaired from VNDirect.
   - **416** raw moves beyond the stock's exchange band were classified: **269** corporate-action ex-dates, **142** HNX/UPCoM→HOSE venue transfers and **5** unadjusted outliers. None of them is counted as a fake floor-limit close.
@@ -47,7 +47,7 @@ Every figure below is copied from a reproducible artifact. Nothing is rounded up
   - Một mã chỉ được nối khi giá đóng cửa thô khớp nhau trên vùng chồng lấn (±0,5%).
   - Cổ tức, thưởng cổ phiếu hay chia tách làm nguồn điều chỉnh lại lịch sử sẽ được nhận diện qua một hệ số điều chỉnh cố định; khi đó `adj_close` đã lưu được quy đổi lại để lợi suất vẫn chính xác.
   - Mã không nhất quán thì không được cập nhật trong ngày; không có dữ liệu nào bị bịa ra.
-  - **175 bài kiểm thử pytest** bao phủ pipeline, gồm quy tắc nối dữ liệu, look-ahead và việc Gold khớp với dữ liệu web.
+  - **205 bài kiểm thử pytest** bao phủ pipeline, gồm quy tắc nối dữ liệu, look-ahead, RAG/agent và việc Gold khớp với dữ liệu web.
 - Xây dựng các kiểm tra chất lượng dữ liệu ở lớp Silver (biên OHLC, giá không dương, kiểm toán biên độ giá theo sàn).
   - **126** dòng CafeF bị lỗi và được sửa từ VNDirect.
   - **416** biến động giá thô vượt biên độ sàn được phân loại: **269** ngày giao dịch không hưởng quyền, **142** phiên trước khi chuyển sàn từ HNX/UPCoM sang HOSE và **5** điểm bất thường chưa được điều chỉnh. Không phiên nào trong số đó bị tính nhầm thành phiên giảm sàn.
@@ -131,12 +131,13 @@ Sources: `docs/rag_eval_report.md` (offline retrieval and live agent evaluation)
   - **Chunking:** **416** chunks that follow the legal structure (one Điều per chunk, long articles split by khoản) and carry exact citations, such as "87/QĐ-UBCK, Quy chế, Điều 9".
   - **Embedding and search:** `gemini-embedding-001` vectors, served from an in-process **Qdrant** collection inside **FastAPI**.
 - Evaluated retrieval offline in CI on **31** labelled VI/EN questions. Dense vectors reached **100% hit@5 / MRR 0.93**, against **71% / 0.61** for BM25 and **87% / 0.73** for equal-weight RRF hybrid. I chose dense retrieval with a BM25 fallback from this evaluation, and did not tune fusion weights on the test set.
-- Built a **ReAct agent** on Gemini function calling. Its 5 tools are scorecard, top risk, a 5,000-account stress test, alerts and regulation search.
-  - Every step is traced, there is a token budget and a step budget, and logs are structured JSON.
-  - A **numeric anti-hallucination guard** checks the final answer against the tool outputs.
-  - Live evaluation (10 questions): **100%** guard pass rate, tool-selection accuracy and citation rate; **2.9 s** median latency.
+- Built **three AI agent runtimes** sharing the same 5 tools (scorecard, top risk, 5,000-account stress test, alerts, regulation RAG) and numeric anti-hallucination guard:
+  - **Custom ReAct** (`rag/agent.py`): native Gemini function calling with step/token budgets, structured JSON logs, 10/10 guard pass & tool accuracy on live eval (2.9 s median).
+  - **LangChain / LangGraph ReAct** (`rag/langchain_agent.py`): Pydantic `StructuredTool` wrappers inside `create_react_agent` with `ChatGoogleGenerativeAI` (`POST /api/ai/agent`, `engine="langchain"`).
+  - **AutoGen 3-Agent Margin Risk Committee** (`rag/autogen_committee.py`): `RoundRobinGroupChat` (`Quant_Risk_Analyst` → `Compliance_Officer` → `Risk_Committee_Chair`) over Gemini's OpenAI-compatible endpoint (`POST /api/ai/committee`).
 - Debugged production LLM issues:
   - **Model fallback broke conversations:** Gemini rejected mid-conversation model switches (missing `thought_signature`). Fixed by pinning the model per run and retrying a 429 on the same model.
+  - **AutoGen + Gemini OpenAI-compat 400:** Gemini rejected AutoGen's internal `reflect_on_tool_use` turn when `thought_signature` was omitted. Fixed via `reflect_on_tool_use=False`, which also halved LLM calls per committee run (5 → 3).
   - **Guard false positive:** an escaped newline in the JSON dump hid a "200%" from the guard. Fixed with value-level number extraction and a regression test.
 - Exposed the same tools through an **MCP server** and shipped a **Dockerfile + docker-compose** (API + Qdrant). The whole stack runs on free tiers.
 
@@ -146,11 +147,12 @@ Sources: `docs/rag_eval_report.md` (offline retrieval and live agent evaluation)
   - **Chia đoạn:** **416** đoạn theo cấu trúc pháp lý (mỗi đoạn một Điều, Điều dài thì tách theo khoản), mỗi đoạn có trích dẫn chính xác, ví dụ "87/QĐ-UBCK, Quy chế, Điều 9".
   - **Embedding và tìm kiếm:** vector `gemini-embedding-001`, lưu trên **Qdrant** chạy ngay trong **FastAPI**.
 - Đánh giá truy hồi offline trong CI trên **31** câu hỏi Việt/Anh có gán nhãn. Tìm kiếm vector đạt **100% hit@5 / MRR 0,93**, so với **71% / 0,61** của BM25 và **87% / 0,73** của hybrid RRF trọng số đều. Từ kết quả này, tôi chọn tìm kiếm vector, có BM25 dự phòng, và không tinh chỉnh trọng số trên chính tập đánh giá.
-- Xây dựng **agent ReAct** trên function calling của Gemini, gồm 5 tool: scorecard, top rủi ro, stress test 5.000 tài khoản, cảnh báo và tra cứu quy định.
-  - Mỗi bước đều được ghi lại, có giới hạn token và số bước, log dạng JSON có cấu trúc.
-  - **Bộ kiểm tra số liệu chống bịa** đối chiếu câu trả lời cuối với kết quả của tool.
-  - Đánh giá trực tiếp trên 10 câu: **100%** câu qua bộ kiểm tra, chọn đúng tool và có trích dẫn; độ trễ trung vị **2,9 giây**.
+- Xây dựng **ba runtime AI agent** dùng chung 5 tool (scorecard, top rủi ro, stress test 5.000 tài khoản, cảnh báo, tra cứu quy định) và bộ kiểm tra số liệu chống bịa:
+  - **Custom ReAct** (`rag/agent.py`): function calling trực tiếp trên Gemini, có giới hạn bước/token, log JSON có cấu trúc; đánh giá trực tiếp 10 câu đạt 100% qua bộ kiểm tra, chọn đúng tool và có trích dẫn (độ trễ trung vị 2,9 giây).
+  - **LangChain / LangGraph ReAct** (`rag/langchain_agent.py`): bọc 5 tool thành `StructuredTool` (Pydantic) chạy trong `create_react_agent` với `ChatGoogleGenerativeAI` (`POST /api/ai/agent`, `engine="langchain"`).
+  - **AutoGen 3-Agent Margin Risk Committee** (`rag/autogen_committee.py`): `RoundRobinGroupChat` gồm `Quant_Risk_Analyst` → `Compliance_Officer` → `Risk_Committee_Chair` qua endpoint tương thích OpenAI của Gemini (`POST /api/ai/committee`).
 - Xử lý lỗi LLM khi chạy thật:
   - **Đổi model làm hỏng hội thoại:** Gemini từ chối khi đổi model giữa chừng (thiếu `thought_signature`). Đã sửa bằng cách cố định model trong mỗi lượt chạy và thử lại lỗi 429 trên cùng model.
+  - **Lỗi HTTP 400 giữa AutoGen và Gemini OpenAI-compat:** Gemini từ chối lượt `reflect_on_tool_use` nội bộ của AutoGen khi thiếu `thought_signature`. Đã sửa bằng `reflect_on_tool_use=False`, đồng thời giảm số lượt gọi LLM mỗi phiên hội đồng từ 5 xuống 3.
   - **Bộ kiểm tra báo nhầm:** ký tự xuống dòng bị escape trong chuỗi JSON làm bộ kiểm tra không thấy "200%". Đã sửa bằng cách trích số theo từng giá trị, kèm test hồi quy.
 - Cung cấp cùng bộ tool qua **MCP server**, kèm **Dockerfile + docker-compose** (API + Qdrant). Toàn bộ chạy trên gói miễn phí.

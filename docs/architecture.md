@@ -43,7 +43,7 @@ risk_alerts / pipeline_runs"]
 + data/tickers/*.json (lazy)"]
         API["FastAPI (api/main.py)
 /api/stress-test (5,000 accts)
-/api/ai/chat (numeric guard)"]
+/api/ai/chat · /agent · /committee"]
         WEB["Koyfin-Style React Workspace
 (web/src/)"]
         BRF["Morning Brief (brief/)
@@ -97,11 +97,12 @@ flowchart LR
     IDX --> BM["bm25.py<br/>uni+bigram, diacritic folding"]
     QD & BM --> RET["retriever.py<br/>vector | bm25 | RRF hybrid"]
     RET --> TOOLS["tools.py<br/>5 tools"]
-    TOOLS --> AGENT["agent.py<br/>ReAct on Gemini function calling<br/>numeric guard + citations"]
-    AGENT --> API["/api/ai/agent · /api/rag/search"]
+    TOOLS --> AGENT["agent.py (Custom ReAct)<br/>langchain_agent.py (LangGraph)<br/>autogen_committee.py (3-Agent)"]
+    AGENT --> API["/api/ai/agent · /api/ai/committee · /api/rag/search"]
     TOOLS --> MCP["mcp_server.py"]
 ```
 
+- **Agent Runtimes:** All three runtimes share the same 5 `ToolBox` tools, Qdrant retriever, and value-level `verify_numeric_grounding` guard (with 1 repair turn + deterministic fallback). LangChain/LangGraph wraps the tools as Pydantic `StructuredTool`s via `create_react_agent`; AutoGen orchestrates `Quant_Risk_Analyst` → `Compliance_Officer` → `Risk_Committee_Chair` in `RoundRobinGroupChat` against Gemini's OpenAI-compatible endpoint (`reflect_on_tool_use=False`).
 - **Evaluation:** `scripts/eval_rag.py` runs offline with cached query vectors, inside CI through `tests/test_rag.py`. `scripts/eval_agent_live.py` measures the live agent. Results are in `docs/rag_eval_report.md`.
-- **Budgets:** each run is capped at 6 steps, 38 s and 12k estimated context tokens. Each search packs passages into 2,500 tokens. One model is pinned per run.
+- **Budgets & Memory:** Custom ReAct is capped at 6 steps, 38 s and 12k estimated context tokens; each search packs passages into 2,500 tokens. LangChain/AutoGen modules are imported lazily; full-process RSS with all libraries loaded is ~160 MB.
 - **Logs:** one JSON object per line (`event`, `request_id`, tool, latency, tokens). API keys and raw prompts are never logged.
