@@ -2211,3 +2211,35 @@ select {
 .honest-note strong {
   color: var(--text-primary);
 }
+
+/* ---- [AI] ReAct agent trace + citations ---- */
+.ai-answer { white-space: pre-line; }
+.ai-chip-agent { border-style: dashed; }
+.ai-trace {
+  list-style: none;
+  margin: 6px 12px 0;
+  padding: 6px 8px;
+  border: 1px solid var(--panel-border-subtle);
+  background: var(--panel-header-bg);
+  font-size: 10.5px;
+  display: grid;
+  gap: 3px;
+}
+.ai-trace li { display: grid; grid-template-columns: 26px 128px minmax(0, 1fr) 118px; gap: 6px; align-items: baseline; }
+.ai-trace-step { color: var(--text-muted); }
+.ai-trace-tool { font-weight: 700; color: var(--text-primary); }
+.ai-trace-args { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-trace-meta { color: var(--text-muted); text-align: right; font-variant-numeric: tabular-nums; }
+.ai-trace-preview {
+  grid-column: 2 / -1;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-trace-err .ai-trace-tool { color: #d9383a; }
+.ai-cites { list-style: none; margin: 6px 12px 2px; padding: 0; font-size: 11px; display: grid; gap: 2px; }
+.ai-cite-ref { color: var(--text-muted); }
+.ai-cites a { color: var(--text-primary); text-decoration: underline; text-underline-offset: 2px; }
+.ai-cite-doc { color: var(--text-secondary); }
+.ai-cite-note { color: var(--text-muted); font-size: 10px; }

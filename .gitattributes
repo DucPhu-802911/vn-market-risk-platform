@@ -1,0 +1,6 @@
+# RAG corpus + index: byte-stable across OSes (the index manifest hashes chunk text)
+data/rag/**/*.txt text eol=lf
+data/rag/**/*.json text eol=lf
+data/rag/**/*.jsonl text eol=lf
+*.npy binary
+*.gz binary

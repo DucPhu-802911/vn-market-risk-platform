@@ -30,6 +30,7 @@ FAKES: Dict[str, str] = {
     "github-token": _j("gh", "p_", "FAKEfakeFAKEfakeFAKEfake1234"),
     "sk-secret-key": _j("s", "k-", "proj-", "FAKEfakeFAKEfakeFAKEfake"),
     "supabase-secret-key": _j("sb_", "secret_", "FAKEfakeFAKEfake_0123456789"),
+    "named-secret-value": _j("JWT_", "SECRET=", "aZ3kQ9pLm2Xv8Rt5Yw1Nb7Hc4Df6Gs0Jq"),
     "aws-access-key": _j("AK", "IA", "ABCDEFGHIJKLMNOP"),
     "private-key": _j("-----BEGIN ", "RSA ", "PRIVATE KEY", "-----"),
     "db-url-password": _j("postgres", "ql://", "app_user:", "S3cretPassw0rd", "@db.example.com:5432/app"),

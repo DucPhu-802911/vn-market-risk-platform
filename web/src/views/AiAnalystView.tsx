@@ -3,7 +3,17 @@ import { CornerDownLeft } from 'lucide-react';
 import { DashboardBundle, RiskAlert, ScorecardRow } from '../types/market';
 import { TierBadge } from '../components/TickerBadges';
 import { fmtNum, fmtPct } from '../utils/format';
-import { API_BASE_URL, ApiHealth, apiLikelyAsleep, probeApiHealth, runAiChat, wakeApi } from '../utils/apiEngine';
+import {
+  API_BASE_URL,
+  AgentCitation,
+  AgentStep,
+  ApiHealth,
+  apiLikelyAsleep,
+  probeApiHealth,
+  runAgent,
+  runAiChat,
+  wakeApi,
+} from '../utils/apiEngine';
 import { GuardResult, verifyNumericGrounding } from '../utils/numericGuard';
 
 /**
@@ -58,7 +68,17 @@ interface TranscriptEntry {
   source?: string;
   guard?: GuardResult;
   note?: string;
+  mode?: 'agent' | 'qa';
+  steps?: AgentStep[];
+  citations?: AgentCitation[];
+  totalTokens?: number;
+  repaired?: boolean;
 }
+
+const AGENT_QUERIES: string[] = [
+  'Hạn mức cho vay giao dịch ký quỹ của công ty chứng khoán được quy định thế nào?',
+  'So sánh biên độ giá HOSE và HNX, rồi chạy stress test giảm 15% với 3 phiên khóa sàn',
+];
 
 /** Trim to at most `d` decimals, no grouping changes beyond en-US thousands separators. */
 const n = (v: number | null | undefined, d = 2): string =>
@@ -316,6 +336,7 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
   const [health, setHealth] = useState<ApiHealth | null>(null);
   const [probed, setProbed] = useState(false);
   const [waking, setWaking] = useState(false);
+  const [mode, setMode] = useState<'agent' | 'qa'>('agent');
   const [scope, setScope] = useState<string>('ALL');
   const [question, setQuestion] = useState('');
   const [entries, setEntries] = useState<TranscriptEntry[]>([]);
@@ -392,6 +413,35 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
       patch(id, { note: 'Waking the live API (Render free tier cold start, up to ~60 s)…' });
       await wakeApi();
       patch(id, { note: undefined });
+    }
+    if (mode === 'agent' && health?.ai_agent_ready) {
+      patch(id, { note: 'Agent reasoning: choosing tools (scorecard / stress / alerts / regulation search)…' });
+      let ar = await runAgent(q, scopeTicker);
+      if (!ar.ok && (ar.error === 'Request timed out' || ar.error === 'Network error')) {
+        patch(id, { note: 'Live API did not answer; waking it and retrying once…' });
+        const woken = await wakeApi();
+        if (woken?.ai_agent_ready) ar = await runAgent(q, scopeTicker);
+      }
+      if (ar.ok) {
+        const d = ar.data;
+        patch(id, {
+          status: 'done',
+          mode: 'agent',
+          answer: d.answer,
+          model: d.models.join(' → ') || null,
+          latencyMs: d.latency_ms,
+          source: d.source,
+          guard: { passed: d.guard.passed, checked: d.guard.checked, rejected: d.guard.rejected },
+          repaired: d.guard.repaired,
+          steps: d.steps,
+          citations: d.citations,
+          totalTokens: d.tokens.total_tokens,
+          note: undefined,
+        });
+      } else {
+        patch(id, offline(`Agent unavailable (${ar.error}); answered by grounded offline synthesis.`));
+      }
+      return;
     }
     let res = await runAiChat(q, ticker);
     if (!res.ok && (res.error === 'Request timed out' || res.error === 'Network error')) {
@@ -475,6 +525,21 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
                 {entries.filter((e) => e.status === 'done').length} answered · newest first
               </span>
             </div>
+            {engine === 'live' && health?.ai_agent_ready && (
+              <div className="segmented" role="tablist" aria-label="AI mode">
+                <button
+                  type="button"
+                  className={mode === 'agent' ? 'active' : ''}
+                  onClick={() => setMode('agent')}
+                  title="ReAct agent: Gemini function calling over scorecard, stress test, alerts and regulation RAG"
+                >
+                  Agent · ReAct + RAG
+                </button>
+                <button type="button" className={mode === 'qa' ? 'active' : ''} onClick={() => setMode('qa')}>
+                  Q&amp;A
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="ai-chips" role="toolbar" aria-label="Quick institutional queries">
@@ -490,6 +555,15 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
                 {qq.label}
               </button>
             ))}
+            {engine === 'live' &&
+              health?.ai_agent_ready &&
+              mode === 'agent' &&
+              AGENT_QUERIES.map((aq, i) => (
+                <button key={aq} type="button" className="ai-chip ai-chip-agent" disabled={pending} onClick={() => ask(aq)}>
+                  <span className="ai-chip-idx mono">{QUICK_QUERIES.length + i + 1}</span>
+                  {aq}
+                </button>
+              ))}
           </div>
 
           <form
@@ -539,9 +613,50 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
                   <div className="ai-entry-body ai-pending mono">{e.note ?? 'Querying /api/ai/chat…'}</div>
                 ) : (
                   <>
-                    <div className="ai-entry-body">{e.answer}</div>
+                    <div className="ai-entry-body ai-answer">{e.answer}</div>
+                    {e.steps && e.steps.length > 0 && (
+                      <ol className="ai-trace mono" aria-label="Agent reasoning trace">
+                        {e.steps.map((s, i) => (
+                          <li key={i} className={s.ok ? '' : 'ai-trace-err'}>
+                            <span className="ai-trace-step">#{s.step}</span>
+                            <span className="ai-trace-tool">{s.tool}</span>
+                            <span className="ai-trace-args">{JSON.stringify(s.args)}</span>
+                            <span className="ai-trace-meta">
+                              {fmtNum(s.latency_ms, 0)} ms · ~{s.result_tokens} tok
+                            </span>
+                            <span className="ai-trace-preview" title={s.result_preview}>
+                              {s.result_preview}
+                            </span>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                    {e.citations && e.citations.length > 0 && (
+                      <ul className="ai-cites" aria-label="Sources">
+                        {e.citations.map((c) => (
+                          <li key={c.chunk_id} title={c.status_note ?? ''}>
+                            <span className="ai-cite-ref mono">[{c.ref}]</span>{' '}
+                            {c.url && c.url.startsWith('http') ? (
+                              <a href={c.url} target="_blank" rel="noopener noreferrer">
+                                {c.citation}
+                              </a>
+                            ) : (
+                              <span>{c.citation}</span>
+                            )}
+                            {c.doc_title && <span className="ai-cite-doc"> — {c.doc_title}</span>}
+                            {c.status_note && <span className="ai-cite-note"> · {c.status_note}</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                     <footer className="ai-entry-meta mono">
-                      <span>{e.engine === 'live' ? 'Live Gemini API' : 'Grounded Offline'}</span>
+                      <span>
+                        {e.engine !== 'live'
+                          ? 'Grounded Offline'
+                          : e.mode === 'agent'
+                            ? 'ReAct Agent · Gemini'
+                            : 'Live Gemini API'}
+                      </span>
                       <span>Model: {e.model ?? '—'}</span>
                       <span>Latency: {e.latencyMs != null ? `${fmtNum(e.latencyMs, 0)} ms` : '—'}</span>
                       {e.guard && (
@@ -554,6 +669,9 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
                           {e.guard.rejected.length ? `, ${e.guard.rejected.length} rejected` : ''})
                         </span>
                       )}
+                      {e.totalTokens != null && e.totalTokens > 0 && <span>Tokens: {fmtNum(e.totalTokens, 0)}</span>}
+                      {e.repaired && <span>Guard repair: 1 rewrite</span>}
+                      {e.source === 'guard_fallback' && <span>Agent text rejected → tool summary shown</span>}
                       {e.source === 'grounded_fallback_guard_rejected' && (
                         <span>LLM text rejected → deterministic fallback shown</span>
                       )}

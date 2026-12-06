@@ -27,6 +27,8 @@ export interface ApiHealth {
   accounts_loaded: number;
   /** `true` when the server has GEMINI_API_KEY configured (POST /api/ai/chat available). */
   ai_chat_ready: boolean;
+  /** `true` when POST /api/ai/agent (ReAct + regulation RAG) is available. */
+  ai_agent_ready: boolean;
 }
 
 export interface ServerStressParams {
@@ -134,6 +136,7 @@ async function probeApiHealthUncached(timeoutMs: number): Promise<ApiHealth | nu
     as_of_date: body.as_of_date ?? null,
     accounts_loaded: body.accounts_loaded,
     ai_chat_ready: body.ai_chat_ready === true,
+    ai_agent_ready: body.ai_agent_ready === true,
   };
 }
 
@@ -225,4 +228,91 @@ export async function runServerStressTest(params: ServerStressParams): Promise<S
   )) as StressScenario | null;
   if (!body || typeof body.accounts_called !== 'number' || !Array.isArray(body.top_impacted_tickers)) return null;
   return body;
+}
+
+// ---------------------------------------------------------------------------------------------
+// POST /api/ai/agent — ReAct agent (Gemini function calling) over risk tools + regulation RAG
+// ---------------------------------------------------------------------------------------------
+const AI_AGENT_TIMEOUT_MS = 50000; // the server bounds the whole agent run to ~38 s
+
+export interface AgentStep {
+  step: number;
+  thought: string | null;
+  tool: string;
+  args: Record<string, unknown>;
+  latency_ms: number;
+  llm_latency_ms: number | null;
+  result_tokens: number;
+  ok: boolean;
+  result_preview: string;
+}
+
+export interface AgentCitation {
+  ref: number;
+  chunk_id: string;
+  citation: string;
+  doc_title: string | null;
+  doc_number: string | null;
+  issuer: string | null;
+  url: string | null;
+  accessed: string | null;
+  status_note: string | null;
+  score: number;
+  bm25_rank: number | null;
+  vector_rank: number | null;
+}
+
+export interface AgentResponse {
+  request_id: string;
+  answer: string;
+  source: string;
+  models: string[];
+  steps: AgentStep[];
+  citations: AgentCitation[];
+  stop_reason: string;
+  guard: { passed: boolean; checked: string[]; rejected: string[]; repaired: boolean };
+  tokens: { prompt_tokens: number; output_tokens: number; total_tokens: number; estimated_context_tokens: number };
+  latency_ms: number;
+}
+
+export type AgentResult = { ok: true; data: AgentResponse } | { ok: false; error: string };
+
+export async function runAgent(question: string, ticker: string | null): Promise<AgentResult> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), AI_AGENT_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/ai/agent`, {
+      method: 'POST',
+      cache: 'no-store',
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(ticker ? { question, ticker } : { question }),
+    });
+    const isJson = (res.headers.get('content-type') ?? '').includes('application/json');
+    const body = isJson ? ((await res.json()) as Partial<AgentResponse> & { detail?: unknown }) : null;
+    if (!res.ok || !body || typeof body.answer !== 'string') {
+      return { ok: false, error: body && typeof body.detail === 'string' ? body.detail : `HTTP ${res.status}` };
+    }
+    markApiOk();
+    return {
+      ok: true,
+      data: {
+        request_id: body.request_id ?? '',
+        answer: body.answer,
+        source: body.source ?? 'gemini_agent',
+        models: Array.isArray(body.models) ? body.models : [],
+        steps: Array.isArray(body.steps) ? body.steps : [],
+        citations: Array.isArray(body.citations) ? body.citations : [],
+        stop_reason: body.stop_reason ?? 'answered',
+        guard: body.guard ?? { passed: false, checked: [], rejected: [], repaired: false },
+        tokens: body.tokens ?? { prompt_tokens: 0, output_tokens: 0, total_tokens: 0, estimated_context_tokens: 0 },
+        latency_ms: typeof body.latency_ms === 'number' ? body.latency_ms : 0,
+      },
+    };
+  } catch (err) {
+    const aborted = err instanceof DOMException && err.name === 'AbortError';
+    return { ok: false, error: aborted ? 'Request timed out' : 'Network error' };
+  } finally {
+    window.clearTimeout(timer);
+  }
 }

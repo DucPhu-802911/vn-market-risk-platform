@@ -1,0 +1,234 @@
+{
+  "summary": {
+    "n": 10,
+    "errors": 0,
+    "guard_pass_rate": 1.0,
+    "repaired": 1,
+    "fallbacks": 0,
+    "tool_selection_accuracy": 1.0,
+    "citation_rate_when_expected": 1.0,
+    "p50_latency_s": 2.875,
+    "max_latency_s": 3.43,
+    "median_total_tokens": 3873.5,
+    "models": [
+      "gemini-flash-lite-latest"
+    ],
+    "run_at": "2026-12-06 06:42"
+  },
+  "rows": [
+    {
+      "question": "Hạn mức cho vay giao dịch ký quỹ của công ty chứng khoán được quy định thế nào?",
+      "tools": [
+        "search_regulations"
+      ],
+      "needed": [
+        "search_regulations"
+      ],
+      "tools_ok": true,
+      "guard_passed": true,
+      "repaired": false,
+      "source": "gemini_agent",
+      "citations": 4,
+      "cite_ok": true,
+      "latency_s": 3.29,
+      "total_tokens": 4223,
+      "models": [
+        "gemini-flash-lite-latest"
+      ],
+      "answer": "Theo Quyết định 87/QĐ-UBCK (Quy chế hướng dẫn giao dịch ký quỹ chứng khoán, Điều 9), hạn mức cho vay giao dịch ký quỹ được quy định như sau [1]:\n\n- Tổng dư nợ cho vay giao dịch ký quỹ của một công ty chứng khoán không được vượt quá 200% vốn chủ sở hữu [1].\n- Tổng mức cho vay đối với một khách hàng không được vượt quá 3% vốn chủ sở hữu [1].\n- Tổng dư nợ đối với một loại chứng khoán không được vượt quá 10% vốn chủ sở hữu [1].\n- Tổng số chứng khoán cho vay không được vượt quá 5% tổng số chứng khoán niêm yết của một tổ chức niêm yết [1]."
+    },
+    {
+      "question": "Biên độ dao động giá trên HNX là bao nhiêu và văn bản nào quy định?",
+      "tools": [
+        "search_regulations"
+      ],
+      "needed": [
+        "search_regulations"
+      ],
+      "tools_ok": true,
+      "guard_passed": true,
+      "repaired": false,
+      "source": "gemini_agent",
+      "citations": 4,
+      "cite_ok": true,
+      "latency_s": 2.83,
+      "total_tokens": 3630,
+      "models": [
+        "gemini-flash-lite-latest"
+      ],
+      "answer": "- Biên độ dao động giá trên HNX là ±10% so với giá tham chiếu (không quy định đối với trái phiếu doanh nghiệp) [1].\n- Được quy định tại tài liệu: Quy định giao dịch chứng khoán tại sàn HNX, Mục 7 (Biên độ dao động giá) [1]. Lưu ý: tài liệu này là tài liệu tóm tắt của công ty chứng khoán (nguồn thứ cấp), không phải văn bản pháp quy gốc [1]."
+    },
+    {
+      "question": "Nhà đầu tư nước ngoài có được giao dịch ký quỹ không?",
+      "tools": [
+        "search_regulations"
+      ],
+      "needed": [
+        "search_regulations"
+      ],
+      "tools_ok": true,
+      "guard_passed": true,
+      "repaired": false,
+      "source": "gemini_agent",
+      "citations": 4,
+      "cite_ok": true,
+      "latency_s": 2.91,
+      "total_tokens": 4260,
+      "models": [
+        "gemini-flash-lite-latest"
+      ],
+      "answer": "- Nhà đầu tư nước ngoài không được thực hiện giao dịch ký quỹ (Thông tư 120/2020/TT-BTC, Điều 9, khoản 2).\n- Công ty chứng khoán không được cho khách hàng vay tiền để thực hiện giao dịch ký quỹ khi khách hàng là nhà đầu tư nước ngoài (Quyết định 87/QĐ-UBCK, Quy chế, Điều 10, khoản 1, điểm đ)."
+    },
+    {
+      "question": "Top 5 mã rủi ro cao nhất trên sàn HNX hôm nay và tỷ lệ ký quỹ đề xuất?",
+      "tools": [
+        "top_risk"
+      ],
+      "needed": [
+        "top_risk"
+      ],
+      "tools_ok": true,
+      "guard_passed": true,
+      "repaired": false,
+      "source": "gemini_agent",
+      "citations": 0,
+      "cite_ok": true,
+      "latency_s": 2.62,
+      "total_tokens": 2742,
+      "models": [
+        "gemini-flash-lite-latest"
+      ],
+      "answer": "Top 5 mã rủi ro cao nhất trên sàn HNX (tính đến ngày 2026-12-04):\n- HGM (Materials): điểm rủi ro 81.5, hạng E, tỷ lệ ký quỹ đề xuất 0%\n- DVM (Healthcare): điểm rủi ro 80.05, hạng E, tỷ lệ ký quỹ đề xuất 0%\n- DHT (Healthcare): điểm rủi ro 72.95, hạng E, tỷ lệ ký quỹ đề xuất 0%\n- PSD (Consumer): điểm rủi ro 72.7, hạng E, tỷ lệ ký quỹ đề xuất 0%\n- PVB (Energy): điểm rủi ro 69.35, hạng E, tỷ lệ ký quỹ đề xuất 0%"
+    },
+    {
+      "question": "Điểm rủi ro và hạng của HPG là bao nhiêu, yếu tố nào chi phối?",
+      "tools": [
+        "get_scorecard"
+      ],
+      "needed": [
+        "get_scorecard"
+      ],
+      "tools_ok": true,
+      "guard_passed": true,
+      "repaired": false,
+      "source": "gemini_agent",
+      "citations": 0,
+      "cite_ok": true,
+      "latency_s": 2.46,
+      "total_tokens": 2562,
+      "models": [
+        "gemini-flash-lite-latest"
+      ],
+      "answer": "- Điểm rủi ro (Risk Score): 21.15\n- Hạng rủi ro (Risk Tier): Hạng A\n- Tỷ lệ cho vay ký quỹ đề xuất (Suggested Margin Ratio): 50%\n- Các yếu tố chi phối chính:\n- 120D Beta 0.70 (Pct 51)\n- Contained 20D Volatility 19.2% (Pct 21)\n- 250D Max Drawdown -25.3% (Pct 20)"
+    },
+    {
+      "question": "Nếu thị trường giảm 15% kèm 3 phiên khóa sàn thì bao nhiêu tài khoản bị call margin?",
+      "tools": [
+        "run_stress_test"
+      ],
+      "needed": [
+        "run_stress_test"
+      ],
+      "tools_ok": true,
+      "guard_passed": true,
+      "repaired": true,
+      "source": "gemini_agent",
+      "citations": 0,
+      "cite_ok": true,
+      "latency_s": 3.35,
+      "total_tokens": 4270,
+      "models": [
+        "gemini-flash-lite-latest"
+      ],
+      "answer": "- Số tài khoản bị call margin: 1628\n- Tổng số tài khoản trong sổ: 5000\n- Tỷ lệ call LTV: 70%\n- Mức shock: -15%\n- Số phiên khóa sàn: 3"
+    },
+    {
+      "question": "Hôm nay có những cảnh báo rủi ro mức HIGH nào?",
+      "tools": [
+        "get_alerts"
+      ],
+      "needed": [
+        "get_alerts"
+      ],
+      "tools_ok": true,
+      "guard_passed": true,
+      "repaired": false,
+      "source": "gemini_agent",
+      "citations": 0,
+      "cite_ok": true,
+      "latency_s": 2.84,
+      "total_tokens": 3182,
+      "models": [
+        "gemini-flash-lite-latest"
+      ],
+      "answer": "Các cảnh báo rủi ro mức HIGH ngày 2026-12-04 gồm:\n- GVR: Hạ bậc từ C xuống D (Margin cut 30% xuống 20%), điểm 75.4; gia nhập vùng rủi ro cao (Score 75.4, Tier D).\n- SSB: Hạ bậc từ B xuống C (Margin cut 40% xuống 30%), điểm 68.45.\n- DGC: Hạ bậc từ B xuống C (Margin cut 40% xuống 30%), điểm 64.05.\n- EIB: Hạ bậc từ B xuống C (Margin cut 40% xuống 30%), điểm 60.65.\n- HUT: Hạ bậc từ A xuống B (Margin cut 50% xuống 40%), điểm 56.1.\n- VHM: Hạ bậc từ A xuống B (Margin cut 50% xuống 40%), điểm 48.9.\n- SHB: Hạ bậc từ A xuống B (Margin cut 50% xuống 40%), điểm 40.05.\n- KDC: Hạ bậc từ B xuống E (Margin cut 40% xuống 0%), điểm 38.4."
+    },
+    {
+      "question": "SHS đang ở hạng nào, và theo quy định chứng khoán nào được phép giao dịch ký quỹ?",
+      "tools": [
+        "get_scorecard",
+        "search_regulations"
+      ],
+      "needed": [
+        "get_scorecard",
+        "search_regulations"
+      ],
+      "tools_ok": true,
+      "guard_passed": true,
+      "repaired": false,
+      "source": "gemini_agent",
+      "citations": 4,
+      "cite_ok": true,
+      "latency_s": 3.43,
+      "total_tokens": 4634,
+      "models": [
+        "gemini-flash-lite-latest"
+      ],
+      "answer": "- SHS đang ở hạng B (risk score 43.9, suggested margin ratio 40%).\n- Theo quy định chứng khoán, nhà đầu tư trước khi thực hiện giao dịch ký quỹ phải ký hợp đồng giao dịch ký quỹ với công ty chứng khoán được phép cung cấp dịch vụ cho khách hàng vay tiền mua chứng khoán theo quy định pháp luật; nhà đầu tư nước ngoài không được thực hiện giao dịch ký quỹ (Thông tư 120/2020/TT-BTC, Điều 9, khoản 1-2 [2])."
+    },
+    {
+      "question": "What is the daily price limit on HOSE, and how many accounts are force-sold in a 10% market drop?",
+      "tools": [
+        "search_regulations",
+        "run_stress_test"
+      ],
+      "needed": [
+        "run_stress_test",
+        "search_regulations"
+      ],
+      "tools_ok": true,
+      "guard_passed": true,
+      "repaired": false,
+      "source": "gemini_agent",
+      "citations": 4,
+      "cite_ok": true,
+      "latency_s": 3.09,
+      "total_tokens": 4008,
+      "models": [
+        "gemini-flash-lite-latest"
+      ],
+      "answer": "- HOSE daily price limit: +/-7% compared to the reference price for ordinary stocks, closed-end funds, and ETF certificates (352/QĐ-SGDHCM, Quy chế, Điều 9, khoản 6; status note: may have been superseded by VNX rules).\n- Force-sold accounts in a 10% market drop: 0 accounts (out of 5,000 accounts in the synthetic loan book)."
+    },
+    {
+      "question": "Tỷ lệ ký quỹ ban đầu tối thiểu là bao nhiêu?",
+      "tools": [
+        "search_regulations"
+      ],
+      "needed": [
+        "search_regulations"
+      ],
+      "tools_ok": true,
+      "guard_passed": true,
+      "repaired": false,
+      "source": "gemini_agent",
+      "citations": 4,
+      "cite_ok": true,
+      "latency_s": 2.84,
+      "total_tokens": 3739,
+      "models": [
+        "gemini-flash-lite-latest"
+      ],
+      "answer": "Theo quy định:\n- Tỷ lệ ký quỹ ban đầu do công ty chứng khoán quy định nhưng không được thấp hơn 50% (Quyết định 87/QĐ-UBCK, Quy chế, Điều 5) [1]. Lưu ý: văn bản có hiệu lực từ 01/04/2017 [1]."
+    }
+  ]
+}

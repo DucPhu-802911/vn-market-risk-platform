@@ -116,3 +116,41 @@ Every figure below is copied from a reproducible artifact. Nothing is rounded up
   - Tái hiện giai đoạn sụt giảm 2022–2023 bằng mức giảm 20 phiên tệ nhất thực tế của từng mã (trung bình **−36,5%**): **2.547** tài khoản bị gọi ký quỹ, **1.586** tài khoản bị bán giải chấp, thiếu hụt không thu hồi được là **264,77 tỷ VND**.
   - Kịch bản khóa sàn 3 phiên nhóm Bất động sản & Tài chính (HOSE **−19,6%**, HNX **−27,1%**) tạo ra **51** tài khoản bị bán giải chấp và thiếu hụt **7,93 tỷ VND**.
 - Cung cấp stress engine qua endpoint FastAPI `POST /api/stress-test`, chạy trên toàn bộ danh mục. Giao diện web dùng cùng công thức trên mẫu 400 tài khoản để thanh trượt phản hồi tức thì.
+
+---
+
+## 4. AI Engineer (LLM / RAG / Agents)
+
+Sources: `docs/rag_eval_report.md` (offline retrieval and live agent evaluation), `data/rag/sources.json`, `rag/`.
+
+> **Honesty guardrails:** the corpus texts are the original promulgated versions, not consolidated with later amendments; the citations say so. On the 31-question set, hybrid retrieval (equal-weight RRF) **lost** to pure vector search, so present the choice of vector search as an evaluation-driven decision. The live agent evaluation covers only 10 questions.
+
+### English
+- Built a **RAG pipeline over Vietnamese securities regulations**: the Securities Law 54/2019, Circulars 120/121-2020, margin-trading rules 87/QĐ-UBCK and HOSE/HNX trading rules.
+  - **Parsing:** PDF and HTML.
+  - **Chunking:** **416** chunks that follow the legal structure (one Điều per chunk, long articles split by khoản) and carry exact citations, such as "87/QĐ-UBCK, Quy chế, Điều 9".
+  - **Embedding and search:** `gemini-embedding-001` vectors, served from an in-process **Qdrant** collection inside **FastAPI**.
+- Evaluated retrieval offline in CI on **31** labelled VI/EN questions. Dense vectors reached **100% hit@5 / MRR 0.93**, against **71% / 0.61** for BM25 and **87% / 0.73** for equal-weight RRF hybrid. I chose dense retrieval with a BM25 fallback from this evaluation, and did not tune fusion weights on the test set.
+- Built a **ReAct agent** on Gemini function calling. Its 5 tools are scorecard, top risk, a 5,000-account stress test, alerts and regulation search.
+  - Every step is traced, there is a token budget and a step budget, and logs are structured JSON.
+  - A **numeric anti-hallucination guard** checks the final answer against the tool outputs.
+  - Live evaluation (10 questions): **100%** guard pass rate, tool-selection accuracy and citation rate; **2.9 s** median latency.
+- Debugged production LLM issues:
+  - **Model fallback broke conversations:** Gemini rejected mid-conversation model switches (missing `thought_signature`). Fixed by pinning the model per run and retrying a 429 on the same model.
+  - **Guard false positive:** an escaped newline in the JSON dump hid a "200%" from the guard. Fixed with value-level number extraction and a regression test.
+- Exposed the same tools through an **MCP server** and shipped a **Dockerfile + docker-compose** (API + Qdrant). The whole stack runs on free tiers.
+
+### Tiếng Việt
+- Xây dựng **pipeline RAG trên văn bản pháp luật chứng khoán Việt Nam**: Luật Chứng khoán 54/2019, Thông tư 120/121-2020, Quy chế ký quỹ 87/QĐ-UBCK và quy chế giao dịch HOSE/HNX.
+  - **Đọc tài liệu:** PDF và HTML.
+  - **Chia đoạn:** **416** đoạn theo cấu trúc pháp lý (mỗi đoạn một Điều, Điều dài thì tách theo khoản), mỗi đoạn có trích dẫn chính xác, ví dụ "87/QĐ-UBCK, Quy chế, Điều 9".
+  - **Embedding và tìm kiếm:** vector `gemini-embedding-001`, lưu trên **Qdrant** chạy ngay trong **FastAPI**.
+- Đánh giá truy hồi offline trong CI trên **31** câu hỏi Việt/Anh có gán nhãn. Tìm kiếm vector đạt **100% hit@5 / MRR 0,93**, so với **71% / 0,61** của BM25 và **87% / 0,73** của hybrid RRF trọng số đều. Từ kết quả này, tôi chọn tìm kiếm vector, có BM25 dự phòng, và không tinh chỉnh trọng số trên chính tập đánh giá.
+- Xây dựng **agent ReAct** trên function calling của Gemini, gồm 5 tool: scorecard, top rủi ro, stress test 5.000 tài khoản, cảnh báo và tra cứu quy định.
+  - Mỗi bước đều được ghi lại, có giới hạn token và số bước, log dạng JSON có cấu trúc.
+  - **Bộ kiểm tra số liệu chống bịa** đối chiếu câu trả lời cuối với kết quả của tool.
+  - Đánh giá trực tiếp trên 10 câu: **100%** câu qua bộ kiểm tra, chọn đúng tool và có trích dẫn; độ trễ trung vị **2,9 giây**.
+- Xử lý lỗi LLM khi chạy thật:
+  - **Đổi model làm hỏng hội thoại:** Gemini từ chối khi đổi model giữa chừng (thiếu `thought_signature`). Đã sửa bằng cách cố định model trong mỗi lượt chạy và thử lại lỗi 429 trên cùng model.
+  - **Bộ kiểm tra báo nhầm:** ký tự xuống dòng bị escape trong chuỗi JSON làm bộ kiểm tra không thấy "200%". Đã sửa bằng cách trích số theo từng giá trị, kèm test hồi quy.
+- Cung cấp cùng bộ tool qua **MCP server**, kèm **Dockerfile + docker-compose** (API + Qdrant). Toàn bộ chạy trên gói miễn phí.

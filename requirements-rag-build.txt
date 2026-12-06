@@ -1,0 +1,5 @@
+# Only for rebuilding the regulation corpus from the raw PDF/HTML downloads (scripts/build_rag_corpus.py).
+# The API, the agent and the tests read the committed text + index and do not need these.
+-r requirements.txt
+pypdf>=5.0.0
+beautifulsoup4>=4.12.0
