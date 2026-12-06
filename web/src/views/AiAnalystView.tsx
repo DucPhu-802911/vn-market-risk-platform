@@ -579,11 +579,12 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
             </div>
             {engine === 'live' &&
               (health?.ai_agent_ready || health?.ai_langchain_ready || health?.ai_autogen_ready) && (
-                <div className="segmented" role="tablist" aria-label="AI mode">
+                <div className="segmented ai-mode-switch" role="group" aria-label="AI mode">
                   {health?.ai_agent_ready && (
                     <button
                       type="button"
                       className={mode === 'agent' ? 'active' : ''}
+                      aria-pressed={mode === 'agent'}
                       onClick={() => setMode('agent')}
                       title="Custom ReAct agent: native Gemini function calling over 5 risk tools + Qdrant RAG"
                     >
@@ -594,8 +595,9 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
                     <button
                       type="button"
                       className={mode === 'langchain' ? 'active' : ''}
+                      aria-pressed={mode === 'langchain'}
                       onClick={() => setMode('langchain')}
-                      title="LangChain / LangGraph ReAct agent (StructuredTool + create_react_agent)"
+                      title="LangChain / LangGraph ReAct agent (StructuredTool + StateGraph/ToolNode loop)"
                     >
                       LangChain
                     </button>
@@ -604,13 +606,20 @@ export const AiAnalystView: React.FC<AiAnalystViewProps> = ({ bundle, onSelectTi
                     <button
                       type="button"
                       className={mode === 'committee' ? 'active' : ''}
+                      aria-pressed={mode === 'committee'}
                       onClick={() => setMode('committee')}
                       title="AutoGen 3-agent Margin Risk Committee (Quant -> Compliance -> Chair)"
                     >
                       AutoGen · Committee
                     </button>
                   )}
-                  <button type="button" className={mode === 'qa' ? 'active' : ''} onClick={() => setMode('qa')}>
+                  <button
+                    type="button"
+                    className={mode === 'qa' ? 'active' : ''}
+                    aria-pressed={mode === 'qa'}
+                    onClick={() => setMode('qa')}
+                    title="Single-shot data-grounded Q&A over the dashboard bundle (POST /api/ai/chat)"
+                  >
                     Q&amp;A
                   </button>
                 </div>

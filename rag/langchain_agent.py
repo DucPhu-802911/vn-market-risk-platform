@@ -1,7 +1,7 @@
 """LangChain / LangGraph ReAct agent over the shared ToolBox and Qdrant regulation RAG.
 
 Wraps the exact same five tools in `rag/tools.py` as Pydantic-validated LangChain `StructuredTool`s,
-executes a LangGraph `create_react_agent` loop backed by `ChatGoogleGenerativeAI`, and enforces the
+executes a LangGraph ReAct loop (`StateGraph` + `ToolNode`) backed by `ChatGoogleGenerativeAI`, and enforces the
 same value-level `verify_numeric_grounding` anti-hallucination guard and response contract as
 `rag/agent.py`.
 """
@@ -23,6 +23,9 @@ from rag.tokens import estimate_tokens
 from rag.tools import ToolBox, preview, result_tokens
 
 MAX_STEPS = 6
+# Wall-clock budget for the whole run (graph + model fallbacks + repair). One Gemini call is capped at
+# 14 s, so the worst case stays under the browser's 50 s abort in `web/src/utils/apiEngine.ts`.
+TOTAL_BUDGET_S = 32.0
 
 
 class _ScorecardArgs(BaseModel):
@@ -194,15 +197,47 @@ def _invoke_graph(
     lc_tools: List[Any],
     user_text: str,
     max_steps: int,
+    deadline: float,
 ) -> Dict[str, Any]:
-    from langchain_core.messages import HumanMessage
-    from langgraph.prebuilt import create_react_agent
+    """Explicit LangGraph ReAct loop (agent -> tools -> agent) on non-deprecated primitives.
 
-    graph = create_react_agent(chat_model, lc_tools, prompt=SYSTEM_PROMPT)
-    return graph.invoke(
-        {"messages": [HumanMessage(content=user_text)]},
-        config={"recursion_limit": max(6, max_steps * 2 + 2)},
-    )
+    `langgraph.prebuilt.create_react_agent` is deprecated since LangGraph 1.0 in favour of
+    `langchain.agents.create_agent`; this `StateGraph` + `ToolNode` + `tools_condition` graph is the
+    same loop without adding the `langchain` package. Returns `{"messages", "stop_reason"}`.
+    """
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+    from langgraph.errors import GraphRecursionError
+    from langgraph.graph import START, MessagesState, StateGraph
+    from langgraph.prebuilt import ToolNode, tools_condition
+
+    bound = chat_model.bind_tools(lc_tools)
+    system = SystemMessage(content=SYSTEM_PROMPT)
+    flags = {"stop_reason": "answered"}
+
+    # Unannotated on purpose: with `from __future__ import annotations`, LangGraph's type-hint inspection
+    # cannot resolve the function-local `MessagesState` import; the graph schema comes from StateGraph.
+    def call_model(state):  # type: ignore[no-untyped-def]
+        if time.perf_counter() >= deadline:
+            # Out of wall-clock budget: end the loop (no tool calls) and let the caller fall back.
+            flags["stop_reason"] = "time_budget"
+            return {"messages": [AIMessage(content="")]}
+        return {"messages": [bound.invoke([system, *state["messages"]])]}
+
+    builder = StateGraph(MessagesState)
+    builder.add_node("agent", call_model)
+    builder.add_node("tools", ToolNode(lc_tools))
+    builder.add_edge(START, "agent")
+    builder.add_conditional_edges("agent", tools_condition)
+    builder.add_edge("tools", "agent")
+    graph = builder.compile()
+    try:
+        state = graph.invoke(
+            {"messages": [HumanMessage(content=user_text)]},
+            config={"recursion_limit": max(6, max_steps * 2 + 2)},
+        )
+    except GraphRecursionError:
+        return {"messages": [], "stop_reason": "max_steps"}
+    return {"messages": state.get("messages") or [], "stop_reason": flags["stop_reason"]}
 
 
 def run_langchain_agent(
@@ -219,6 +254,7 @@ def run_langchain_agent(
     """Run the LangChain/LangGraph ReAct agent and verify all output numbers via `verify_numeric_grounding`."""
     rid = request_id or new_request_id()
     t_start = time.perf_counter()
+    deadline = t_start + TOTAL_BUDGET_S
     toolbox.citations = []
     user_text = question.strip() + (f"\n(Scope: ticker {ticker.upper()})" if ticker else "")
     allowed: List[str] = extract_numeric_tokens(user_text)
@@ -234,13 +270,16 @@ def run_langchain_agent(
     if chat_model is not None:
         models_used.append(getattr(chat_model, "model", None) or getattr(chat_model, "model_name", "custom_lc_model"))
         active_llm = chat_model
-        result_state = _invoke_graph(chat_model, lc_tools, user_text, max_steps)
+        result_state = _invoke_graph(chat_model, lc_tools, user_text, max_steps, deadline)
     else:
         if not api_key:
             raise LLMError("GEMINI_API_KEY is required for LangChain agent.")
         from langchain_google_genai import ChatGoogleGenerativeAI
 
         for cand in _model_candidates(model):
+            if time.perf_counter() >= deadline:
+                last_err = last_err or TimeoutError("time budget exhausted")
+                break
             steps.clear()
             toolbox.citations = []
             allowed[:] = extract_numeric_tokens(user_text)
@@ -249,11 +288,11 @@ def run_langchain_agent(
                     model=cand,
                     google_api_key=api_key,
                     temperature=0.0,
-                    max_output_tokens=1200,
+                    max_output_tokens=2048,
                     max_retries=0,
                     timeout=14.0,
                 )
-                result_state = _invoke_graph(llm, lc_tools, user_text, max_steps)
+                result_state = _invoke_graph(llm, lc_tools, user_text, max_steps, deadline)
                 active_llm = llm
                 models_used = [cand]
                 break
@@ -271,9 +310,11 @@ def run_langchain_agent(
             raise LLMError(f"LangChain Gemini models exhausted: {str(last_err)[:180]}")
 
     messages = result_state.get("messages") or []
+    stop_reason = result_state.get("stop_reason") or "answered"
     usage = _extract_usage(messages)
     answer = ""
-    for msg in reversed(messages):
+    # Only a run that ended on its own has a final answer; a budget/recursion stop falls back to tool data.
+    for msg in reversed(messages if stop_reason == "answered" else []):
         if getattr(msg, "type", "") == "ai":
             txt = _extract_text(getattr(msg, "content", ""))
             if txt:
@@ -286,7 +327,13 @@ def run_langchain_agent(
 
     passed, checked, rejected = verify_numeric_grounding(answer, allowed)
     repaired = False
-    if answer and not passed and active_llm is not None and hasattr(active_llm, "invoke"):
+    if (
+        answer
+        and not passed
+        and active_llm is not None
+        and hasattr(active_llm, "invoke")
+        and time.perf_counter() < deadline
+    ):
         try:
             from langchain_core.messages import HumanMessage, SystemMessage
 
@@ -320,7 +367,7 @@ def run_langchain_agent(
         "models": models_used,
         "steps": steps,
         "citations": toolbox.citations,
-        "stop_reason": "answered",
+        "stop_reason": stop_reason,
         "guard": {"passed": passed, "checked": checked, "rejected": rejected, "repaired": repaired},
         "tokens": {**usage, "estimated_context_tokens": est_ctx},
         "latency_ms": total_ms,

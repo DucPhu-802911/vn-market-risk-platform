@@ -2137,6 +2137,31 @@ select {
   }
 }
 
+/* AI mode switch (up to 4 options): labels never wrap inside the fixed-height buttons; on a narrow
+   console the header wraps onto a second row and the switch scrolls instead of overflowing the panel. */
+.segmented button {
+  white-space: nowrap;
+}
+
+.ai-console > .panel-header {
+  height: auto;
+  flex-wrap: wrap;
+  row-gap: 3px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+.ai-console > .panel-header .panel-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ai-mode-switch {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
 /* ---------------------------------------------------------------------------
    Multi-exchange (HOSE + HNX) live OHLCV additions
    --------------------------------------------------------------------------- */

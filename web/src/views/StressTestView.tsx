@@ -3,7 +3,14 @@ import { RotateCcw, Sliders } from 'lucide-react';
 import { DashboardBundle, StressScenario } from '../types/market';
 import { TierBadge } from '../components/TickerBadges';
 import { fmtBn, fmtInt, fmtNum } from '../utils/format';
-import { ApiHealth, probeApiHealth, resetApiHealthProbe, runServerStressTest } from '../utils/apiEngine';
+import {
+  API_BASE_URL,
+  ApiHealth,
+  probeApiHealth,
+  resetApiHealthProbe,
+  runServerStressTest,
+  wakeApi,
+} from '../utils/apiEngine';
 
 type EngineMode = 'api' | 'client';
 
@@ -45,7 +52,15 @@ export const StressTestView: React.FC<StressTestViewProps> = ({
   useEffect(() => {
     let cancelled = false;
     probeApiHealth().then((health) => {
-      if (!cancelled) setApiHealth(health);
+      if (cancelled) return;
+      if (health) {
+        setApiHealth(health);
+        return;
+      }
+      if (!API_BASE_URL) return;
+      wakeApi().then((woken) => {
+        if (!cancelled && woken) setApiHealth(woken);
+      });
     });
     return () => {
       cancelled = true;

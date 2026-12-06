@@ -6,6 +6,7 @@ and Qdrant regulation RAG. The Chair's final committee decision passes through `
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -21,6 +22,9 @@ from rag.tools import ToolBox, preview, result_tokens
 
 GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 DECISION_MARKER = "COMMITTEE_DECISION_FINAL"
+# Wall-clock budget for the team run across model fallbacks; the guard-repair call is skipped once it is
+# spent. Keeps the endpoint under the browser's 65 s abort in `web/src/utils/apiEngine.ts`.
+TOTAL_BUDGET_S = 45.0
 
 _QUANT_PROMPT = (
     "You are Quant_Risk_Analyst on a Vietnamese brokerage Margin Risk Committee (VN100: HOSE + HNX). "
@@ -36,8 +40,9 @@ _COMPLIANCE_PROMPT = (
 
 _CHAIR_PROMPT = (
     "You are Risk_Committee_Chair. Synthesize the quantitative tool data from Quant_Risk_Analyst and legal passages "
-    "from Compliance_Officer into a concise Margin Committee Memo (under 170 words, plain text and '-' bullets only; "
-    "answer in Vietnamese if the user request is in Vietnamese, otherwise match the request language): "
+    "from Compliance_Officer into a concise Margin Committee Memo (under 170 words, plain text and '-' bullets only). "
+    "Match the user's request language strictly: English request -> 100% English memo (even if legal passages are in "
+    "Vietnamese); Vietnamese request -> 100% Vietnamese memo. Structure: "
     "- Quantitative risk findings, "
     "- Regulatory basis with [ref] citations (and note any amendment/status caveat), "
     "- Operational margin stance (maintain / tighten / monitor). "
@@ -74,7 +79,7 @@ def _make_gemini_openai_client(api_key: str, model_name: str) -> Any:
         api_key=api_key,
         base_url=GEMINI_OPENAI_BASE_URL,
         temperature=0.0,
-        max_tokens=900,
+        max_tokens=1600,
         timeout=14.0,
         max_retries=0,
         model_info=ModelInfo(
@@ -299,6 +304,8 @@ async def run_autogen_committee(
     task_result: Any = None
     active_model: Optional[str] = None
     last_err: Optional[Exception] = None
+    deadline = t_start + TOTAL_BUDGET_S
+    timed_out = False
 
     if model_client is not None:
         models_used.append(getattr(model_client, "model", None) or "custom_autogen_model")
@@ -307,14 +314,25 @@ async def run_autogen_committee(
         if not api_key:
             raise LLMError("GEMINI_API_KEY is required for AutoGen committee.")
         for cand in _model_candidates(model):
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                last_err = last_err or TimeoutError("time budget exhausted")
+                break
             steps.clear()
             toolbox.citations = []
             allowed[:] = extract_numeric_tokens(user_text)
             client = _make_gemini_openai_client(api_key, cand)
             try:
-                task_result = await _run_team_once(client, user_text, quant_tools, compliance_tools, max_messages)
+                task_result = await asyncio.wait_for(
+                    _run_team_once(client, user_text, quant_tools, compliance_tools, max_messages),
+                    timeout=remaining,
+                )
                 models_used = [cand]
                 active_model = cand
+                break
+            except asyncio.TimeoutError as exc:
+                # Budget spent mid-deliberation: keep the tool calls already traced and fall back to them.
+                last_err, timed_out, models_used = exc, True, [cand]
                 break
             except Exception as exc:
                 last_err = exc
@@ -330,7 +348,9 @@ async def run_autogen_committee(
                     await client.close()
                 except Exception:
                     pass
-        if task_result is None:
+        if timed_out and not steps:
+            raise LLMError(f"AutoGen committee exceeded its {TOTAL_BUDGET_S:.0f} s time budget before any tool call.")
+        if task_result is None and not timed_out:
             raise LLMError(f"AutoGen Gemini models exhausted: {str(last_err)[:180]}")
 
     # Extract per-agent text turns & token usage from AutoGen TaskResult.messages
@@ -360,7 +380,7 @@ async def run_autogen_committee(
 
     passed, checked, rejected = verify_numeric_grounding(answer, allowed)
     repaired = False
-    if answer and not passed:
+    if answer and not passed and time.perf_counter() < deadline:
         repair_client = model_client
         owned_client = False
         if repair_client is None and api_key and active_model:
@@ -400,7 +420,7 @@ async def run_autogen_committee(
         "turns": turns,
         "steps": steps,
         "citations": toolbox.citations,
-        "stop_reason": str(getattr(task_result, "stop_reason", "answered") or "answered"),
+        "stop_reason": "time_budget" if timed_out else str(getattr(task_result, "stop_reason", "answered") or "answered"),
         "guard": {"passed": passed, "checked": checked, "rejected": rejected, "repaired": repaired},
         "tokens": {**usage, "estimated_context_tokens": est_ctx},
         "latency_ms": total_ms,

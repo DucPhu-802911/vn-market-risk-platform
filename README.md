@@ -75,7 +75,7 @@ Built with strict quantitative engineering guardrails:
 | [![Dark Terminal](docs/screenshots/07_dark_terminal.png)](docs/screenshots/07_dark_terminal.png) | [![Command Palette](docs/screenshots/08_command_palette.png)](docs/screenshots/08_command_palette.png) |
 | **9 · Risk Alerts (`ALRT`)**<br>Tier downgrades, entries into the high-risk zone, 5-day score spikes and **volume spikes** (≥3× the 20-day average, from real volume), filterable by exchange and severity. Each alert links to `SEC`. | **10 · Pipeline Health & DQ (`PIPE`)**<br>Medallion run log and a DQ quarantine inspector: OHLC-envelope failures repaired from VNDirect. An **exchange price-band audit** separates corporate actions, HNX/UPCoM→HOSE venue transfers and unadjusted outliers from genuine limit moves. |
 | [![Risk Alerts](docs/screenshots/09_risk_alerts.png)](docs/screenshots/09_risk_alerts.png) | [![Pipeline Health](docs/screenshots/10_pipeline_dq.png)](docs/screenshots/10_pipeline_dq.png) |
-| **11 · AI Risk Agent (`AI`): ReAct + regulation RAG**<br>For "Compare HOSE vs HNX price bands, then stress a 15% drop with 3 floor-lock days", the agent called `search_regulations` and `run_stress_test`. It answered with figures that passed the numeric guard and cited [1]–[4], each with document, Điều/Mục, source link and status note. The trace shows every tool call with its latency and tokens. | **What the agent can call**<br>`get_scorecard`, `top_risk`, `run_stress_test` (full 5,000-account book), `get_alerts` and `search_regulations` (Qdrant vector search over 416 legal chunks, BM25 fallback). The same tools are served over MCP (`mcp_server.py`). |
+| **11 · AI Risk Agent (`AI`): ReAct + regulation RAG**<br>For "Compare HOSE vs HNX price bands, then stress a 15% drop with 3 floor-lock days", the agent called `search_regulations` and `run_stress_test`. It answered with figures that passed the numeric guard and cited [1]–[4], each with document, Điều/Mục, source link and status note. The trace shows every tool call with its latency and tokens. Captured with the custom ReAct engine before the LangChain and AutoGen modes were added, so the mode switch shows two options; it now has four (ReAct, LangChain, AutoGen · Committee, Q&A). | **What the agent can call**<br>`get_scorecard`, `top_risk`, `run_stress_test` (full 5,000-account book), `get_alerts` and `search_regulations` (Qdrant vector search over 416 legal chunks, BM25 fallback). The same tools are served over MCP (`mcp_server.py`). |
 | [![AI Agent](docs/screenshots/11_ai_agent_rag.png)](docs/screenshots/11_ai_agent_rag.png) | |
 
 ---
@@ -156,22 +156,20 @@ The `AI` tab answers questions that combine live market-risk data with Vietnames
 | Runtime | Implementation | Endpoint | How it works |
 |---|---|---|---|
 | **Custom ReAct** | `rag/agent.py` | `POST /api/ai/agent` (`engine="custom"`) | Native Gemini function-calling loop (max 6 steps, 38 s / 12k-token budget, pinned model per run, 1 repair turn). |
-| **LangChain / LangGraph ReAct** | `rag/langchain_agent.py` | `POST /api/ai/agent` (`engine="langchain"`) | Wraps the 5 `ToolBox` functions as Pydantic-validated LangChain `StructuredTool`s inside `langgraph.prebuilt.create_react_agent` with `ChatGoogleGenerativeAI`, model fallback chain, and 1 guard repair turn. |
-| **AutoGen 3-Agent Committee** | `rag/autogen_committee.py` | `POST /api/ai/committee` | `autogen-agentchat` `RoundRobinGroupChat` with three roles: `Quant_Risk_Analyst` (4 risk/stress tools) → `Compliance_Officer` (`search_regulations`) → `Risk_Committee_Chair` (synthesizes committee memo, verified by the numeric guard), via Gemini's OpenAI-compatible endpoint. |
+| **LangChain / LangGraph ReAct** | `rag/langchain_agent.py` | `POST /api/ai/agent` (`engine="langchain"`) | Wraps the 5 `ToolBox` functions as Pydantic-validated LangChain `StructuredTool`s in a LangGraph `StateGraph` ReAct loop (`ToolNode` + `tools_condition`) with `ChatGoogleGenerativeAI`, model fallback chain, 32 s run budget and 1 guard repair turn. |
+| **AutoGen 3-Agent Committee** | `rag/autogen_committee.py` | `POST /api/ai/committee` | `autogen-agentchat` `RoundRobinGroupChat` with three roles: `Quant_Risk_Analyst` (4 risk/stress tools) → `Compliance_Officer` (`search_regulations`) → `Risk_Committee_Chair` (synthesizes committee memo, verified by the numeric guard), via Gemini's OpenAI-compatible endpoint, 45 s run budget. |
 
 ```mermaid
-flowchart LR
-    Q["Question (VI/EN)"] --> ORCH["Agent Runtime<br/>Custom ReAct | LangGraph ReAct | AutoGen Committee"]
-    ORCH -->|tool call| T1["get_scorecard / top_risk"]
-    ORCH -->|tool call| T2["run_stress_test<br/>5,000 accounts"]
-    ORCH -->|tool call| T3["get_alerts"]
-    ORCH -->|tool call| T4["search_regulations"]
-    T4 --> R["Retriever: Qdrant vectors<br/>(gemini-embedding-001, 768d)<br/>+ BM25 fallback"]
-    R --> C[("416 chunks<br/>Điều / khoản with citations")]
-    T1 & T2 & T3 & T4 -->|tool result| ORCH
-    ORCH --> G{"Numeric guard<br/>numbers must appear<br/>in tool outputs"}
+flowchart TD
+    Q["Question (VI / EN)"] --> ORCH["Agent Runtime<br/>Custom ReAct · LangGraph ReAct · AutoGen Committee"]
+    ORCH --> T1["get_scorecard / top_risk"]
+    ORCH --> T2["run_stress_test<br/>(5,000 accounts)"]
+    ORCH --> T3["get_alerts"]
+    ORCH --> T4["search_regulations"]
+    T4 --> R["Qdrant vectors (768d) + BM25<br/>416 chunks with Điều/khoản citations"]
+    T1 & T2 & T3 & R --> G{"Numeric guard<br/>numbers grounded in tool outputs"}
     G -->|pass| OUT["Answer + [n] citations + trace / turns"]
-    G -->|fail| FIX["1 repair turn, then a<br/>deterministic tool summary"]
+    G -->|fail| FIX["1 repair turn → deterministic summary"]
 ```
 
 **Corpus.** The search covers 7 regulation documents plus snapshots of 4 internal methodology documents. Source URLs, access dates and status notes are in `data/rag/sources.json`, and the extracted text is in `data/rag/text/`. The regulations are:
@@ -283,7 +281,7 @@ For the initial seven-year backfill (about 20 minutes), run `ingestion/crawl_exp
 ```powershell
 .\.venv\Scripts\uvicorn.exe api.main:app --reload --port 8000
 ```
-Endpoints: `GET /api/health`, `GET /api/bundle`, `POST /api/stress-test`, `POST /api/ai/chat`. The chat endpoint reads `GEMINI_API_KEY` from the environment and falls back to an offline grounded answer when the key is absent.
+Endpoints: `GET /api/health`, `GET /api/bundle`, `POST /api/stress-test`, `POST /api/ai/chat`, `POST /api/ai/agent`, `POST /api/ai/committee`, `GET /api/rag/search`. The AI endpoints read `GEMINI_API_KEY` from the environment and return HTTP 503 when it is absent; the web `AI` tab then answers with its offline grounded synthesis.
 
 ### 4b. Regulation RAG, AI Agents (ReAct / LangChain / AutoGen), MCP and Docker
 ```powershell
@@ -317,7 +315,7 @@ npm run dev
 ### 6. Deploy to Render.com (free Blueprint)
 [`render.yaml`](render.yaml) provisions two free services from `DucPhu-802911/vn-market-risk-platform`:
 - **`vn-market-risk-workspace`** (static site, no cold start): the built workspace, the bundle, the per-ticker files and the client-side stress engine.
-- **`vn-market-risk-api`** (FastAPI): live `/api/stress-test` over all 5,000 accounts, plus `/api/ai/chat`.
+- **`vn-market-risk-api`** (FastAPI): live `/api/stress-test` over all 5,000 accounts, plus `/api/ai/chat`, `/api/ai/agent` and `/api/ai/committee`.
 
 ### 7. Databricks Free Edition
 The workspace host is never committed. It is read from `DATABRICKS_HOST` (local `.env`, a GitHub secret or a CLI profile); see [SECURITY.md](SECURITY.md).
