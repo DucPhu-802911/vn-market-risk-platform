@@ -3,17 +3,17 @@
   "data_mode": "ohlcv_live",
   "universe_name": "HOSE_HNX_100",
   "output_path": "data/vn_market_ohlcv.csv.gz",
-  "output_bytes": 3151093,
+  "output_bytes": 3157546,
   "requested_range": [
     "2020-01-01",
     "2026-12-05"
   ],
   "date_range": [
     "2020-01-02",
-    "2026-12-04"
+    "2026-12-07"
   ],
-  "rows": 176597,
-  "trading_sessions": 1727,
+  "rows": 176700,
+  "trading_sessions": 1728,
   "symbols_requested": 103,
   "symbols_kept": 103,
   "equities_kept": 100,
@@ -2409,5 +2409,23 @@
       "last_date": "2026-12-04",
       "zero_volume_sessions": 0
     }
+  },
+  "last_incremental_update": {
+    "ran_at_utc": "2026-12-07T22:58:54Z",
+    "window_start": "2026-10-20",
+    "window_end": "2026-12-07",
+    "stored_last_date": "2026-12-04",
+    "new_last_date": "2026-12-07",
+    "rows_before": 176597,
+    "rows_after": 176700,
+    "status_counts": {
+      "appended": 102,
+      "rescaled_and_appended": 1
+    },
+    "rejected": {},
+    "rescaled": {
+      "BID": 0.847724
+    },
+    "seconds": 79.5
   }
 }

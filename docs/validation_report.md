@@ -1,6 +1,6 @@
 # Walk-Forward Quantitative Validation Report
 
-Every number in this report is computed deterministically from real historical multi-exchange OHLCV (`data/vn_market_ohlcv.csv.gz`, **VN100 (HOSE + HNX)**: **100** equities (70 HOSE + 30 HNX) + VNINDEX / VN30 / HNXINDEX, **2020-01-02** to **2026-12-04**, **1727** trading sessions). Zero look-ahead bias: every risk score, volatility, beta, liquidity metric and portfolio ranking at date `t` uses strictly data `<= t` (verified by `tests/test_lookahead.py`).
+Every number in this report is computed deterministically from real historical multi-exchange OHLCV (`data/vn_market_ohlcv.csv.gz`, **VN100 (HOSE + HNX)**: **100** equities (70 HOSE + 30 HNX) + VNINDEX / VN30 / HNXINDEX, **2020-01-02** to **2026-12-07**, **1728** trading sessions). Zero look-ahead bias: every risk score, volatility, beta, liquidity metric and portfolio ranking at date `t` uses strictly data `<= t` (verified by `tests/test_lookahead.py`).
 
 > **Data Mode (`ohlcv_live`)**: returns, volatility, `beta_120d` (HOSE vs VNINDEX, HNX vs HNXINDEX), drawdowns and 52-week levels use split/dividend-adjusted `adj_close`. Liquidity is REAL: ADTV = 20D mean of order-matched traded value (`value_vnd / 1e9`), Amihud = 20D mean of `|r| / max(value_bn, 0.01)`, volume spikes = volume / trailing 20D mean volume. Floor/ceiling closes use the RAW traded close against each stock's exchange band (HOSE +/-7% -> <= -6.5%, HNX +/-10% -> <= -9.5%).
 
@@ -9,35 +9,35 @@ Every number in this report is computed deterministically from real historical m
 - **Evaluation Horizon**: Forward **20** trading days
 - **Bad Event Definition**: Forward 20D adj_close drawdown <= -30% OR >= 3 consecutive exchange floor-limit closes (raw close <= -9.5% on HNX, raw close <= -6.5% on HOSE)
 - **Flagging Policy**: Top **10%** highest-risk tickers per month (~10 of ~99 seasoned stocks)
-- **Sample Size**: **78** monthly rebalance dates (2020-06-30 to 2026-11-05) | **7731** stock-months | **224** observed bad events (base rate **2.90%**)
+- **Sample Size**: **78** monthly rebalance dates (2020-06-30 to 2026-11-06) | **7731** stock-months | **225** observed bad events (base rate **2.91%**)
 - **Seasoning**: a stock enters the monthly ranking only after **120** printed sessions (causal per-ticker count)
 
 | Model | Precision@Top-10% | Recall | Lift vs Random | Bad Events Caught | Flagged Stock-Months |
 |---|---:|---:|---:|---:|---:|
-| Margin Risk Scorecard (6-Factor) | 6.15% | 21.43% | 2.12x | 48 | 780 |
-| Baseline 1: Volatility-Only (20D) | 6.79% | 23.66% | 2.35x | 53 | 780 |
-| Baseline 2: Random Selection (Top 10%) | 2.90% | 10.09% | 1.00x | 23 | 780 |
+| Margin Risk Scorecard (6-Factor) | 6.15% | 21.33% | 2.11x | 48 | 780 |
+| Baseline 1: Volatility-Only (20D) | 6.79% | 23.56% | 2.33x | 53 | 780 |
+| Baseline 2: Random Selection (Top 10%) | 2.91% | 10.09% | 1.00x | 23 | 780 |
 
 ### Breakdown by Exchange (Scorecard Top-10% flags)
 
 | Exchange | Stock-Months | Bad Events | Base Rate | Flagged | Caught | Precision of Flags |
 |---|---:|---:|---:|---:|---:|---:|
-| HNX | 2308 | 79 | 3.42% | 517 | 34 | 6.58% |
-| HOSE | 5423 | 145 | 2.67% | 263 | 14 | 5.32% |
+| HNX | 2308 | 80 | 3.47% | 516 | 34 | 6.59% |
+| HOSE | 5423 | 145 | 2.67% | 264 | 14 | 5.30% |
 
 ### Empirical Findings & Interpretation
 
-On `ohlcv_live` data the Volatility-Only (20D) baseline achieved higher short-horizon crash capture (Lift **2.35x**, Precision **6.79%**) than the 6-Factor Scorecard (Lift **2.12x**, Precision **6.15%**). Both models outperformed Random Selection (**1.00x**, base rate **2.90%**). 40% of the 6-factor score (`adtv_20d_inv` 25% + `amihud_20d` 15%) targets structural illiquidity: it deliberately penalizes thinly traded names (which drive margin haircuts and forced-sale slippage) even when their 20D realized volatility is moderate. A pure 20-day price-drawdown label does not reward that liquidity-lock risk, so this gap is an honest trade-off of the margin-policy objective, not a tuning artefact.
+On `ohlcv_live` data the Volatility-Only (20D) baseline achieved higher short-horizon crash capture (Lift **2.33x**, Precision **6.79%**) than the 6-Factor Scorecard (Lift **2.11x**, Precision **6.15%**). Both models outperformed Random Selection (**1.00x**, base rate **2.91%**). 40% of the 6-factor score (`adtv_20d_inv` 25% + `amihud_20d` 15%) targets structural illiquidity: it deliberately penalizes thinly traded names (which drive margin haircuts and forced-sale slippage) even when their 20D realized volatility is moderate. A pure 20-day price-drawdown label does not reward that liquidity-lock risk, so this gap is an honest trade-off of the margin-policy objective, not a tuning artefact.
 
 ## 2. Synthetic Margin Loan Book Stress Test
 
-Deterministic synthetic book (`seed=42`): **5000** accounts, **15056** positions, collateral **3938.98** bn VND, loans **1843.64** bn VND (avg LTV **46.81%**; call at **70.0%**, force-sell at **85.0%**). Positions carry their listing exchange so floor-lock depth follows each exchange band.
+Deterministic synthetic book (`seed=42`): **5000** accounts, **15064** positions, collateral **3918.5** bn VND, loans **1847.64** bn VND (avg LTV **47.15%**; call at **70.0%**, force-sell at **85.0%**). Positions carry their listing exchange so floor-lock depth follows each exchange band.
 
 | Scenario | Avg Shock | Accounts Called | Force-Sell | Shortfall (bn VND) | Locked Collateral (bn VND) | Stressed Avg LTV |
 |---|---:|---:|---:|---:|---:|---:|
-| Broad Market -10% (3 Sessions) | -10.00% | 767 | 0 | 0.00 | 0.00 | 52.01% |
-| Real Estate & Financials Floor Lock (3 Sessions) | -19.56% | 956 | 51 | 7.93 | 35.94 | 53.23% |
-| 2022-2023 VN Market Crash Historical Replay | -36.55% | 2547 | 1586 | 264.77 | 743.62 | 72.53% |
+| Broad Market -10% (3 Sessions) | -10.00% | 748 | 0 | 0.00 | 0.00 | 52.39% |
+| Real Estate & Financials Floor Lock (3 Sessions) | -19.56% | 937 | 54 | 8.22 | 38.33 | 53.53% |
+| 2022-2023 VN Market Crash Historical Replay | -36.55% | 2538 | 1572 | 266.23 | 762.08 | 72.64% |
 
 - **Broad Market -10% (3 Sessions)**: Uniform -10% equity drop across all VN100 (HOSE + HNX) collateral over 3 liquid sessions.
 - **Real Estate & Financials Floor Lock (3 Sessions)**: 3 consecutive floor-limit sessions with buyer evaporation on Real Estate & Financials collateral: HOSE -7%/day (-19.6%), HNX -10%/day (-27.1%).
@@ -49,15 +49,15 @@ The legacy `portfolio_manager.py` originally ranked stocks using full-sample / e
 
 | Strategy (Strict Walk-Forward <= t-1) | Net CAGR | Annualized Sharpe | Max Drawdown |
 |---|---:|---:|---:|
-| Walk-Forward Momentum (12M, net) | 18.86% | 0.52 | -64.74% |
-| Walk-Forward Low-Beta (net) | 30.24% | 1.14 | -15.28% |
-| VN-Index Benchmark | 7.86% | 0.23 | -32.78% |
+| Walk-Forward Momentum (12M, net) | 19.07% | 0.53 | -64.74% |
+| Walk-Forward Low-Beta (net) | 30.26% | 1.14 | -15.28% |
+| VN-Index Benchmark | 7.91% | 0.23 | -32.78% |
 
-> **Liquidity caveat (Low-Beta)**: the audit is unconstrained by liquidity, and its most frequent holdings are: HGM (57/71 months, median 0.00 bn VND/day, zero-volume sessions 53.9%), KDC (57/71 months, median 44.65 bn VND/day, zero-volume sessions 0.0%), DP3 (48/71 months, median 0.26 bn VND/day, zero-volume sessions 6.2%), DHT (48/71 months, median 0.78 bn VND/day, zero-volume sessions 0.1%), CAP (32/71 months, median 0.67 bn VND/day, zero-volume sessions 0.4%). Stale prices of thinly traded names mechanically depress measured beta, so this Low-Beta result is NOT investable at margin-book scale; it is reported unfiltered for transparency. The Margin Risk Scorecard penalizes exactly these names through `adtv_20d_inv` / `amihud_20d` and the minimum-ADTV Tier E rule.
+> **Liquidity caveat (Low-Beta)**: the audit is unconstrained by liquidity, and its most frequent holdings are: HGM (57/71 months, median 0.00 bn VND/day, zero-volume sessions 53.8%), KDC (57/71 months, median 44.64 bn VND/day, zero-volume sessions 0.0%), DP3 (48/71 months, median 0.26 bn VND/day, zero-volume sessions 6.2%), DHT (48/71 months, median 0.78 bn VND/day, zero-volume sessions 0.1%), CAP (32/71 months, median 0.67 bn VND/day, zero-volume sessions 0.4%). Stale prices of thinly traded names mechanically depress measured beta, so this Low-Beta result is NOT investable at margin-book scale; it is reported unfiltered for transparency. The Margin Risk Scorecard penalizes exactly these names through `adtv_20d_inv` / `amihud_20d` and the minimum-ADTV Tier E rule.
 
 ## 4. Data Quality: Corporate Actions, Exchange Transfers & OHLC Repairs
 
-- **OHLC quarantine**: **126** CafeF rows failed the OHLC envelope / sanity checks and were repaired from the VNDirect fallback source (126 repaired); see `pipeline.quarantine_sample` in the dashboard bundle.
+- **OHLC quarantine**: **126** CafeF rows failed the OHLC envelope / sanity checks and were repaired from the VNDirect fallback source (125 repaired); see `pipeline.quarantine_sample` in the dashboard bundle.
 - **Raw moves beyond the stock's exchange band**: **416** sessions. These are never counted as floor/ceiling closes and never crash the pipeline:
   - `corporate_action` (**269**): raw close diverges from adj_close (ex-rights / stock-dividend dates); the band test uses the adjusted move instead.
   - `venue_band_or_transfer` (**142**): raw ~= adjusted move but wider than the CURRENT exchange band — the stock traded on UPCoM (+/-15%) or HNX (+/-10%) before transferring to HOSE. Most affected: SHB (39), VIX (27), BSI (13), LPB (13), VND (12), BCM (12), ACB (6), VCG (5).
