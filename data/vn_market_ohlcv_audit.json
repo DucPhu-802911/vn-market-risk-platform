@@ -3,17 +3,17 @@
   "data_mode": "ohlcv_live",
   "universe_name": "HOSE_HNX_100",
   "output_path": "data/vn_market_ohlcv.csv.gz",
-  "output_bytes": 3163876,
+  "output_bytes": 3165607,
   "requested_range": [
     "2020-01-01",
     "2026-12-05"
   ],
   "date_range": [
     "2020-01-02",
-    "2026-12-08"
+    "2026-12-09"
   ],
-  "rows": 176803,
-  "trading_sessions": 1729,
+  "rows": 176906,
+  "trading_sessions": 1730,
   "symbols_requested": 103,
   "symbols_kept": 103,
   "equities_kept": 100,
@@ -2411,21 +2411,18 @@
     }
   },
   "last_incremental_update": {
-    "ran_at_utc": "2026-12-08T21:27:12Z",
-    "window_start": "2026-10-23",
-    "window_end": "2026-12-08",
-    "stored_last_date": "2026-12-07",
-    "new_last_date": "2026-12-08",
-    "rows_before": 176700,
-    "rows_after": 176803,
+    "ran_at_utc": "2026-12-10T00:10:30Z",
+    "window_start": "2026-10-24",
+    "window_end": "2026-12-10",
+    "stored_last_date": "2026-12-08",
+    "new_last_date": "2026-12-09",
+    "rows_before": 176803,
+    "rows_after": 176906,
     "status_counts": {
-      "appended": 102,
-      "rescaled_and_appended": 1
+      "appended": 103
     },
     "rejected": {},
-    "rescaled": {
-      "VHC": 0.938716
-    },
-    "seconds": 79.9
+    "rescaled": {},
+    "seconds": 79.1
   }
 }
