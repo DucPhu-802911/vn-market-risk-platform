@@ -125,3 +125,4 @@ date,ticker,exchange,open,high,low,close,adj_close,volume,value_vnd,source,reaso
 2026-10-20,HNXINDEX,HNX,257.3,159.75,154.76,257.96,257.96,36377114,532750000000.0,cafef,ohlc_envelope_violation,False
 2026-11-05,VN30,HOSE,1873.89,1879.92,1960.97,1865.23,1865.23,228070800,6925740000000.0,cafef,ohlc_envelope_violation,True
 2026-11-13,VN30,HOSE,1833.32,847.54,1831.36,1844.91,1844.91,149372200,4715990000000.0,cafef,ohlc_envelope_violation,True
+2026-12-11,VNINDEX,HOSE,0.0,0.0,1655.86,1667.91,1667.91,150733839,0.0,cafef,ohlc_envelope_violation,True
