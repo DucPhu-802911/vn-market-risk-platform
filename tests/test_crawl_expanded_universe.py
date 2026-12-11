@@ -128,3 +128,61 @@ def test_band_audit_ignores_ex_dates_and_counts_real_breaches():
     )
     assert band_audit(df, 0.07) == {"2021": 1}
     assert band_audit(df, 0.10) == {}
+
+
+def test_index_vndirect_gapfill_and_fallback_do_not_multiply_index_points_by_volume():
+    """Root cause: index close is points (not thousand VND/share), so close*volume*1000 is ~60x wrong."""
+    vnindex = Symbol("VNINDEX", "HOSE", "INDEX", "VNINDEX", "VNINDEX", True)
+    dates = pd.bdate_range("2026-12-01", periods=9)  # 9 business days; last is missing in CafeF
+    levels = np.full(9, 1667.65)
+    p = pd.DataFrame(
+        {
+            "date": dates[:-1], "ticker": "VNINDEX",
+            "open": levels[:-1], "high": levels[:-1], "low": levels[:-1],
+            "close": levels[:-1], "raw_close": levels[:-1],
+            "volume": 500_000_000.0, "value_vnd": 10e12, "source": "cafef",
+        }
+    )
+    f = pd.DataFrame(
+        {
+            "date": dates, "ticker": "VNINDEX",
+            "open": levels, "high": levels, "low": levels,
+            "close": levels, "raw_close": levels,
+            "volume": 60_091_741.0, "value_vnd": levels * 60_091_741.0 * 1000.0,
+            "source": "vndirect_fallback",
+        }
+    )
+    out, stats = normalize_symbol(vnindex, p, f)
+    gap = out.loc[out["date"] == dates[-1]].iloc[0]
+    assert gap["source"] == "vndirect_gapfill"
+    assert float(gap["value_vnd"]) == 0.0
+    assert stats["gapfill_rows"] == 1
+
+    # Whole-history VNDirect fallback for an index must also not fabricate index_level * volume * 1000.
+    empty_p = p.iloc[0:0].copy()
+    fb_out, fb_stats = normalize_symbol(vnindex, empty_p, f)
+    assert fb_stats["whole_history_fallback"] is True
+    assert (fb_out["value_vnd"] == 0.0).all()
+
+
+def test_validate_quarantines_absurd_index_value_relative_to_recent_history():
+    dates = pd.bdate_range("2026-11-10", periods=22)
+    values = [9.5e12] * 20 + [0.0, 100_211_991_878_650.0]  # 0.0 is valid (missing); 100T (~10.5x) is absurd
+    df = pd.DataFrame(
+        {
+            "date": dates, "ticker": "VNINDEX", "exchange": "HOSE",
+            "open": 1660.0, "high": 1670.0, "low": 1655.0, "close": 1667.65, "adj_close": 1667.65,
+            "volume": 500_000_000.0, "value_vnd": values, "source": "cafef",
+        }
+    )
+    clean, quar, counts = validate_rows(df, START, END, is_index=True)
+    assert len(quar) == 1
+    assert quar["date"].iloc[0] == dates[-1]
+    assert quar["reason"].iloc[0] == "index_value_outlier"
+    assert counts["index_value_outlier"] == 1
+    assert dates[-2] in set(clean["date"])  # 0.0 value_vnd stays clean
+
+    # Equities can legitimately have 10x+ turnover spikes and are NOT subject to the index-only rule.
+    eq = df.assign(ticker="HPG")
+    clean_eq, quar_eq, _ = validate_rows(eq, START, END, is_index=False)
+    assert len(quar_eq) == 0 and len(clean_eq) == len(dates)

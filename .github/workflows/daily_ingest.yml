@@ -1,6 +1,6 @@
 name: Daily EOD Market Ingestion & Medallion Sync
 
-# Flow (Mon–Fri 16:15 ICT, after Vietnam market close):
+# Flow (Mon–Fri 16:23 & 19:37 ICT, after Vietnam market close; idempotent):
 #   1. Incremental refresh of the ohlcv_live dataset (data/vn_market_ohlcv.csv.gz: 100 HOSE + HNX
 #      equities + VNINDEX / VN30 / HNXINDEX). A short trailing window is pulled from CafeF (VNDirect
 #      fallback), validated with the same rules as the full crawl, and spliced onto the stored history
@@ -26,7 +26,10 @@ name: Daily EOD Market Ingestion & Medallion Sync
 
 on:
   schedule:
-    - cron: "15 9 * * 1-5"
+    # Off-peak minutes after Vietnam close (15:30 ICT cutoff): 16:23 ICT (09:23 UTC) and
+    # 19:37 ICT (12:37 UTC) Mon–Fri. Idempotent, so the second run catches up if GitHub delays.
+    - cron: "23 9 * * 1-5"
+    - cron: "37 12 * * 1-5"
   workflow_dispatch:
     inputs:
       lookback_days:
@@ -65,10 +68,10 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -84,6 +87,7 @@ jobs:
         run: python scripts/build_dashboard_data.py
 
       - name: Commit refreshed artifacts (auto-redeploys Render)
+        id: publish
         if: >-
           github.ref == 'refs/heads/main' &&
           vars.PUBLISH_ARTIFACTS != 'false' &&
@@ -103,9 +107,14 @@ jobs:
           git commit -m "chore(data): refresh HOSE + HNX OHLCV & dashboard bundle (as_of ${AS_OF})"
           git pull --rebase origin main
           git push origin HEAD:main
+          echo "published=true" >> "$GITHUB_OUTPUT"
 
+      # Only when new data was published (or run by hand): the second daily schedule must not burn the
+      # Databricks Free Edition quota on unchanged data.
       - name: Trigger Databricks Medallion job (jobs/run-now)
-        if: env.DATABRICKS_HOST != '' && env.DATABRICKS_TOKEN != '' && env.DATABRICKS_JOB_ID != ''
+        if: >-
+          (steps.publish.outputs.published == 'true' || github.event_name == 'workflow_dispatch') &&
+          env.DATABRICKS_HOST != '' && env.DATABRICKS_TOKEN != '' && env.DATABRICKS_JOB_ID != ''
         run: |
           WAIT_FLAG=""
           if [ "${{ github.event.inputs.wait_for_databricks }}" = "true" ]; then WAIT_FLAG="--wait"; fi

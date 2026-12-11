@@ -11,7 +11,7 @@ Output schema (`data/vn_market_ohlcv.csv.gz`, one row per ticker-session):
   * adj_close           : corporate-action adjusted close (thousand VND) - use for returns.
                           Adjusted OHL = raw OHL * adj_close / close.
   * volume              : order-matched shares (put-through excluded).
-  * value_vnd           : order-matched traded value in VND (CafeF matched value; close*volume*1000 for gap-fills).
+  * value_vnd           : order-matched traded value in VND (CafeF matched value; close*volume*1000 for equity gap-fills, 0 for index gap-fills).
   * source              : `cafef` | `vndirect_gapfill` | `vndirect` (whole-history fallback; OHLC adjusted).
 
 Nothing is fabricated: a session exists only if a source reported it, a gap row is only spliced in when the
@@ -53,6 +53,10 @@ OUTPUT_COLUMNS = [
 BRONZE_CACHE_DIR = _REPO_ROOT / "data" / "bronze_ohlcv" / "expanded"
 RAW_TOL = 1e-6          # OHLC envelope tolerance (prices are 2-3 dp)
 BASIS_TOL = 0.005       # adj/raw factor agreement across a gap (rounding noise of 2dp quotes)
+INDEX_VALUE_WINDOW = 20
+INDEX_VALUE_MIN_PRIOR = 5
+INDEX_VALUE_MAX_RATIO = 8.0
+INDEX_VALUE_MIN_RATIO = 1e-3
 
 
 @dataclass(frozen=True)
@@ -185,7 +189,8 @@ def normalize_symbol(
                 "date": f["date"], "ticker": sym.ticker, "exchange": sym.exchange,
                 "open": f["open"], "high": f["high"], "low": f["low"], "close": f["close"],
                 "adj_close": f["close"], "volume": f["volume"],
-                "value_vnd": f["close"] * f["volume"] * 1000.0, "source": "vndirect",
+                # Index close is index points, not thousand VND/share; VNDirect has no index turnover field.
+                "value_vnd": 0.0 if sym.is_index else f["close"] * f["volume"] * 1000.0, "source": "vndirect",
             }
         )
         stats["whole_history_fallback"] = True
@@ -254,7 +259,9 @@ def normalize_symbol(
                         "high": round(g["high"] / k_gap, 2),
                         "low": round(g["low"] / k_gap, 2),
                         "close": raw_close, "adj_close": g["close"], "volume": g["volume"],
-                        "value_vnd": raw_close * g["volume"] * 1000.0, "source": "vndirect_gapfill",
+                        # Index close is index points, not thousand VND/share -> never compute close*volume*1000.
+                        "value_vnd": 0.0 if sym.is_index else raw_close * g["volume"] * 1000.0,
+                        "source": "vndirect_gapfill",
                     }
                 )
             if rows:
@@ -267,7 +274,7 @@ def normalize_symbol(
 
 # ------------------------------------------------------------------------------------------ validate
 def validate_rows(
-    df: pd.DataFrame, start: datetime, end: datetime
+    df: pd.DataFrame, start: datetime, end: datetime, is_index: bool = False
 ) -> Tuple[pd.DataFrame, pd.DataFrame, Dict[str, int]]:
     """Round, repair no-trade sessions, and quarantine structurally invalid rows."""
     counts: Dict[str, int] = {}
@@ -276,7 +283,7 @@ def validate_rows(
     df = df.copy()
     df["date"] = pd.to_datetime(df["date"]).dt.normalize()
     df = df.loc[(df["date"] >= pd.Timestamp(start)) & (df["date"] <= pd.Timestamp(end))]
-    df = df.drop_duplicates(subset=["date"], keep="first")
+    df = df.drop_duplicates(subset=["date"], keep="first").sort_values("date").reset_index(drop=True)
     for c in ("open", "high", "low", "close", "adj_close", "volume", "value_vnd"):
         df[c] = pd.to_numeric(df[c], errors="coerce")
 
@@ -312,6 +319,16 @@ def validate_rows(
         (df["low"] > lo_oc + RAW_TOL) | (hi_oc > df["high"] + RAW_TOL) | (df["low"] <= 0),
         "ohlc_envelope_violation",
     )
+    if is_index:
+        # Catch unit/scale errors on index turnover (e.g. index_points * volume * 1000 -> ~10-70x median);
+        # value_vnd == 0 is allowed when the upstream source omits exchange turnover.
+        pos_val = df["value_vnd"].where((reasons == "") & (df["value_vnd"] > 0))
+        trailing_med = pos_val.shift(1).rolling(INDEX_VALUE_WINDOW, min_periods=INDEX_VALUE_MIN_PRIOR).median()
+        ratio = df["value_vnd"] / trailing_med
+        absurd = (df["value_vnd"] > 0) & trailing_med.notna() & (
+            (ratio > INDEX_VALUE_MAX_RATIO) | (ratio < INDEX_VALUE_MIN_RATIO)
+        )
+        flag(absurd, "index_value_outlier")
 
     bad = reasons != ""
     quarantine = df.loc[bad].assign(reason=reasons[bad])
@@ -345,14 +362,14 @@ def process_symbol(
     incremental daily refresh (ingestion/update_ohlcv_incremental.py) so both apply identical rules.
     """
     canon, stats = normalize_symbol(sym, p, f)
-    clean, quar, qcounts = validate_rows(canon, start, end)
+    clean, quar, qcounts = validate_rows(canon, start, end, is_index=sym.is_index)
     bad_primary = quar.loc[quar["source"] == "cafef", "date"] if not quar.empty else pd.Series(dtype="datetime64[ns]")
     if not bad_primary.empty and not f.empty:
         # Repair pass: drop the defective CafeF sessions and let the basis-checked VNDirect gap-fill
         # re-source them. Sessions that still fail stay quarantined.
         p2 = p.loc[~pd.to_datetime(p["date"]).dt.normalize().isin(set(bad_primary))]
         canon2, stats2 = normalize_symbol(sym, p2, f)
-        clean2, quar2, qcounts2 = validate_rows(canon2, start, end)
+        clean2, quar2, qcounts2 = validate_rows(canon2, start, end, is_index=sym.is_index)
         repaired = int(clean2["date"].isin(set(bad_primary)).sum())
         stats2.update({k: v for k, v in stats.items() if k.startswith("cafef_vs") or k == "overlap_sessions"})
         stats2["cafef_rows"] = stats["cafef_rows"]
@@ -497,9 +514,11 @@ def run_crawl(
 
 
 def main() -> None:
+    from ingestion.update_ohlcv_incremental import last_completed_session_date
+
     parser = argparse.ArgumentParser(description="Crawl the expanded HOSE+HNX OHLCV universe (ohlcv_live).")
     parser.add_argument("--start", default=None, help="YYYY-MM-DD (default: expanded_universe.start_date)")
-    parser.add_argument("--end", default=datetime.now().strftime("%Y-%m-%d"))
+    parser.add_argument("--end", default=None, help="YYYY-MM-DD (clamped to last completed session in Asia/Ho_Chi_Minh).")
     parser.add_argument("--output", default=None)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--max-rps", type=float, default=5.0, help="Global request rate cap across threads.")
@@ -507,9 +526,12 @@ def main() -> None:
     parser.add_argument("--only", nargs="*", default=None, help="Restrict to these tickers (debugging).")
     args = parser.parse_args()
 
-    exp = load_universe_config().get("expanded_universe", {})
+    universe_cfg = load_universe_config()
+    exp = universe_cfg.get("expanded_universe", {})
     start = datetime.strptime(args.start or str(exp.get("start_date", "2020-01-01")), "%Y-%m-%d")
-    end = datetime.strptime(args.end, "%Y-%m-%d")
+    cutoff_d = last_completed_session_date(universe_cfg=universe_cfg)
+    cutoff_dt = datetime(cutoff_d.year, cutoff_d.month, cutoff_d.day)
+    end = min(datetime.strptime(args.end, "%Y-%m-%d"), cutoff_dt) if args.end else cutoff_dt
     output = Path(args.output) if args.output else _REPO_ROOT / str(exp.get("output_path", "data/vn_market_ohlcv.csv.gz"))
     summary = run_crawl(start, end, output, args.workers, args.max_rps, args.use_cache, args.only)
     brief = {k: v for k, v in summary.items() if k != "per_ticker"}

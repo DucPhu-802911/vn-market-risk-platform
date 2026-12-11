@@ -185,6 +185,125 @@ def test_trigger_skips_without_job_id(monkeypatch: pytest.MonkeyPatch) -> None:
     assert trigger_databricks_job.main([]) == 0
 
 
+def test_trigger_retries_transient_5xx_429_and_connection_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    import requests
+
+    class _FlakySession(_RecordingSession):
+        def __init__(self, events: List[Any]) -> None:
+            super().__init__()
+            self._events = list(events)
+
+        def post(self, url: str, **kw: Any) -> _Resp:
+            self.calls.append({"method": "POST", "url": url, **kw})
+            ev = self._events.pop(0)
+            if isinstance(ev, Exception):
+                raise ev
+            return ev
+
+    sleeps: List[float] = []
+    sess = _FlakySession(
+        [
+            requests.ConnectionError("reset"),
+            _Resp(503, text="service unavailable"),
+            _Resp(429, {"error_code": "TOO_MANY_REQUESTS", "message": "rate limited"}),
+            _Resp(200, {"run_id": 99}),
+        ]
+    )
+    res = trigger_databricks_job.run_job_now(HOST, "t", 123, session=sess, sleep=sleeps.append)
+    assert res == {"run_id": 99}
+    assert len(sess.calls) == 4
+    assert len(sleeps) == 3 and sleeps[0] < sleeps[1] < sleeps[2]
+
+
+def test_trigger_soft_skips_feature_disabled_and_429_quota(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("DATABRICKS_HOST", HOST)
+    monkeypatch.setenv("DATABRICKS_TOKEN", "t")
+    monkeypatch.setenv("DATABRICKS_JOB_ID", "123")
+    summary = tmp_path / "step_summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    # HTTP 404 FEATURE_DISABLED (Free Edition quota): no retry, ::warning::, step summary, exit 0.
+    sleeps: List[float] = []
+    sess = _RecordingSession(
+        [
+            _Resp(
+                404,
+                {
+                    "error_code": "FEATURE_DISABLED",
+                    "message": "Triggering new runs for organization 123 is currently disabled temporarily.",
+                },
+            )
+        ]
+    )
+    rc = trigger_databricks_job.main([], session=sess, sleep=sleeps.append)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert len(sess.calls) == 1 and len(sleeps) == 0
+    assert "::warning::" in out and "FEATURE_DISABLED" in out
+    assert "FEATURE_DISABLED" in summary.read_text(encoding="utf-8")
+
+    # Persistent HTTP 429 after 3 retries: retries 3 times, ::warning::, appends summary, exit 0.
+    sleeps2: List[float] = []
+    sess429 = _RecordingSession([_Resp(429, {"error_code": "TOO_MANY_REQUESTS", "message": "quota"}) for _ in range(4)])
+    rc2 = trigger_databricks_job.main([], session=sess429, sleep=sleeps2.append)
+    out2 = capsys.readouterr().out
+    assert rc2 == 0
+    assert len(sess429.calls) == 4 and len(sleeps2) == 3
+    assert "::warning::" in out2
+    assert "429" in summary.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("status", "payload"),
+    [
+        (401, {"error_code": "UNAUTHORIZED", "message": "Invalid access token"}),
+        (403, {"error_code": "PERMISSION_DENIED", "message": "Forbidden"}),
+        (400, {"error_code": "INVALID_PARAMETER_VALUE", "message": "Bad job_id"}),
+        (404, {"error_code": "RESOURCE_DOES_NOT_EXIST", "message": "Job 123 does not exist"}),
+    ],
+)
+def test_trigger_exits_1_on_auth_and_other_4xx_without_retries(
+    status: int, payload: Dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DATABRICKS_HOST", HOST)
+    monkeypatch.setenv("DATABRICKS_TOKEN", "t")
+    monkeypatch.setenv("DATABRICKS_JOB_ID", "123")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    sleeps: List[float] = []
+    sess = _RecordingSession([_Resp(status, payload)])
+    rc = trigger_databricks_job.main([], session=sess, sleep=sleeps.append)
+    assert rc == 1
+    assert len(sess.calls) == 1 and len(sleeps) == 0
+
+
+def test_trigger_exits_1_after_retries_on_persistent_5xx_or_connection_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import requests
+
+    monkeypatch.setenv("DATABRICKS_HOST", HOST)
+    monkeypatch.setenv("DATABRICKS_TOKEN", "t")
+    monkeypatch.setenv("DATABRICKS_JOB_ID", "123")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+
+    sleeps: List[float] = []
+    sess503 = _RecordingSession([_Resp(503, text="down") for _ in range(4)])
+    assert trigger_databricks_job.main([], session=sess503, sleep=sleeps.append) == 1
+    assert len(sess503.calls) == 4 and len(sleeps) == 3
+
+    class _ConnErrSession(_RecordingSession):
+        def post(self, url: str, **kw: Any) -> _Resp:
+            self.calls.append({"method": "POST", "url": url, **kw})
+            raise requests.ConnectionError("dns failed")
+
+    sleeps_conn: List[float] = []
+    sess_conn = _ConnErrSession()
+    assert trigger_databricks_job.main([], session=sess_conn, sleep=sleeps_conn.append) == 1
+    assert len(sess_conn.calls) == 4 and len(sleeps_conn) == 3
+
+
 # ---------------------------------------------------------------------------
 # 4. Bronze normalization (wide vs long, DQ side-files, precedence)
 # ---------------------------------------------------------------------------
@@ -512,6 +631,38 @@ def test_daily_ingest_workflow_wiring() -> None:
     assert "ingestion/trigger_databricks_job.py" in runs
     assert "scripts/detect_artifact_changes.py" in runs
     assert "git push" in runs
+    # Dual off-peak schedule entries after Vietnam market close (15:30 ICT = 08:30 UTC), Mon-Fri.
+    triggers = wf.get("on") or wf.get(True)
+    crons = [c["cron"] for c in triggers["schedule"]]
+    assert len(crons) >= 2
+    for cron in crons:
+        minute_s, hour_s, _dom, _mon, dow = cron.split()
+        minute, hour = int(minute_s), int(hour_s)
+        assert minute not in {0, 15, 30, 45}, f"expected off-peak minute in {cron}"
+        assert hour >= 9, f"expected post-close UTC hour (>=09) in {cron}"
+        assert dow == "1-5", cron
+
+
+def test_workflows_use_node24_action_versions() -> None:
+    min_major = {
+        "actions/checkout": 5,
+        "actions/setup-python": 6,
+        "actions/setup-node": 5,
+        "actions/upload-artifact": 6,
+        "actions/upload-pages-artifact": 5,
+        "actions/deploy-pages": 5,
+    }
+    for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+        wf = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for job in (wf.get("jobs") or {}).values():
+            for step in job.get("steps") or []:
+                uses = step.get("uses", "")
+                if not uses or "@" not in uses:
+                    continue
+                action, ref = uses.split("@", 1)
+                if action in min_major:
+                    major = int(ref.lstrip("v").split(".")[0])
+                    assert major >= min_major[action], f"{path.name}: {uses} < v{min_major[action]}"
 
 
 def test_databricks_bundle_paths_and_catalog() -> None:

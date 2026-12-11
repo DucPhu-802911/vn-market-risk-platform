@@ -17,6 +17,9 @@ expanded_universe:
   start_date: "2020-01-01"
   min_valid_sessions: 250
   output_path: data/vn_market_ohlcv.csv.gz
+  # EOD guard: accept today's session only once local market time >= cutoff (never store intraday partials).
+  market_timezone: "Asia/Ho_Chi_Minh"
+  market_close_cutoff: "15:30"
   # Exchange-matched market benchmark used for beta.
   exchange_benchmarks:
     HOSE: VNINDEX

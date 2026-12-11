@@ -31,13 +31,13 @@ On `ohlcv_live` data the Volatility-Only (20D) baseline achieved higher short-ho
 
 ## 2. Synthetic Margin Loan Book Stress Test
 
-Deterministic synthetic book (`seed=42`): **5000** accounts, **15037** positions, collateral **4017.27** bn VND, loans **1891.55** bn VND (avg LTV **47.09%**; call at **70.0%**, force-sell at **85.0%**). Positions carry their listing exchange so floor-lock depth follows each exchange band.
+Deterministic synthetic book (`seed=42`): **5000** accounts, **15217** positions, collateral **3908.11** bn VND, loans **1835.87** bn VND (avg LTV **46.98%**; call at **70.0%**, force-sell at **85.0%**). Positions carry their listing exchange so floor-lock depth follows each exchange band.
 
 | Scenario | Avg Shock | Accounts Called | Force-Sell | Shortfall (bn VND) | Locked Collateral (bn VND) | Stressed Avg LTV |
 |---|---:|---:|---:|---:|---:|---:|
-| Broad Market -10% (3 Sessions) | -10.00% | 768 | 0 | 0.00 | 0.00 | 52.32% |
-| Real Estate & Financials Floor Lock (3 Sessions) | -19.56% | 953 | 60 | 6.80 | 31.48 | 53.43% |
-| 2022-2023 VN Market Crash Historical Replay | -36.55% | 2501 | 1582 | 278.13 | 805.04 | 72.63% |
+| Broad Market -10% (3 Sessions) | -10.00% | 763 | 0 | 0.00 | 0.00 | 52.20% |
+| Real Estate & Financials Floor Lock (3 Sessions) | -19.56% | 938 | 67 | 8.86 | 41.58 | 53.37% |
+| 2022-2023 VN Market Crash Historical Replay | -36.55% | 2561 | 1548 | 257.77 | 739.81 | 72.57% |
 
 - **Broad Market -10% (3 Sessions)**: Uniform -10% equity drop across all VN100 (HOSE + HNX) collateral over 3 liquid sessions.
 - **Real Estate & Financials Floor Lock (3 Sessions)**: 3 consecutive floor-limit sessions with buyer evaporation on Real Estate & Financials collateral: HOSE -7%/day (-19.6%), HNX -10%/day (-27.1%).
@@ -49,11 +49,11 @@ The legacy `portfolio_manager.py` originally ranked stocks using full-sample / e
 
 | Strategy (Strict Walk-Forward <= t-1) | Net CAGR | Annualized Sharpe | Max Drawdown |
 |---|---:|---:|---:|
-| Walk-Forward Momentum (12M, net) | 19.04% | 0.53 | -64.74% |
-| Walk-Forward Low-Beta (net) | 30.67% | 1.16 | -15.28% |
-| VN-Index Benchmark | 8.02% | 0.24 | -32.78% |
+| Walk-Forward Momentum (12M, net) | 19.01% | 0.53 | -64.74% |
+| Walk-Forward Low-Beta (net) | 30.55% | 1.16 | -15.28% |
+| VN-Index Benchmark | 7.94% | 0.23 | -32.78% |
 
-> **Liquidity caveat (Low-Beta)**: the audit is unconstrained by liquidity, and its most frequent holdings are: HGM (57/71 months, median 0.00 bn VND/day, zero-volume sessions 53.8%), KDC (57/71 months, median 44.58 bn VND/day, zero-volume sessions 0.0%), DP3 (48/71 months, median 0.25 bn VND/day, zero-volume sessions 6.3%), DHT (48/71 months, median 0.78 bn VND/day, zero-volume sessions 0.1%), CAP (32/71 months, median 0.67 bn VND/day, zero-volume sessions 0.4%). Stale prices of thinly traded names mechanically depress measured beta, so this Low-Beta result is NOT investable at margin-book scale; it is reported unfiltered for transparency. The Margin Risk Scorecard penalizes exactly these names through `adtv_20d_inv` / `amihud_20d` and the minimum-ADTV Tier E rule.
+> **Liquidity caveat (Low-Beta)**: the audit is unconstrained by liquidity, and its most frequent holdings are: HGM (57/71 months, median 0.00 bn VND/day, zero-volume sessions 53.7%), KDC (57/71 months, median 44.58 bn VND/day, zero-volume sessions 0.0%), DP3 (48/71 months, median 0.25 bn VND/day, zero-volume sessions 6.2%), DHT (48/71 months, median 0.78 bn VND/day, zero-volume sessions 0.1%), CAP (32/71 months, median 0.67 bn VND/day, zero-volume sessions 0.4%). Stale prices of thinly traded names mechanically depress measured beta, so this Low-Beta result is NOT investable at margin-book scale; it is reported unfiltered for transparency. The Margin Risk Scorecard penalizes exactly these names through `adtv_20d_inv` / `amihud_20d` and the minimum-ADTV Tier E rule.
 
 ## 4. Data Quality: Corporate Actions, Exchange Transfers & OHLC Repairs
 

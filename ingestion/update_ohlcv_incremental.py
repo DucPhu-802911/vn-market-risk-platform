@@ -23,13 +23,14 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import numpy as np
 import pandas as pd
@@ -53,13 +54,55 @@ BASIS_TOL = 0.005       # adj/raw factors must agree within 0.5% across the over
 MIN_OVERLAP = 3         # sessions shared by stored history and the fresh window
 
 
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _load_tz(tz_name: str):
+    try:
+        return ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError:
+        if tz_name == "Asia/Ho_Chi_Minh":
+            return timezone(timedelta(hours=7))
+        raise
+
+
+def last_completed_session_date(
+    *,
+    clock: Callable[[], datetime] = _utc_now,
+    tz_name: Optional[str] = None,
+    cutoff_hhmm: Optional[str] = None,
+    universe_cfg: Optional[Dict[str, Any]] = None,
+) -> date:
+    """Return the last COMPLETED Vietnam session date, independent of machine local timezone.
+
+    Today's date is eligible only once local time in `market_timezone` (config/universe.yml) is
+    >= `market_close_cutoff` (e.g. 15:30 ICT); otherwise yesterday. Weekend dates step back to Friday.
+    """
+    exp = (universe_cfg if universe_cfg is not None else load_universe_config()).get("expanded_universe", {})
+    tz_str = tz_name or str(exp.get("market_timezone", "Asia/Ho_Chi_Minh"))
+    cutoff_str = cutoff_hhmm or str(exp.get("market_close_cutoff", "15:30"))
+    cut_h, cut_m = (int(p) for p in cutoff_str.split(":", 1))
+    tz = _load_tz(tz_str)
+
+    now = clock()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    local_now = now.astimezone(tz)
+    d = local_now.date() if (local_now.hour, local_now.minute) >= (cut_h, cut_m) else local_now.date() - timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d
+
+
 def merge_ticker(
     old: pd.DataFrame, new: pd.DataFrame, min_overlap: int = MIN_OVERLAP
 ) -> Tuple[pd.DataFrame, Dict[str, Any]]:
     """Splice a fresh window `new` onto stored history `old` for ONE ticker.
 
     Both frames use the canonical schema with `date` as datetime64. Returns (merged, report) where
-    report["status"] is one of: unchanged, appended, rescaled_and_appended, rejected_*.
+    report["status"] is one of: unchanged, appended, rescaled_and_appended, corrected_last_session,
+    rejected_*.
     """
     report: Dict[str, Any] = {"stored_last": old["date"].max().strftime("%Y-%m-%d") if not old.empty else None}
     if new.empty:
@@ -67,23 +110,53 @@ def merge_ticker(
     if old.empty:
         return old, {**report, "status": "rejected_no_stored_history"}
 
-    overlap = old.merge(new, on="date", suffixes=("_old", "_new"))
+    stored_last_dt = old["date"].max()
+    overlap = old.merge(new, on="date", suffixes=("_old", "_new")).sort_values("date").reset_index(drop=True)
     report["overlap_sessions"] = int(len(overlap))
     if len(overlap) < min_overlap:
         return old, {**report, "status": "rejected_insufficient_overlap"}
 
     close_dev = (overlap["close_new"] / overlap["close_old"] - 1.0).abs()
-    if float(close_dev.max()) > RAW_CLOSE_TOL:
-        return old, {**report, "status": "rejected_raw_close_mismatch", "max_close_dev_pct": round(float(close_dev.max()) * 100, 3)}
+    mismatch = (~np.isfinite(close_dev)) | (close_dev > RAW_CLOSE_TOL)
+    is_last_stored = overlap["date"] == stored_last_dt
 
-    f_old = overlap["adj_close_old"] / overlap["close_old"]
-    f_new = overlap["adj_close_new"] / overlap["close_new"]
+    corrected_last_close = False
+    if bool(mismatch.any()):
+        non_last_mismatch = mismatch & (~is_last_stored)
+        agreeing = overlap.loc[~mismatch]
+        if bool(non_last_mismatch.any()) or len(agreeing) < min_overlap:
+            return old, {
+                **report,
+                "status": "rejected_raw_close_mismatch",
+                "max_close_dev_pct": round(float(close_dev.max()) * 100, 3),
+            }
+        # Self-heal: mismatch is confined to the last stored session (e.g. a partial intraday bar)
+        # and at least `min_overlap` other overlap sessions agree -> let fresh replace it and
+        # compute the adjustment basis factor on the agreeing sessions only.
+        corrected_last_close = True
+        report["last_session_close_dev_pct"] = round(float(close_dev.loc[mismatch].max()) * 100, 3)
+        basis_overlap = agreeing
+    else:
+        basis_overlap = overlap
+
+    f_old = basis_overlap["adj_close_old"] / basis_overlap["close_old"]
+    f_new = basis_overlap["adj_close_new"] / basis_overlap["close_new"]
     ratio = (f_new / f_old).replace([np.inf, -np.inf], np.nan).dropna()
     if ratio.empty:
         return old, {**report, "status": "rejected_basis_undefined"}
     factor = float(ratio.median())
     if float((ratio / factor - 1.0).abs().max()) > BASIS_TOL:
         return old, {**report, "status": "rejected_basis_inconsistent"}
+
+    last_ov = overlap.loc[is_last_stored]
+    last_session_changed = False
+    if not last_ov.empty:
+        r_last = last_ov.iloc[0]
+        last_session_changed = (
+            not np.isclose(float(r_last["close_old"]), float(r_last["close_new"]), rtol=0.0, atol=1e-6)
+            or not np.isclose(float(r_last["volume_old"]), float(r_last["volume_new"]), rtol=0.0, atol=0.5)
+            or not np.isclose(float(r_last["value_vnd_old"]), float(r_last["value_vnd_new"]), rtol=0.0, atol=0.5)
+        )
 
     merged_old = old.copy()
     rescaled = abs(factor - 1.0) > BASIS_TOL
@@ -96,11 +169,13 @@ def merge_ticker(
     # Fresh rows win on shared dates; stored sessions the window lacks (e.g. quarantined today) are kept.
     merged = pd.concat([merged_old, new], ignore_index=True)
     merged = merged.sort_values("date", kind="stable").drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
-    added = int((merged["date"] > old["date"].max()).sum())
+    added = int((merged["date"] > stored_last_dt).sum())
     report["sessions_added"] = added
     report["new_last"] = merged["date"].max().strftime("%Y-%m-%d")
-    if added == 0 and not rescaled:
-        report["status"] = "unchanged"
+    if corrected_last_close:
+        report["status"] = "corrected_last_session"
+    elif added == 0 and not rescaled:
+        report["status"] = "corrected_last_session" if last_session_changed else "unchanged"
     else:
         report["status"] = "rescaled_and_appended" if rescaled else "appended"
     return merged, report
@@ -134,28 +209,39 @@ def _fetch_window(
 
 def run_incremental(
     dataset_path: Path,
-    end: datetime,
+    end: Optional[datetime] = None,
     lookback_days: int = 45,
     workers: int = 4,
     max_rps: float = 4.0,
     only: Optional[List[str]] = None,
+    clock: Callable[[], datetime] = _utc_now,
 ) -> Dict[str, Any]:
     t0 = time.monotonic()
+    universe_cfg = load_universe_config()
+    cutoff_date = last_completed_session_date(clock=clock, universe_cfg=universe_cfg)
+    cutoff_dt = datetime(cutoff_date.year, cutoff_date.month, cutoff_date.day)
+    if end is None:
+        effective_end = cutoff_dt
+    else:
+        req_end = datetime(end.year, end.month, end.day)
+        effective_end = min(req_end, cutoff_dt)
+
     stored = pd.read_csv(dataset_path, parse_dates=["date"])
     stored_last = stored["date"].max()
-    start = (stored_last - timedelta(days=lookback_days)).to_pydatetime()
+    start = min((stored_last - timedelta(days=lookback_days)).to_pydatetime(), effective_end)
 
-    symbols = build_symbol_list(load_universe_config())
+    symbols = build_symbol_list(universe_cfg)
     if only:
         wanted = {t.upper() for t in only}
         symbols = [s for s in symbols if s.ticker in wanted]
 
-    fresh = _fetch_window(symbols, start, end, workers, max_rps)
+    fresh = _fetch_window(symbols, start, effective_end, workers, max_rps)
 
     frames: List[pd.DataFrame] = []
     per_ticker: Dict[str, Any] = {}
     new_quarantine: List[pd.DataFrame] = []
     symbol_set = {s.ticker for s in symbols}
+    cutoff_ts = pd.Timestamp(effective_end)
     for tk, old in stored.groupby("ticker", sort=True):
         tk = str(tk)
         if tk not in symbol_set:
@@ -167,6 +253,8 @@ def run_incremental(
         clean = clean.copy()
         if not clean.empty:
             clean["date"] = pd.to_datetime(clean["date"])
+            # Defense in depth: never accept fresh rows dated after the completed-session cutoff.
+            clean = clean.loc[clean["date"] <= cutoff_ts]
         merged, rep = merge_ticker(old.reset_index(drop=True), clean)
         per_ticker[tk] = rep
         frames.append(merged)
@@ -180,10 +268,14 @@ def run_incremental(
     for rep in per_ticker.values():
         statuses[rep["status"]] = statuses.get(rep["status"], 0) + 1
     new_last = out["date"].max()
+    ran_now = clock()
+    if ran_now.tzinfo is None:
+        ran_now = ran_now.replace(tzinfo=timezone.utc)
     summary: Dict[str, Any] = {
-        "ran_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "ran_at_utc": ran_now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "eod_cutoff_date": cutoff_dt.strftime("%Y-%m-%d"),
         "window_start": start.strftime("%Y-%m-%d"),
-        "window_end": end.strftime("%Y-%m-%d"),
+        "window_end": effective_end.strftime("%Y-%m-%d"),
         "stored_last_date": stored_last.strftime("%Y-%m-%d"),
         "new_last_date": new_last.strftime("%Y-%m-%d"),
         "rows_before": int(len(stored)),
@@ -194,7 +286,12 @@ def run_incremental(
         "seconds": round(time.monotonic() - t0, 1),
     }
 
-    changed = statuses.get("appended", 0) + statuses.get("rescaled_and_appended", 0) > 0
+    changed = (
+        statuses.get("appended", 0)
+        + statuses.get("rescaled_and_appended", 0)
+        + statuses.get("corrected_last_session", 0)
+        > 0
+    )
     if changed:
         out_csv = out.copy()
         out_csv["date"] = out_csv["date"].dt.strftime("%Y-%m-%d")
@@ -230,7 +327,7 @@ def run_incremental(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Incrementally refresh data/vn_market_ohlcv.csv.gz.")
     parser.add_argument("--dataset", default=None, help="Defaults to expanded_universe.output_path.")
-    parser.add_argument("--end", default=datetime.now().strftime("%Y-%m-%d"))
+    parser.add_argument("--end", default=None, help="YYYY-MM-DD (clamped to last completed session in Asia/Ho_Chi_Minh).")
     parser.add_argument("--lookback-days", type=int, default=45)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--max-rps", type=float, default=4.0)
@@ -241,8 +338,9 @@ def main() -> None:
     dataset = Path(args.dataset) if args.dataset else _REPO_ROOT / str(exp.get("output_path", "data/vn_market_ohlcv.csv.gz"))
     if not dataset.exists():
         raise SystemExit(f"{dataset} not found - run ingestion/crawl_expanded_universe.py for the initial backfill.")
+    end = datetime.strptime(args.end, "%Y-%m-%d") if args.end else None
     summary = run_incremental(
-        dataset, datetime.strptime(args.end, "%Y-%m-%d"), args.lookback_days, args.workers, args.max_rps, args.only
+        dataset, end, args.lookback_days, args.workers, args.max_rps, args.only
     )
     print(json.dumps(summary, indent=2, ensure_ascii=False, default=str))
 
