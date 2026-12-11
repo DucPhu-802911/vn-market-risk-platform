@@ -388,3 +388,140 @@ export async function runCommittee(question: string, ticker: string | null): Pro
     window.clearTimeout(timer);
   }
 }
+
+// ---------------------------------------------------------------------------------------------
+// POST /api/book/analyze — Real loan book CSV upload (in-memory only, never stored)
+// ---------------------------------------------------------------------------------------------
+const BOOK_ANALYZE_TIMEOUT_MS = 30000;
+
+export interface BookValidationRowError {
+  row: number;
+  field: string;
+  message: string;
+}
+
+export interface BookAccountRow {
+  account_id: string;
+  positions_count: number;
+  top_ticker: string;
+  equity_collateral_vnd: number;
+  cash_vnd: number;
+  collateral_vnd: number;
+  haircut_collateral_vnd: number;
+  loan_vnd: number;
+  ltv_pct: number;
+  status: 'OK' | 'MARGIN_CALL' | 'FORCE_SELL';
+  haircut_breach: boolean;
+  excess_margin_vnd: number;
+}
+
+export interface BookTickerExposure {
+  ticker: string;
+  exchange: string;
+  sector: string;
+  risk_tier: string;
+  suggested_margin_ratio: number;
+  accounts_holding: number;
+  market_value_vnd: number;
+  haircut_value_vnd: number;
+  attributed_loan_vnd: number;
+  share_of_collateral_pct: number;
+  days_to_liquidate: number | null;
+}
+
+export interface BookSectorExposure {
+  sector: string;
+  market_value_vnd: number;
+  attributed_loan_vnd: number;
+  share_of_collateral_pct: number;
+}
+
+export interface BookTierExposure {
+  tier: string;
+  positions: number;
+  market_value_vnd: number;
+  haircut_value_vnd: number;
+  share_of_collateral_pct: number;
+}
+
+export interface BookAnalysisResponse {
+  as_of_date: string | null;
+  storage_notice: string;
+  summary: {
+    total_rows: number;
+    total_accounts: number;
+    total_equity_collateral_vnd: number;
+    total_cash_vnd: number;
+    total_collateral_vnd: number;
+    total_haircut_collateral_vnd: number;
+    total_loan_vnd: number;
+    avg_ltv_pct: number;
+    call_threshold_ltv_pct: number;
+    force_sell_threshold_ltv_pct: number;
+    ok_accounts: number;
+    margin_call_accounts: number;
+    force_sell_accounts: number;
+    haircut_breach_accounts: number;
+  };
+  concentration: {
+    top_1_ticker_pct: number;
+    top_5_tickers_pct: number;
+    top_1_account_loan_pct: number;
+    top_5_accounts_loan_pct: number;
+    hhi_ticker: number;
+    by_ticker: BookTickerExposure[];
+    by_sector: BookSectorExposure[];
+    by_tier: BookTierExposure[];
+  };
+  scenarios: StressScenario[];
+  accounts: BookAccountRow[];
+}
+
+export type BookAnalyzeResult =
+  | { ok: true; data: BookAnalysisResponse }
+  | { ok: false; error: string; rowErrors?: BookValidationRowError[]; errorCount?: number };
+
+export async function analyzeLoanBook(csvText: string): Promise<BookAnalyzeResult> {
+  if (!API_BASE_URL && !(await sameOriginApiAvailable(HEALTH_TIMEOUT_MS))) {
+    return { ok: false, error: 'Live FastAPI backend unavailable' };
+  }
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), BOOK_ANALYZE_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/book/analyze`, {
+      method: 'POST',
+      cache: 'no-store',
+      signal: controller.signal,
+      headers: { 'Content-Type': 'text/csv; charset=utf-8', Accept: 'application/json' },
+      body: csvText,
+    });
+    const isJson = (res.headers.get('content-type') ?? '').includes('application/json');
+    const body = isJson ? ((await res.json()) as Record<string, unknown>) : null;
+    if (!res.ok || !body) {
+      if (res.ok && !isJson) {
+        return { ok: false, error: 'Live FastAPI backend unavailable' };
+      }
+      const detail = body?.detail;
+      if (detail && typeof detail === 'object') {
+        const d = detail as { message?: string; errors?: BookValidationRowError[]; error_count?: number };
+        return {
+          ok: false,
+          error: d.message ?? `Validation failed (HTTP ${res.status})`,
+          rowErrors: Array.isArray(d.errors) ? d.errors : [],
+          errorCount: typeof d.error_count === 'number' ? d.error_count : undefined,
+        };
+      }
+      return {
+        ok: false,
+        error: typeof detail === 'string' ? detail : `API request failed (HTTP ${res.status})`,
+      };
+    }
+    markApiOk();
+    return { ok: true, data: body as unknown as BookAnalysisResponse };
+  } catch (err) {
+    const aborted = err instanceof DOMException && err.name === 'AbortError';
+    return { ok: false, error: aborted ? 'Request timed out' : 'Live FastAPI backend unavailable' };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}

@@ -305,3 +305,22 @@ hose_mid:
   - { ticker: HAH, company_name: "Hai An Transport and Stevedoring JSC", exchange: HOSE, sector: Industrials, index_group: HOSE_MID }
   - { ticker: REE, company_name: "REE Corporation", exchange: HOSE, sector: Utilities, index_group: HOSE_MID }
   - { ticker: HDG, company_name: "Ha Do Group JSC", exchange: HOSE, sector: Utilities, index_group: HOSE_MID }
+
+# Listed Vietnam securities brokers tracked for quarterly balance-sheet loans (`bss215`: margin + advances)
+listed_brokers:
+  - SSI
+  - VND
+  - VCI
+  - HCM
+  - FTS
+  - BSI
+  - VIX
+  - MBS
+  - SHS
+  - BVS
+  - CTS
+  - AGR
+  - ORS
+  - VDS
+  - DSC
+  - DSE

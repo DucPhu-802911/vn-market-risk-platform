@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw, Sliders } from 'lucide-react';
 import { DashboardBundle, StressScenario } from '../types/market';
 import { TierBadge } from '../components/TickerBadges';
+import { BrokerMarginPanel } from '../components/BrokerMarginPanel';
 import { fmtBn, fmtInt, fmtNum } from '../utils/format';
 import {
   API_BASE_URL,
@@ -214,8 +215,10 @@ export const StressTestView: React.FC<StressTestViewProps> = ({
       if (isForce) {
         forceSample += 1;
         lockedCollateralMn += accLocked;
-        // Recoverable proceeds: liquid collateral at 97% execution, floor-locked collateral at 65%.
-        const recoverable = 0.97 * (accStressed - accLocked) + 0.65 * accLocked;
+        // Recoverable proceeds from config/risk_weights.yml (exposed in book_summary).
+        const liquidRecovery = book_summary.liquid_recovery_rate ?? 0.97;
+        const lockedRecovery = book_summary.locked_recovery_rate ?? 0.65;
+        const recoverable = liquidRecovery * (accStressed - accLocked) + lockedRecovery * accLocked;
         accShortfall = Math.max(0, acc.loan_mn_vnd - recoverable);
         shortfallMn += accShortfall;
       }
@@ -698,6 +701,12 @@ export const StressTestView: React.FC<StressTestViewProps> = ({
           </table>
         </div>
       </div>
+
+      <BrokerMarginPanel
+        data={bundle.broker_margin_debt}
+        scorecardTickers={new Set(bundle.scorecard.map((r) => r.ticker))}
+        onSelectTicker={onSelectTicker}
+      />
     </div>
   );
 };

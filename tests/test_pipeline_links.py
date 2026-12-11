@@ -567,6 +567,60 @@ def test_artifact_change_detection_ignores_wall_clock_fields() -> None:
     assert not detect_artifact_changes.is_meaningful_change("docs/x.md", "a\r\nb", "a\nb")
 
 
+def test_artifact_change_detection_ignores_staleness_flip_in_briefs_and_html() -> None:
+    """Bug 6: flipping is_stale on holidays must not mark dashboard_bundle.json or latest_brief.html as changed."""
+    from brief.build_brief import _render_brief_html
+
+    brief_base = {
+        "date": "2026-12-11",
+        "generated_at": "2026-12-12T07:30:00+07:00",
+        "status": "FRESH",
+        "universe_label": "VN100 (HOSE + HNX)",
+        "headline": "VN-Index -0.71% | Breadth 18/65 | 0 Risk Alerts",
+        "indices_summary": [{"code": "VNINDEX", "close": 1660.10, "change_pct": -0.71}],
+        "breadth": {"advances": 18, "declines": 65, "unchanged": 17, "ceiling": 1, "floor": 0},
+        "top_sectors": [],
+        "bottom_sectors": [],
+        "top_turnover": [],
+        "unusual_signals": [],
+        "risk_alerts": [],
+        "guarded_summary": {"text": "VN-Index -0.71%.", "guard_passed": True, "checked_numbers": ["-0.71"]},
+    }
+    html_fresh = _render_brief_html(brief_base, is_stale=False, data_mode="ohlcv_live")
+    brief_stale = {**brief_base, "status": "STALE"}
+    html_stale = _render_brief_html(brief_stale, is_stale=True, data_mode="ohlcv_live")
+
+    # Sanity check: the raw HTML actually differs because of Status + stale-banner
+    assert html_fresh != html_stale
+    assert not detect_artifact_changes.is_meaningful_change(
+        "output_reports/briefs/latest_brief.html", html_fresh, html_stale
+    )
+
+    # A substantive HTML change (different index close) MUST still be detected
+    brief_changed = {**brief_base, "indices_summary": [{"code": "VNINDEX", "close": 1670.50, "change_pct": 0.63}]}
+    html_changed = _render_brief_html(brief_changed, is_stale=False, data_mode="ohlcv_live")
+    assert detect_artifact_changes.is_meaningful_change(
+        "output_reports/briefs/latest_brief.html", html_fresh, html_changed
+    )
+
+    # Same for dashboard_bundle.json containing briefs[*].status / is_stale / html
+    bundle_fresh = {
+        "meta": {"as_of_date": "2026-12-11", "is_stale": False, "last_completed_session": "2026-12-11"},
+        "briefs": [{**brief_base, "is_stale": False, "html": html_fresh}],
+    }
+    bundle_stale = {
+        "meta": {"as_of_date": "2026-12-11", "is_stale": True, "last_completed_session": "2026-12-14"},
+        "briefs": [{**brief_stale, "is_stale": True, "html": html_stale}],
+    }
+    bundle_real = {
+        "meta": {"as_of_date": "2026-12-11", "is_stale": False, "last_completed_session": "2026-12-11"},
+        "briefs": [{**brief_changed, "is_stale": False, "html": html_changed}],
+    }
+    bf = "web/public/data/dashboard_bundle.json"
+    assert not detect_artifact_changes.is_meaningful_change(bf, json.dumps(bundle_fresh), json.dumps(bundle_stale))
+    assert detect_artifact_changes.is_meaningful_change(bf, json.dumps(bundle_fresh), json.dumps(bundle_real))
+
+
 def test_bundle_json_safe_and_committed_bundle_is_strict_json() -> None:
     from scripts.build_dashboard_data import json_safe
 

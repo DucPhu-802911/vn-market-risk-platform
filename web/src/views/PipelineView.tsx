@@ -1,17 +1,61 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, Database, GitBranch, Layers, Server } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCircle2, Database, GitBranch, Layers, Server } from 'lucide-react';
 import { DashboardBundle } from '../types/market';
 import { fmtInt, fmtNum } from '../utils/format';
+import { isAsOfStale, lastCompletedSessionDate } from '../utils/freshness';
 
 interface PipelineViewProps {
   bundle: DashboardBundle;
 }
 
 export const PipelineView: React.FC<PipelineViewProps> = ({ bundle }) => {
-  const { runs, quarantine_sample, summary } = bundle.pipeline;
+  const { runs, quarantine_sample, summary, audit } = bundle.pipeline;
   const bands = bundle.pipeline.band_anomalies;
   const bandPct = bundle.stress_test.book_summary.price_bands_pct;
   const [checkFilter, setCheckFilter] = useState<string>('ALL');
+
+  const now = new Date();
+  const expectedSession = lastCompletedSessionDate(
+    now,
+    bundle.meta.market_close_cutoff,
+    bundle.meta.market_timezone
+  );
+  const viewIsStale = isAsOfStale(
+    bundle.meta.as_of_date,
+    now,
+    bundle.meta.market_close_cutoff,
+    bundle.meta.market_timezone
+  );
+
+  const unknownSteps =
+    summary.unknown_steps ?? runs.filter((r) => r.status.toLowerCase() === 'unknown').length;
+  const failedSteps = runs.filter((r) => r.status === 'FAILED').length;
+  const degradedSteps = runs.filter((r) => r.status === 'DEGRADED').length;
+  const allVerifiedOk =
+    failedSteps === 0 && degradedSteps === 0 && unknownSteps === 0 && summary.success_rate_pct === 100;
+
+  const statusPill = (() => {
+    if (failedSteps > 0) {
+      return { cls: 'fail', label: `Failed (${failedSteps} step${failedSteps > 1 ? 's' : ''})`, ok: false };
+    }
+    if (degradedSteps > 0) {
+      return { cls: 'fail', label: `Degraded (${degradedSteps} step${degradedSteps > 1 ? 's' : ''})`, ok: false };
+    }
+    if (viewIsStale) {
+      return { cls: 'fail', label: `Stale (as of ${bundle.meta.as_of_date}, expected ${expectedSession})`, ok: false };
+    }
+    if (unknownSteps > 0 || summary.success_rate_pct == null) {
+      return {
+        cls: 'fail',
+        label:
+          summary.success_rate_pct == null
+            ? 'Unknown'
+            : `Partial (${summary.success_rate_pct.toFixed(1)}% verified · ${unknownSteps} unknown)`,
+        ok: false,
+      };
+    }
+    return { cls: 'pass', label: `Healthy (${summary.success_rate_pct.toFixed(1)}%)`, ok: true };
+  })();
 
   const checkTypes = useMemo(() => {
     const s = new Set(quarantine_sample.map((q) => q.check_name));
@@ -42,8 +86,8 @@ export const PipelineView: React.FC<PipelineViewProps> = ({ bundle }) => {
       <div className="panel">
         <div className="panel-header">
           <span className="panel-title">End-to-End Medallion Data Architecture</span>
-          <span className="tag-pill pass">
-            <CheckCircle2 size={10} /> Healthy ({summary.success_rate_pct.toFixed(1)}%)
+          <span className={`tag-pill ${statusPill.cls}`}>
+            {statusPill.ok ? <CheckCircle2 size={10} /> : <AlertTriangle size={10} />} {statusPill.label}
           </span>
         </div>
         <div className="lineage-strip">
@@ -104,8 +148,8 @@ export const PipelineView: React.FC<PipelineViewProps> = ({ bundle }) => {
             <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
               Static JSON on Render · Supabase Postgres (Power BI)
             </div>
-            <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-              As of {bundle.meta.as_of_date}
+            <div className="mono" style={{ fontSize: 10, color: viewIsStale ? 'var(--warn)' : 'var(--text-muted)' }}>
+              As of {bundle.meta.as_of_date} · {viewIsStale ? `STALE (expected ${expectedSession})` : 'FRESH'}
             </div>
           </div>
         </div>
@@ -114,26 +158,47 @@ export const PipelineView: React.FC<PipelineViewProps> = ({ bundle }) => {
       {/* KPI Strip */}
       <div className="kpi-strip">
         <div className="kpi-card">
-          <span className="kpi-label">Pipeline Success Rate</span>
-          <span className="kpi-value num-pos">{summary.success_rate_pct.toFixed(1)}%</span>
-          <span className="kpi-sub">{runs.length} recorded job steps</span>
+          <span className="kpi-label">Verified Step Success Rate</span>
+          <span
+            className={`kpi-value ${
+              summary.success_rate_pct == null
+                ? ''
+                : allVerifiedOk
+                  ? 'num-pos'
+                  : 'num-neg'
+            }`}
+          >
+            {summary.success_rate_pct == null ? 'unknown' : `${summary.success_rate_pct.toFixed(1)}%`}
+          </span>
+          <span className="kpi-sub">
+            {runs.length} steps{unknownSteps > 0 ? ` · ${unknownSteps} unknown` : ''} · build{' '}
+            {audit?.build_run_id || bundle.meta.build_run_id || 'unknown'}
+          </span>
         </div>
         <div className="kpi-card">
           <span className="kpi-label">Avg Step Duration</span>
-          <span className="kpi-value">{summary.avg_duration_s.toFixed(2)}s</span>
-          <span className="kpi-sub">Deterministic batch runtime</span>
+          <span className="kpi-value">
+            {summary.avg_duration_s == null ? 'unknown' : `${summary.avg_duration_s.toFixed(2)}s`}
+          </span>
+          <span className="kpi-sub">Measured across steps with known runtime</span>
         </div>
         <div className="kpi-card">
           <span className="kpi-label">Total Rows Processed</span>
           <span className="kpi-value">{fmtInt(summary.total_rows_processed)}</span>
-          <span className="kpi-sub">Validated price-date observations</span>
+          <span className="kpi-sub">
+            Audit: {audit?.available ? `${audit.source_file || 'audit.json'}` : 'unknown (no audit artifact)'}
+          </span>
         </div>
         <div className="kpi-card">
           <span className="kpi-label">DQ Rows Quarantined</span>
           <span className="kpi-value" style={{ color: summary.total_quarantined > 0 ? 'var(--warn)' : 'var(--pos)' }}>
             {fmtInt(summary.total_quarantined)}
           </span>
-          <span className="kpi-sub">Isolated before Gold computation</span>
+          <span className="kpi-sub">
+            {summary.total_repaired != null
+              ? `${fmtInt(summary.total_repaired)} repaired from fallback`
+              : 'Isolated before Gold computation'}
+          </span>
         </div>
       </div>
 
@@ -158,24 +223,39 @@ export const PipelineView: React.FC<PipelineViewProps> = ({ bundle }) => {
               </tr>
             </thead>
             <tbody>
-              {runs.map((r) => (
-                <tr key={`${r.run_id}-${r.step}`}>
-                  <td className="mono">{r.run_id}</td>
-                  <td className="mono">{r.date}</td>
-                  <td className="mono" style={{ fontWeight: 600 }}>{r.step}</td>
-                  <td className="right mono">{fmtInt(r.rows_in)}</td>
-                  <td className="right mono">{fmtInt(r.rows_out)}</td>
-                  <td className={`right mono ${r.rows_quarantined > 0 ? 'num-neg' : 'num-flat'}`}>
-                    {fmtInt(r.rows_quarantined)}
-                  </td>
-                  <td className="right mono">{fmtNum(r.duration_s, 2)}</td>
-                  <td className="center">
-                    <span className={`tag-pill ${r.status === 'SUCCESS' ? 'pass' : 'fail'}`}>
-                      {r.status}
-                    </span>
-                  </td>
-                </tr>
-              ))}
+              {runs.map((r) => {
+                const isUnknown = r.status.toLowerCase() === 'unknown';
+                const pillClass = r.status === 'SUCCESS' ? 'pass' : 'fail';
+                return (
+                  <tr key={`${r.run_id}-${r.step}`}>
+                    <td className="mono">{r.run_id || 'unknown'}</td>
+                    <td className="mono">{r.date || 'unknown'}</td>
+                    <td className="mono" style={{ fontWeight: 600 }}>{r.step}</td>
+                    <td className="right mono">{r.rows_in == null ? 'unknown' : fmtInt(r.rows_in)}</td>
+                    <td className="right mono">{r.rows_out == null ? 'unknown' : fmtInt(r.rows_out)}</td>
+                    <td
+                      className={`right mono ${
+                        r.rows_quarantined != null && r.rows_quarantined > 0 ? 'num-neg' : 'num-flat'
+                      }`}
+                    >
+                      {r.rows_quarantined == null ? 'unknown' : fmtInt(r.rows_quarantined)}
+                    </td>
+                    <td className="right mono">{r.duration_s == null ? 'unknown' : fmtNum(r.duration_s, 2)}</td>
+                    <td className="center">
+                      <span
+                        className={`tag-pill ${pillClass}`}
+                        style={
+                          isUnknown
+                            ? { background: 'rgba(148,163,184,0.16)', color: 'var(--text-secondary)', borderColor: 'var(--panel-border)' }
+                            : undefined
+                        }
+                      >
+                        {isUnknown ? 'unknown' : r.status}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

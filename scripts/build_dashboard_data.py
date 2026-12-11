@@ -12,9 +12,10 @@ import json
 import math
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 import numpy as np
 import pandas as pd
@@ -25,6 +26,8 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from brief.build_brief import INDEX_DISPLAY_NAMES, build_morning_briefs
 from data_loader import validate_price_frame
+from ingestion.broker_margin_debt import load_broker_margin_summary
+from ingestion.update_ohlcv_incremental import is_data_stale, last_completed_session_date
 from risk.config import load_alerts_config, load_risk_config, load_universe_config
 from risk.loan_book import generate_synthetic_loan_book
 from risk.metrics import (
@@ -168,6 +171,200 @@ DEFAULT_OHLCV_PATH = PROJECT_ROOT / "data" / "vn_market_ohlcv.csv.gz"
 DEFAULT_BUNDLE_PATH = PROJECT_ROOT / "web" / "public" / "data" / "dashboard_bundle.json"
 DEFAULT_REPORT_PATH = PROJECT_ROOT / "docs" / "validation_report.md"
 DEFAULT_BRIEF_PATH = PROJECT_ROOT / "output_reports" / "briefs" / "latest_brief.html"
+
+
+def resolve_build_run_id(
+    env: Optional[Mapping[str, str]] = None,
+    repo_root: Path = PROJECT_ROOT,
+) -> str:
+    """Resolve an honest build identifier from GITHUB_RUN_ID, git HEAD short SHA, or 'unknown'."""
+    src = os.environ if env is None else env
+    gh_id = str(src.get("GITHUB_RUN_ID", "")).strip()
+    if gh_id:
+        attempt = str(src.get("GITHUB_RUN_ATTEMPT", "")).strip()
+        return f"gha-{gh_id}-a{attempt}" if attempt and attempt != "1" else f"gha-{gh_id}"
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        sha = proc.stdout.strip()
+        if proc.returncode == 0 and sha:
+            return f"git-{sha}"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "unknown"
+
+
+def _read_crawl_audit(audit_path: Optional[Path]) -> Optional[Dict[str, Any]]:
+    if audit_path is None or not audit_path.exists():
+        return None
+    try:
+        data = json.loads(audit_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def build_pipeline_telemetry(
+    *,
+    as_of_str: str,
+    build_run_id: str,
+    audit_path: Optional[Path],
+    total_obs: int,
+    quarantine_rows: Optional[int],
+    quarantine_repaired: Optional[int],
+    quarantine_sample: List[Dict[str, Any]],
+    measured_steps: Sequence[Dict[str, Any]],
+    band_anomalies: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Build honest PIPE telemetry from real artifacts (audit JSON, env/git run id, measured timings).
+
+    Anything that cannot be verified from a real artifact or measured in this process is recorded
+    as 'unknown' / None — never fabricated as SUCCESS or 100%.
+    """
+    audit = _read_crawl_audit(audit_path)
+    audit_meta: Dict[str, Any]
+    if audit is not None:
+        inc = audit.get("last_incremental_update") if isinstance(audit.get("last_incremental_update"), dict) else None
+        if inc is not None:
+            rejected_map = inc.get("rejected") if isinstance(inc.get("rejected"), dict) else {}
+            status_counts = inc.get("status_counts") if isinstance(inc.get("status_counts"), dict) else {}
+            total_attempted = sum(int(v) for v in status_counts.values() if isinstance(v, (int, float)))
+            rows_in = inc.get("rows_before")
+            rows_out = inc.get("rows_after")
+            dur = inc.get("seconds")
+            bronze_date = str(inc.get("new_last_date") or inc.get("eod_cutoff_date") or as_of_str)
+            ran_at = str(inc.get("ran_at_utc") or "").strip()
+            bronze_run_id = f"inc-{ran_at}" if ran_at else (build_run_id if build_run_id != "unknown" else "unknown")
+            if len(rejected_map) > 0:
+                bronze_status = "FAILED" if (total_attempted > 0 and len(rejected_map) >= total_attempted) else "DEGRADED"
+            elif isinstance(rows_out, (int, float)) and rows_out > 0:
+                bronze_status = "SUCCESS"
+            else:
+                bronze_status = "unknown"
+            inc_rejected_count = len(rejected_map)
+        else:
+            dropped = audit.get("dropped_symbols") if isinstance(audit.get("dropped_symbols"), dict) else {}
+            rows_out = audit.get("rows")
+            rows_rej = audit.get("rows_rejected")
+            rows_in = (int(rows_out) + int(rows_rej)) if isinstance(rows_out, int) and isinstance(rows_rej, int) else None
+            dur = audit.get("crawl_seconds")
+            dr = audit.get("date_range") if isinstance(audit.get("date_range"), list) else []
+            bronze_date = str(dr[-1]) if dr else as_of_str
+            gen_at = str(audit.get("generated_at_utc") or "").strip()
+            bronze_run_id = f"crawl-{gen_at}" if gen_at else "unknown"
+            if dropped:
+                bronze_status = "DEGRADED"
+            elif isinstance(rows_out, int) and rows_out > 0:
+                bronze_status = "SUCCESS"
+            else:
+                bronze_status = "unknown"
+            inc_rejected_count = len(dropped)
+            status_counts = {}
+
+        bronze_q = (
+            int(audit["rows_rejected"])
+            if isinstance(audit.get("rows_rejected"), int)
+            else quarantine_rows
+        )
+        bronze_run = {
+            "run_id": bronze_run_id,
+            "date": bronze_date,
+            "step": "bronze_ingest",
+            "rows_in": int(rows_in) if isinstance(rows_in, (int, float)) else None,
+            "rows_out": int(rows_out) if isinstance(rows_out, (int, float)) else None,
+            "rows_quarantined": int(bronze_q) if bronze_q is not None else None,
+            "duration_s": round(float(dur), 2) if isinstance(dur, (int, float)) else None,
+            "status": bronze_status,
+        }
+        audit_meta = {
+            "available": True,
+            "source_file": audit_path.name if audit_path is not None else "unknown",
+            "build_run_id": build_run_id,
+            "generated_at_utc": audit.get("generated_at_utc") or "unknown",
+            "last_incremental_ran_at_utc": (inc or {}).get("ran_at_utc") or "unknown",
+            "symbols_requested": audit.get("symbols_requested"),
+            "symbols_kept": audit.get("symbols_kept"),
+            "rows_by_source": audit.get("rows_by_source") or {},
+            "rows_rejected": audit.get("rows_rejected"),
+            "rows_repaired_from_vndirect": audit.get("rows_repaired_from_vndirect"),
+            "incremental_rejected_tickers": inc_rejected_count,
+            "incremental_status_counts": status_counts,
+        }
+    else:
+        bronze_run = {
+            "run_id": "unknown",
+            "date": "unknown",
+            "step": "bronze_ingest",
+            "rows_in": None,
+            "rows_out": None,
+            "rows_quarantined": None,
+            "duration_s": None,
+            "status": "unknown",
+        }
+        audit_meta = {
+            "available": False,
+            "source_file": audit_path.name if audit_path is not None else "unknown",
+            "build_run_id": build_run_id,
+            "generated_at_utc": "unknown",
+            "last_incremental_ran_at_utc": "unknown",
+            "incremental_rejected_tickers": None,
+        }
+
+    runs: List[Dict[str, Any]] = [bronze_run]
+    for s in measured_steps:
+        if "status" in s and s["status"] is not None:
+            st = str(s["status"])
+        elif "ok" in s:
+            st = "SUCCESS" if bool(s["ok"]) else "FAILED"
+        else:
+            st = "unknown"
+        runs.append(
+            {
+                "run_id": str(s.get("run_id") or build_run_id),
+                "date": str(s.get("date") or as_of_str),
+                "step": str(s["step"]),
+                "rows_in": s.get("rows_in"),
+                "rows_out": s.get("rows_out"),
+                "rows_quarantined": s.get("rows_quarantined"),
+                "duration_s": round(float(s["duration_s"]), 2) if isinstance(s.get("duration_s"), (int, float)) else None,
+                "status": st,
+            }
+        )
+
+    known_runs = [r for r in runs if str(r["status"]).lower() != "unknown"]
+    unknown_steps = len(runs) - len(known_runs)
+    success_steps = sum(1 for r in known_runs if r["status"] == "SUCCESS")
+    success_rate_pct = round((success_steps / len(runs)) * 100.0, 1) if known_runs else None
+
+    durations = [float(r["duration_s"]) for r in runs if isinstance(r["duration_s"], (int, float))]
+    avg_duration_s = round(float(np.mean(durations)), 2) if durations else None
+
+    summary: Dict[str, Any] = {
+        "success_rate_pct": success_rate_pct,
+        "known_steps": len(known_runs),
+        "unknown_steps": unknown_steps,
+        "total_steps": len(runs),
+        "avg_duration_s": avg_duration_s,
+        "total_rows_processed": int(total_obs),
+        "total_quarantined": int(quarantine_rows) if quarantine_rows is not None else 0,
+    }
+    if quarantine_repaired is not None:
+        summary["total_repaired"] = int(quarantine_repaired)
+
+    payload: Dict[str, Any] = {
+        "runs": runs,
+        "quarantine_sample": quarantine_sample,
+        "summary": summary,
+        "audit": audit_meta,
+    }
+    if band_anomalies is not None:
+        payload["band_anomalies"] = band_anomalies
+    return payload
 
 
 def _index_entry(code: str, name: str, series: pd.Series) -> Dict[str, Any]:
@@ -493,6 +690,9 @@ def build_live_dashboard_bundle(
     )
 
     # Step 8: Morning Briefs (latest 5 sessions; all 3 indices + VN100_EW, real volume/52W signals)
+    expected_session = last_completed_session_date(universe_cfg=universe_cfg)
+    computed_is_stale = is_data_stale(as_of_str, universe_cfg=universe_cfg, last_completed=expected_session)
+    exp_cfg = universe_cfg.get("expanded_universe", {})
     t_brief_start = time.perf_counter()
     briefs = build_morning_briefs(
         scored_df,
@@ -500,7 +700,7 @@ def build_live_dashboard_bundle(
         benchmark_col="VNINDEX",
         num_days=5,
         data_mode=data_mode,
-        is_stale=False,
+        is_stale=computed_is_stale,
         use_llm=use_llm,
         alerts_cfg=alerts_cfg,
         risk_cfg=risk_cfg,
@@ -514,43 +714,65 @@ def build_live_dashboard_bundle(
         brief_out.parent.mkdir(parents=True, exist_ok=True)
         brief_out.write_text(briefs[0]["html"], encoding="utf-8")
 
-    # Step 9: Pipeline health telemetry (real crawl quarantine)
-    run_tag = as_of_str.replace("-", "")
-    runs = [
-        {"run_id": f"run-{run_tag}-1615-bronze", "date": as_of_str, "step": "bronze_ingest",
-         "rows_in": total_obs + quarantine_rows, "rows_out": total_obs, "rows_quarantined": quarantine_rows,
-         "duration_s": round(max(0.05, t_silver_dur * 0.4), 2), "status": "SUCCESS"},
-        {"run_id": f"run-{run_tag}-1620-silver", "date": as_of_str, "step": "silver_transform",
-         "rows_in": total_obs, "rows_out": total_obs, "rows_quarantined": 0,
-         "duration_s": round(t_silver_dur, 2), "status": "SUCCESS"},
-        {"run_id": f"run-{run_tag}-1630-gold", "date": as_of_str, "step": "gold_build",
-         "rows_in": total_obs, "rows_out": int(len(scored_df)), "rows_quarantined": 0,
-         "duration_s": round(t_gold_dur, 2), "status": "SUCCESS"},
-        {"run_id": f"run-{run_tag}-1635-stress", "date": as_of_str, "step": "stress_and_validation",
-         "rows_in": int(len(scored_df)), "rows_out": int(loan_book["book_summary"]["total_accounts"]),
-         "rows_quarantined": 0, "duration_s": round(t_stress_dur + t_val_dur, 2), "status": "SUCCESS"},
-        {"run_id": f"run-{run_tag}-0730-brief", "date": as_of_str, "step": "morning_brief",
-         "rows_in": int(len(scorecard)), "rows_out": len(briefs), "rows_quarantined": 0,
-         "duration_s": round(t_brief_dur, 2), "status": "SUCCESS"},
-    ]
-    pipeline_payload = {
-        "runs": runs,
-        "quarantine_sample": quarantine_sample,
-        "summary": {
-            "success_rate_pct": 100.0,
-            "avg_duration_s": round(float(np.mean([r["duration_s"] for r in runs])), 2),
-            "total_rows_processed": total_obs,
-            "total_quarantined": quarantine_rows,
-            "total_repaired": quarantine_repaired,
-        },
-        "band_anomalies": {k: v for k, v in data_quality.items() if not k.endswith("_txt")},
-    }
+    # Step 9: Honest pipeline health telemetry (real audit JSON, GITHUB_RUN_ID / git SHA, measured timings)
+    build_run_id = resolve_build_run_id()
+    audit_path = ohlcv_path.with_name(ohlcv_path.name.replace(".csv.gz", "_audit.json"))
+    brief_all_guarded = bool(briefs) and all(b["guarded_summary"]["guard_passed"] for b in briefs)
+    brief_status = "SUCCESS" if brief_all_guarded else ("DEGRADED" if briefs else "FAILED")
+    pipeline_payload = build_pipeline_telemetry(
+        as_of_str=as_of_str,
+        build_run_id=build_run_id,
+        audit_path=audit_path,
+        total_obs=total_obs,
+        quarantine_rows=quarantine_rows,
+        quarantine_repaired=quarantine_repaired,
+        quarantine_sample=quarantine_sample,
+        measured_steps=[
+            {
+                "step": "silver_transform",
+                "rows_in": total_obs + quarantine_rows,
+                "rows_out": total_obs,
+                "rows_quarantined": quarantine_rows,
+                "duration_s": t_silver_dur,
+                "ok": total_obs > 0,
+            },
+            {
+                "step": "gold_build",
+                "rows_in": total_obs,
+                "rows_out": int(len(scored_df)),
+                "rows_quarantined": 0,
+                "duration_s": t_gold_dur,
+                "ok": len(scored_df) > 0 and len(scorecard) > 0,
+            },
+            {
+                "step": "stress_and_validation",
+                "rows_in": int(len(scored_df)),
+                "rows_out": int(loan_book["book_summary"]["total_accounts"]),
+                "rows_quarantined": 0,
+                "duration_s": t_stress_dur + t_val_dur,
+                "ok": len(scenarios) > 0 and bool(validation_payload.get("summary")),
+            },
+            {
+                "step": "morning_brief",
+                "rows_in": int(len(scorecard)),
+                "rows_out": len(briefs),
+                "rows_quarantined": 0,
+                "duration_s": t_brief_dur,
+                "status": brief_status,
+            },
+        ],
+        band_anomalies={k: v for k, v in data_quality.items() if not k.endswith("_txt")},
+    )
 
     bundle = {
         "meta": {
             "project_name": "VN Market Risk Platform",
             "as_of_date": as_of_str,
+            "last_completed_session": expected_session.isoformat(),
+            "market_timezone": str(exp_cfg.get("market_timezone", "Asia/Ho_Chi_Minh")),
+            "market_close_cutoff": str(exp_cfg.get("market_close_cutoff", "15:30")),
             "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "build_run_id": build_run_id,
             "universe_name": LIVE_UNIVERSE_LABEL,
             "exchanges": sorted(by_exchange_counts, key=lambda ex: (ex != "HOSE", ex)),
             "tickers_by_exchange": by_exchange_counts,
@@ -564,7 +786,7 @@ def build_live_dashboard_bundle(
                 "beta (HOSE vs VNINDEX, HNX vs HNXINDEX) and drawdowns use adj_close; ADTV/Amihud/volume spikes use "
                 "real order-matched volume and traded value; floor/ceiling use the raw close vs each exchange band."
             ),
-            "is_stale": False,
+            "is_stale": computed_is_stale,
             "weights": {k: float(v) for k, v in risk_cfg["weights"].items()},
             "ohlcv_recent_days": int(len(recent_dates)),
         },
@@ -580,6 +802,7 @@ def build_live_dashboard_bundle(
         "validation": validation_payload,
         "briefs": briefs,
         "pipeline": pipeline_payload,
+        "broker_margin_debt": load_broker_margin_summary(),
     }
     out_file, n_ticker_files, ticker_bytes = _write_split_bundle(bundle, bundle_output)
 
@@ -778,6 +1001,9 @@ def build_legacy_dashboard_bundle(
     )
 
     # Step 8: Morning Briefs (latest 5 trading sessions)
+    expected_session = last_completed_session_date(universe_cfg=universe_cfg)
+    computed_is_stale = is_data_stale(as_of_str, universe_cfg=universe_cfg, last_completed=expected_session)
+    exp_cfg = universe_cfg.get("expanded_universe", {})
     t_brief_start = time.perf_counter()
     briefs = build_morning_briefs(
         scored_df,
@@ -785,7 +1011,7 @@ def build_legacy_dashboard_bundle(
         benchmark_col=benchmark_col,
         num_days=5,
         data_mode=data_mode,
-        is_stale=False,
+        is_stale=computed_is_stale,
         use_llm=use_llm,
         alerts_cfg=alerts_cfg,
         risk_cfg=risk_cfg,
@@ -797,79 +1023,64 @@ def build_legacy_dashboard_bundle(
         brief_out.parent.mkdir(parents=True, exist_ok=True)
         brief_out.write_text(briefs[0]["html"], encoding="utf-8")
 
-    # Step 9: Pipeline Health & DQ Quarantine telemetry
-    run_tag = as_of_str.replace("-", "")
-    runs = [
-        {
-            "run_id": f"run-{run_tag}-1615-bronze",
-            "date": as_of_str,
-            "step": "bronze_ingest",
-            "rows_in": total_obs,
-            "rows_out": total_obs,
-            "rows_quarantined": 0,
-            "duration_s": round(max(0.05, t_silver_dur * 0.4), 2),
-            "status": "SUCCESS",
-        },
-        {
-            "run_id": f"run-{run_tag}-1620-silver",
-            "date": as_of_str,
-            "step": "silver_transform",
-            "rows_in": total_obs,
-            "rows_out": max(0, total_obs - len(dq_quarantine)),
-            "rows_quarantined": len(dq_quarantine),
-            "duration_s": round(t_silver_dur, 2),
-            "status": "SUCCESS",
-        },
-        {
-            "run_id": f"run-{run_tag}-1630-gold",
-            "date": as_of_str,
-            "step": "gold_build",
-            "rows_in": total_obs,
-            "rows_out": int(len(scored_df)),
-            "rows_quarantined": 0,
-            "duration_s": round(t_gold_dur, 2),
-            "status": "SUCCESS",
-        },
-        {
-            "run_id": f"run-{run_tag}-1635-stress",
-            "date": as_of_str,
-            "step": "stress_and_validation",
-            "rows_in": int(len(scored_df)),
-            "rows_out": int(loan_book["book_summary"]["total_accounts"]),
-            "rows_quarantined": 0,
-            "duration_s": round(t_stress_dur + t_val_dur, 2),
-            "status": "SUCCESS",
-        },
-        {
-            "run_id": f"run-{run_tag}-0730-brief",
-            "date": as_of_str,
-            "step": "morning_brief",
-            "rows_in": int(len(scorecard)),
-            "rows_out": len(briefs),
-            "rows_quarantined": 0,
-            "duration_s": round(t_brief_dur, 2),
-            "status": "SUCCESS",
-        },
-    ]
-
-    avg_dur = round(float(np.mean([r["duration_s"] for r in runs])), 2)
-    pipeline_payload = {
-        "runs": runs,
-        "quarantine_sample": dq_quarantine[:25],
-        "summary": {
-            "success_rate_pct": 100.0,
-            "avg_duration_s": avg_dur,
-            "total_rows_processed": total_obs,
-            "total_quarantined": len(dq_quarantine),
-        },
-    }
+    # Step 9: Honest Pipeline Health & DQ Quarantine telemetry (no audit artifact for legacy CSV -> bronze is unknown)
+    build_run_id = resolve_build_run_id()
+    brief_all_guarded = bool(briefs) and all(b["guarded_summary"]["guard_passed"] for b in briefs)
+    brief_status = "SUCCESS" if brief_all_guarded else ("DEGRADED" if briefs else "FAILED")
+    pipeline_payload = build_pipeline_telemetry(
+        as_of_str=as_of_str,
+        build_run_id=build_run_id,
+        audit_path=None,
+        total_obs=total_obs,
+        quarantine_rows=len(dq_quarantine),
+        quarantine_repaired=None,
+        quarantine_sample=dq_quarantine[:25],
+        measured_steps=[
+            {
+                "step": "silver_transform",
+                "rows_in": total_obs,
+                "rows_out": max(0, total_obs - len(dq_quarantine)),
+                "rows_quarantined": len(dq_quarantine),
+                "duration_s": t_silver_dur,
+                "ok": total_obs > 0,
+            },
+            {
+                "step": "gold_build",
+                "rows_in": total_obs,
+                "rows_out": int(len(scored_df)),
+                "rows_quarantined": 0,
+                "duration_s": t_gold_dur,
+                "ok": len(scored_df) > 0 and len(scorecard) > 0,
+            },
+            {
+                "step": "stress_and_validation",
+                "rows_in": int(len(scored_df)),
+                "rows_out": int(loan_book["book_summary"]["total_accounts"]),
+                "rows_quarantined": 0,
+                "duration_s": t_stress_dur + t_val_dur,
+                "ok": len(scenarios) > 0 and bool(validation_payload.get("summary")),
+            },
+            {
+                "step": "morning_brief",
+                "rows_in": int(len(scorecard)),
+                "rows_out": len(briefs),
+                "rows_quarantined": 0,
+                "duration_s": t_brief_dur,
+                "status": brief_status,
+            },
+        ],
+    )
 
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     bundle = {
         "meta": {
             "project_name": "VN Market Risk Platform",
             "as_of_date": as_of_str,
+            "last_completed_session": expected_session.isoformat(),
+            "market_timezone": str(exp_cfg.get("market_timezone", "Asia/Ho_Chi_Minh")),
+            "market_close_cutoff": str(exp_cfg.get("market_close_cutoff", "15:30")),
             "generated_at": generated_at,
+            "build_run_id": build_run_id,
             "universe_name": "HNX30 (HOSE/HNX Pipeline Ready)",
             "total_tickers": len(scorecard),
             "date_range": date_range,
@@ -879,7 +1090,7 @@ def build_legacy_dashboard_bundle(
                 f"(hnx30_daily_prices.csv, {date_range['start']} to {date_range['end']}). "
                 "Liquidity (ADTV/Amihud) uses deterministic causal proxy estimates until live OHLCV ingestion backfill runs."
             ),
-            "is_stale": False,
+            "is_stale": computed_is_stale,
             "weights": {k: float(v) for k, v in risk_cfg["weights"].items()},
         },
         "market_overview": {
@@ -896,6 +1107,7 @@ def build_legacy_dashboard_bundle(
         "validation": validation_payload,
         "briefs": briefs,
         "pipeline": pipeline_payload,
+        "broker_margin_debt": load_broker_margin_summary(),
     }
 
     out_file = Path(bundle_output)

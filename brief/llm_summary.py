@@ -126,19 +126,77 @@ def gemini_generate(
             return result  # 400/401/403: key or request problem — another model won't help
     return result
 
-# Matches standalone numbers such as 225.40, -0.82, 11, 1,234.56 (including unit suffixes like 189.35B, 4.00%, 3.2x)
+# Matches standalone numbers such as 225.40, -0.82, +2.1, 11, 1,234.56 (including unit suffixes like 189.35B, 4.00%, 3.2x)
 # while excluding alphanumeric identifiers like L14, DP3, HNX30, 52W, 20D.
 _NUMBER_RE = re.compile(
-    r"(?<![A-Za-z0-9])([+-]?\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?)(?=(?:[%BKMx](?![A-Za-z0-9])|[^A-Za-z0-9]|$))"
+    r"(?<![A-Za-z0-9])([+\-\u2212]?(?:\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?))(?=(?:[%BKMx](?![A-Za-z0-9])|[^A-Za-z0-9]|$))"
 )
+
+# Directional cues immediately preceding a number (English + Vietnamese with and without diacritics).
+# Multi-word cues are matched before single-word cues; bridge adverbs (up to 2) may sit between cue and number.
+_POS_CUES: Tuple[str, ...] = (
+    "tăng trưởng", "tang truong", "hồi phục", "hoi phuc", "phục hồi", "phuc hoi",
+    "bật tăng", "bat tang", "tăng", "tang", "lãi",
+    "rose", "risen", "rises", "rising", "gained", "gains", "gaining", "gain",
+    "advanced", "advances", "advancing", "climbed", "climbs", "jumped", "jumps",
+    "surged", "surges", "rebounded", "rebounds", "rallied", "rallies",
+    "increased", "increases", "increasing", "higher", "up",
+)
+_NEG_CUES: Tuple[str, ...] = (
+    "điều chỉnh giảm", "dieu chinh giam", "sụt giảm", "sut giam",
+    "lao dốc", "lao doc", "bốc hơi", "boc hoi",
+    "giảm", "giam", "sụt", "sut", "rơi", "mất", "âm",
+    "fell", "fallen", "falls", "falling", "declined", "declines", "declining", "decline",
+    "dropped", "drops", "dropping", "drop", "lost", "loses", "losing",
+    "slid", "slides", "plunged", "plunges", "tumbled", "tumbles",
+    "sank", "sinks", "slumped", "slumps", "decreased", "decreases", "decreasing",
+    "lower", "down",
+)
+_BRIDGE_WORDS: Set[str] = {
+    "by", "of", "about", "around", "roughly", "nearly", "over", "almost", "approx", "approximately",
+    "mạnh", "manh", "nhẹ", "nhe", "sâu", "sau", "thêm", "them", "khoảng", "khoang",
+    "gần", "gan", "hơn", "hon", "tới", "toi", "đến", "den", "tối", "đa", "da", "mức", "muc", "điểm", "diem",
+}
+_WORD_TOKEN_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
+
+
+def _infer_word_sign(text: str, start: int, end: int) -> int:
+    """Infer +1 / -1 directional sign from directional verbs/adjectives immediately preceding a number."""
+    _ = end
+    prefix = text[max(0, start - 60):start]
+    # Stop at the nearest clause boundary or preceding digit so earlier verbs don't bleed onto level numbers
+    parts = re.split(r"[.;,:()\[\]\n\r0-9]", prefix)
+    local_seg = parts[-1] if parts else ""
+    words = [w.lower() for w in _WORD_TOKEN_RE.findall(local_seg)]
+
+    # Strip at most 2 intensity/bridge words sitting directly before the number (e.g. "tăng mạnh 2.1%", "rose by 2.1%")
+    trimmed = list(words)
+    stripped = 0
+    while trimmed and stripped < 2 and trimmed[-1] in _BRIDGE_WORDS:
+        trimmed.pop()
+        stripped += 1
+
+    if trimmed:
+        tail3 = " ".join(trimmed[-3:])
+        tail2 = " ".join(trimmed[-2:])
+        tail1 = trimmed[-1]
+        for cue in _NEG_CUES:
+            if tail3 == cue or tail2 == cue or tail1 == cue:
+                return -1
+        for cue in _POS_CUES:
+            if tail3 == cue or tail2 == cue or tail1 == cue:
+                return 1
+
+    return 0
 
 
 def _canonicalize_number(token: str) -> str:
-    """Normalize numeric token to unsigned float canonical form for exact value matching."""
-    cleaned = token.replace(",", "").lstrip("+-")
+    """Normalize numeric token to signed float canonical form (preserving negative sign)."""
+    cleaned = token.replace(",", "").replace("\u2212", "-").strip().lstrip("+")
     try:
         val = float(cleaned)
-        # Strip trailing .0 for exact numeric equivalence (e.g., 11.0 == 11)
+        if abs(val) < 1e-9:
+            return "0"
         if abs(val - round(val)) < 1e-9:
             return str(int(round(val)))
         return f"{val:.6f}".rstrip("0").rstrip(".")
@@ -147,12 +205,11 @@ def _canonicalize_number(token: str) -> str:
 
 
 def extract_numeric_tokens(text: str) -> List[str]:
-    """Extract all standalone numeric tokens from prose (excluding alphanumeric ticker IDs like L14, DP3, 20D)."""
+    """Extract all standalone numeric tokens from prose, preserving leading minus signs."""
     tokens: List[str] = []
     for match in _NUMBER_RE.finditer(text):
-        raw = match.group(1)
-        # Strip leading sign for display/comparison
-        tokens.append(raw.lstrip("+-"))
+        raw = match.group(1).replace("\u2212", "-")
+        tokens.append(raw.lstrip("+"))
     return tokens
 
 
@@ -161,7 +218,10 @@ def verify_numeric_grounding(
     allowed_numbers: Iterable[float | int | str],
     tolerance: float = 1e-2,
 ) -> Tuple[bool, List[str], List[str]]:
-    """Verify every numeric token in `summary_text` is grounded in `allowed_numbers`.
+    """Verify every numeric token in `summary_text` is grounded in `allowed_numbers`, including sign.
+
+    Sign flips (e.g. `+2.1%` or `tăng 2.1%` when only `-2.1` is allowed, or `-2.1%` / `giảm 2.1%`
+    when only `+2.1` is allowed, or contradictory wording like `tăng -2.1%`) are rejected.
 
     Returns
     -------
@@ -172,39 +232,58 @@ def verify_numeric_grounding(
     for num in allowed_numbers:
         if num is None:
             continue
-        s = str(num).replace(",", "").replace("%", "").strip().lstrip("+-")
+        s = str(num).replace(",", "").replace("%", "").replace("\u2212", "-").strip().lstrip("+")
         if not s:
             continue
         allowed_canon.add(_canonicalize_number(s))
         try:
-            f = abs(float(s))
+            f = float(s)
+            if abs(f) < 1e-9:
+                f = 0.0
             allowed_floats.append(f)
-            # Also allow standard 1- and 2-decimal rounded representations of allowed floats
+            # Also allow standard 1- and 2-decimal rounded representations of allowed floats (sign preserved)
             allowed_canon.add(_canonicalize_number(f"{f:.2f}"))
             allowed_canon.add(_canonicalize_number(f"{f:.1f}"))
         except ValueError:
             pass
 
-    extracted = extract_numeric_tokens(summary_text)
     checked: List[str] = []
     rejected: List[str] = []
 
-    for tok in extracted:
-        checked.append(tok)
-        canon = _canonicalize_number(tok)
+    for match in _NUMBER_RE.finditer(summary_text):
+        raw = match.group(1).replace("\u2212", "-")
+        display_tok = raw if raw.startswith(("+", "-")) else raw
+        checked.append(display_tok)
+
+        explicit_sign = 1 if raw.startswith("+") else (-1 if raw.startswith("-") else 0)
+        word_sign = _infer_word_sign(summary_text, match.start(), match.end())
+
+        try:
+            mag = abs(float(raw.replace(",", "")))
+        except ValueError:
+            rejected.append(display_tok)
+            continue
+
+        # Reject contradictory wording + sign on non-zero numbers (e.g. "tăng -2.1%", "giảm +2.1%", "rose -2.1%")
+        if mag > tolerance and explicit_sign != 0 and word_sign != 0 and explicit_sign != word_sign:
+            rejected.append(display_tok)
+            continue
+
+        if mag <= 1e-9:
+            eff_val = 0.0
+        elif explicit_sign != 0:
+            eff_val = explicit_sign * mag
+        elif word_sign != 0:
+            eff_val = word_sign * mag
+        else:
+            eff_val = mag
+
+        canon = _canonicalize_number(f"{eff_val:.6f}")
         if canon in allowed_canon:
             continue
-        matched = False
-        try:
-            t_val = abs(float(tok.replace(",", "")))
-            for a_val in allowed_floats:
-                if abs(t_val - a_val) <= tolerance:
-                    matched = True
-                    break
-        except ValueError:
-            matched = False
+        matched = any(abs(eff_val - a_val) <= tolerance for a_val in allowed_floats)
         if not matched:
-            rejected.append(tok)
+            rejected.append(display_tok)
 
     return (len(rejected) == 0), checked, rejected
 

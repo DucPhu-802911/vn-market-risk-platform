@@ -1,4 +1,4 @@
-export type FunctionCode = 'RISK' | 'SCR' | 'ALRT' | 'STRS' | 'BRF' | 'VAL' | 'PIPE' | 'SEC' | 'AI';
+export type FunctionCode = 'RISK' | 'SCR' | 'ALRT' | 'STRS' | 'BOOK' | 'BRF' | 'VAL' | 'PIPE' | 'SEC' | 'AI';
 export type ThemeMode = 'classic' | 'dark';
 export type RiskTier = 'A' | 'B' | 'C' | 'D' | 'E';
 export type AlertSeverity = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
@@ -29,7 +29,11 @@ export interface TickerDataMeta {
 export interface BundleMeta {
   project_name?: string;
   as_of_date: string;
+  last_completed_session?: string;
+  market_timezone?: string;
+  market_close_cutoff?: string;
   generated_at: string;
+  build_run_id?: string;
   universe_name: string;
   total_tickers: number;
   exchanges?: ExchangeCode[];
@@ -200,6 +204,8 @@ export interface BookSummary {
   avg_ltv_pct: number;
   call_threshold_ltv_pct: number;
   force_sell_threshold_ltv_pct: number;
+  liquid_recovery_rate?: number;
+  locked_recovery_rate?: number;
   /** HNX daily price band in % (config/risk_weights.yml); absent in older bundles. */
   hnx_price_band_pct?: number;
   hose_price_band_pct?: number;
@@ -364,11 +370,26 @@ export interface PipelineRun {
   run_id: string;
   date: string;
   step: string;
-  rows_in: number;
-  rows_out: number;
-  rows_quarantined: number;
-  duration_s: number;
+  rows_in: number | null;
+  rows_out: number | null;
+  rows_quarantined: number | null;
+  duration_s: number | null;
   status: string;
+}
+
+export interface PipelineAuditMeta {
+  available: boolean;
+  source_file?: string;
+  build_run_id?: string;
+  generated_at_utc?: string;
+  last_incremental_ran_at_utc?: string;
+  symbols_requested?: number | null;
+  symbols_kept?: number | null;
+  rows_by_source?: Record<string, number>;
+  rows_rejected?: number | null;
+  rows_repaired_from_vndirect?: number | null;
+  incremental_rejected_tickers?: number | null;
+  incremental_status_counts?: Record<string, number>;
 }
 
 export interface QuarantineRecord {
@@ -395,12 +416,55 @@ export interface PipelineBundle {
   runs: PipelineRun[];
   band_anomalies?: BandAnomalies;
   quarantine_sample: QuarantineRecord[];
+  audit?: PipelineAuditMeta;
   summary: {
-    success_rate_pct: number;
-    avg_duration_s: number;
+    success_rate_pct: number | null;
+    known_steps?: number;
+    unknown_steps?: number;
+    total_steps?: number;
+    avg_duration_s: number | null;
     total_rows_processed: number;
     total_quarantined: number;
+    total_repaired?: number;
   };
+}
+
+export interface BrokerMarginQuarterRow {
+  quarter: string;
+  total_loans_bn_vnd: number;
+  total_loans_tn_vnd: number;
+  broker_count: number;
+  total_brokers?: number;
+  matched_broker_count?: number;
+  is_partial?: boolean;
+  qoq_change_pct: number | null;
+}
+
+export interface BrokerMarginLatestRow {
+  ticker: string;
+  quarter: string;
+  loans_bn_vnd: number;
+  loans_tn_vnd: number;
+  share_pct: number;
+  qoq_change_pct: number | null;
+  yoy_change_pct: number | null;
+  source_url: string;
+}
+
+export interface BrokerMarginDebtBundle {
+  metric_label: string;
+  metric_field: string;
+  source_note: string;
+  latest_quarter: string;
+  latest_total_tn_vnd: number;
+  latest_total_bn_vnd: number;
+  broker_count: number;
+  latest_broker_count: number;
+  latest_is_partial?: boolean;
+  reported_label?: string;
+  fetched_at: string;
+  by_quarter: BrokerMarginQuarterRow[];
+  per_broker_latest: BrokerMarginLatestRow[];
 }
 
 export interface DashboardBundle {
@@ -418,4 +482,5 @@ export interface DashboardBundle {
   validation: ValidationBundle;
   briefs: MorningBrief[];
   pipeline: PipelineBundle;
+  broker_margin_debt?: BrokerMarginDebtBundle | null;
 }

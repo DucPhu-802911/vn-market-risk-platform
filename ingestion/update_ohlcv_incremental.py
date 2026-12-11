@@ -95,6 +95,40 @@ def last_completed_session_date(
     return d
 
 
+def is_data_stale(
+    as_of_date: Optional[str | date | datetime],
+    *,
+    clock: Callable[[], datetime] = _utc_now,
+    tz_name: Optional[str] = None,
+    cutoff_hhmm: Optional[str] = None,
+    universe_cfg: Optional[Dict[str, Any]] = None,
+    last_completed: Optional[date] = None,
+) -> bool:
+    """True when `as_of_date` is missing/unparseable or strictly older than the last completed trading session."""
+    if as_of_date is None:
+        return True
+    if isinstance(as_of_date, datetime):
+        as_of_d = as_of_date.date()
+    elif isinstance(as_of_date, date):
+        as_of_d = as_of_date
+    else:
+        s = str(as_of_date).strip()
+        if not s:
+            return True
+        try:
+            as_of_d = date.fromisoformat(s[:10])
+        except ValueError:
+            return True
+    expected = (
+        last_completed
+        if last_completed is not None
+        else last_completed_session_date(
+            clock=clock, tz_name=tz_name, cutoff_hhmm=cutoff_hhmm, universe_cfg=universe_cfg
+        )
+    )
+    return as_of_d < expected
+
+
 def merge_ticker(
     old: pd.DataFrame, new: pd.DataFrame, min_overlap: int = MIN_OVERLAP
 ) -> Tuple[pd.DataFrame, Dict[str, Any]]:

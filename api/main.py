@@ -9,6 +9,9 @@ hashed `/assets/*`, `/data/*`, root-level static files, and an `index.html` fall
 """
 from __future__ import annotations
 
+from datetime import date
+from email.parser import BytesParser
+from email.policy import default as email_default_policy
 from functools import lru_cache
 import importlib.util
 import json
@@ -20,7 +23,7 @@ import threading
 import time
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -39,6 +42,12 @@ from brief.llm_summary import (  # noqa: E402
     gemini_generate,
     get_gemini_api_key,
     verify_numeric_grounding,
+)
+from ingestion.update_ohlcv_incremental import is_data_stale, last_completed_session_date  # noqa: E402
+from risk.book_analyzer import (  # noqa: E402
+    MAX_BOOK_BYTES,
+    BookValidationError,
+    analyze_loan_book_csv,
 )
 from risk.config import load_risk_config  # noqa: E402
 from risk.loan_book import generate_synthetic_loan_book  # noqa: E402
@@ -117,17 +126,32 @@ def _pkg_available(module_name: str) -> bool:
     return importlib.util.find_spec(module_name) is not None
 
 
+def _last_completed_session() -> date:
+    """Request-time lookup of the last completed Vietnam trading session (monkeypatch-friendly)."""
+    return last_completed_session_date()
+
+
+def _evaluate_freshness(as_of_date: Optional[str]) -> tuple[bool, str]:
+    expected = _last_completed_session()
+    stale = is_data_stale(as_of_date, last_completed=expected)
+    return stale, expected.isoformat()
+
+
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
     """Service liveness and data freshness probe (always HTTP 200 so Render keeps the instance up)."""
     try:
         bundle = _load_bundle()
+        as_of = bundle.get("meta", {}).get("as_of_date")
+        stale, last_session = _evaluate_freshness(as_of)
         has_key = bool(get_gemini_api_key())
         has_rag_index = (PROJECT_ROOT / "data" / "rag" / "index" / "chunks.jsonl").exists()
         return {
             "status": "ok",
             "bundle_ready": True,
-            "as_of_date": bundle.get("meta", {}).get("as_of_date"),
+            "as_of_date": as_of,
+            "is_stale": stale,
+            "last_completed_session": last_session,
             "data_mode": bundle.get("meta", {}).get("data_mode"),
             "accounts_loaded": len(_load_full_loan_book()),
             "spa_ready": (WEB_DIST_DIR / "index.html").exists(),
@@ -143,6 +167,7 @@ def health() -> Dict[str, Any]:
             "status": "degraded",
             "bundle_ready": False,
             "as_of_date": None,
+            "is_stale": True,
             "accounts_loaded": 0,
             "spa_ready": (WEB_DIST_DIR / "index.html").exists(),
             "error": str(exc)[:300],
@@ -151,11 +176,16 @@ def health() -> Dict[str, Any]:
 
 @app.get("/api/bundle")
 def get_bundle() -> Dict[str, Any]:
-    """Serve the full pre-computed dashboard bundle JSON."""
+    """Serve the full pre-computed dashboard bundle JSON with request-time `is_stale`."""
     try:
-        return _load_bundle()
+        bundle = _load_bundle()
     except FileNotFoundError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    meta = dict(bundle.get("meta", {}))
+    stale, last_session = _evaluate_freshness(meta.get("as_of_date"))
+    meta["is_stale"] = stale
+    meta["last_completed_session"] = last_session
+    return {**bundle, "meta": meta}
 
 
 @app.post("/api/stress-test")
@@ -188,7 +218,96 @@ def run_stress_test_endpoint(req: StressTestRequest) -> Dict[str, Any]:
         ),
         hnx_band=hnx_band,
         price_bands=bands,
+        risk_cfg=risk_cfg,
     )
+
+
+async def _extract_book_csv_bytes(request: Request) -> bytes:
+    """Read uploaded CSV strictly in memory with a hard 5 MB cap (never writes to disk, never logs contents)."""
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_BOOK_BYTES + 65_536:
+                raise HTTPException(status_code=413, detail="Upload exceeds 5 MB limit.")
+        except ValueError:
+            pass
+
+    content_type = (request.headers.get("content-type") or "").strip()
+    is_multipart = content_type.lower().startswith("multipart/form-data")
+    # Allow a small envelope overhead for multipart headers while enforcing MAX_BOOK_BYTES on the CSV itself.
+    stream_cap = MAX_BOOK_BYTES + (65_536 if is_multipart else 0)
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf.extend(chunk)
+        if len(buf) > stream_cap:
+            raise HTTPException(status_code=413, detail="Upload exceeds 5 MB limit.")
+    raw = bytes(buf)
+
+    if is_multipart:
+        header_block = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("latin-1", errors="ignore")
+        msg = BytesParser(policy=email_default_policy).parsebytes(header_block + raw)
+        if not msg.is_multipart():
+            raise HTTPException(status_code=422, detail={"message": "Malformed multipart upload.", "errors": []})
+        fallback_payload: Optional[bytes] = None
+        for part in msg.iter_parts():
+            disp = part.get_content_disposition()
+            if disp != "form-data":
+                continue
+            payload = part.get_payload(decode=True)
+            if payload is None:
+                continue
+            if part.get_filename():
+                if len(payload) > MAX_BOOK_BYTES:
+                    raise HTTPException(status_code=413, detail="Upload exceeds 5 MB limit.")
+                return payload
+            field_name = str(part.get_param("name", header="content-disposition") or "").strip().lower()
+            if fallback_payload is None and field_name in {"file", "csv"}:
+                fallback_payload = payload
+        if fallback_payload is not None:
+            if len(fallback_payload) > MAX_BOOK_BYTES:
+                raise HTTPException(status_code=413, detail="Upload exceeds 5 MB limit.")
+            return fallback_payload
+        raise HTTPException(status_code=422, detail={"message": "No CSV file part found in upload.", "errors": []})
+
+    if content_type.lower().startswith("application/json"):
+        try:
+            obj = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail={"message": "Invalid JSON body.", "errors": []}) from exc
+        if not isinstance(obj, dict) or not isinstance(obj.get("csv_text"), str):
+            raise HTTPException(status_code=422, detail={"message": "JSON body must contain 'csv_text'.", "errors": []})
+        csv_bytes = obj["csv_text"].encode("utf-8")
+        if len(csv_bytes) > MAX_BOOK_BYTES:
+            raise HTTPException(status_code=413, detail="Upload exceeds 5 MB limit.")
+        return csv_bytes
+
+    if len(raw) > MAX_BOOK_BYTES:
+        raise HTTPException(status_code=413, detail="Upload exceeds 5 MB limit.")
+    return raw
+
+
+@app.post("/api/book/analyze")
+async def analyze_loan_book_endpoint(request: Request) -> JSONResponse:
+    """Analyze an uploaded margin loan book CSV strictly in memory (never written to disk, never logged)."""
+    csv_bytes = await _extract_book_csv_bytes(request)
+    try:
+        bundle = _load_bundle()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    risk_cfg = load_risk_config()
+    try:
+        result = analyze_loan_book_csv(csv_bytes, bundle=bundle, risk_cfg=risk_cfg)
+    except BookValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": exc.message,
+                "error_count": exc.total_errors,
+                "errors": exc.errors,
+            },
+        ) from exc
+    return JSONResponse(content=result, headers={"Cache-Control": "no-store"})
 
 
 # ---------------------------------------------------------------------------------------------
@@ -508,6 +627,8 @@ def rag_search(q: str, k: int = 5, mode: str = "hybrid") -> Dict[str, Any]:
         raise HTTPException(status_code=422, detail="q must be 2-300 characters")
     if mode not in MODES:
         raise HTTPException(status_code=422, detail=f"mode must be one of {MODES}")
+    if not _chat_limiter.allow():
+        raise HTTPException(status_code=429, detail="AI rate limit reached; retry in a minute.")
     t0 = time.perf_counter()
     res = _rag_retriever().search(q, k=max(1, min(k, 10)), mode=mode)
     return {"query": q, "mode": mode, "mode_used": res["mode_used"],

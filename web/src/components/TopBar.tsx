@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Activity,
   Lock,
@@ -12,6 +12,7 @@ import {
   Unlock,
 } from 'lucide-react';
 import { BundleMeta, FunctionCode, ThemeMode } from '../types/market';
+import { isAsOfStale, lastCompletedSessionDate } from '../utils/freshness';
 
 interface TopBarProps {
   meta: BundleMeta;
@@ -32,6 +33,7 @@ const FN_TITLES: Record<FunctionCode, string> = {
   SCR: 'Risk Scorecard',
   ALRT: 'Risk Alerts',
   STRS: 'Margin Stress Test',
+  BOOK: 'Loan Book Upload',
   BRF: 'Morning Brief',
   VAL: 'Walk-Forward Validation',
   PIPE: 'Pipeline Health',
@@ -52,6 +54,15 @@ export const TopBar: React.FC<TopBarProps> = ({
   onResetGrid,
   onNavigateFn,
 }) => {
+  const [now, setNow] = useState<Date>(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const expectedSession = lastCompletedSessionDate(now, meta.market_close_cutoff, meta.market_timezone);
+  const viewIsStale = isAsOfStale(meta.as_of_date, now, meta.market_close_cutoff, meta.market_timezone);
+
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen?.().catch(() => {});
@@ -111,10 +122,15 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div
           className="freshness-pill"
           tabIndex={0}
-          aria-label={`Data as of ${meta.as_of_date}, mode ${meta.data_mode}`}
+          aria-label={`Data as of ${meta.as_of_date}, ${viewIsStale ? 'stale' : 'fresh'}, mode ${meta.data_mode}`}
         >
-          <span className={`status-dot ${meta.is_stale ? 'stale' : ''}`} />
+          <span className={`status-dot ${viewIsStale ? 'stale' : ''}`} />
           <span>EOD {meta.as_of_date}</span>
+          {viewIsStale && (
+            <span className="mode-flag" style={{ color: '#f59e0b', borderColor: '#f59e0b' }} title={`Older than last completed session (${expectedSession})`}>
+              STALE
+            </span>
+          )}
           <span className="hide-narrow" style={{ color: '#64748b' }}>·</span>
           <span className="hide-narrow" style={{ color: '#a5b4cf' }}>{meta.total_tickers} TICKERS</span>
           {meta.data_mode === 'eod_close_proxy' && (
@@ -132,7 +148,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               Data Freshness &amp; Mode ({meta.data_mode})
             </div>
             <div style={{ marginBottom: 5 }}>{meta.data_mode_note}</div>
-            <div className="mono" style={{ fontSize: 10, color: '#94a3b8' }}>
+            <div className="mono" style={{ fontSize: 10, color: viewIsStale ? '#f59e0b' : '#94a3b8' }}>
+              Status: {viewIsStale ? `STALE (expected ${expectedSession})` : `FRESH (last completed session ${expectedSession})`}
+            </div>
+            <div className="mono" style={{ fontSize: 10, color: '#94a3b8', marginTop: 2 }}>
               Window: {meta.date_range.start} → {meta.date_range.end} ({meta.date_range.trading_days} sessions)
             </div>
             {meta.tickers_by_exchange && (

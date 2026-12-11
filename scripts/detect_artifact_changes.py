@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 from typing import Any, List, Optional, Sequence
@@ -25,9 +26,22 @@ DEFAULT_ARTIFACTS = [
     "docs/validation_report.md",
     "output_reports/briefs/latest_brief.html",
 ]
-VOLATILE_META_KEYS = {"generated_at"}
+VOLATILE_META_KEYS = {"generated_at", "build_run_id", "is_stale", "last_completed_session"}
+VOLATILE_BRIEF_KEYS = {"is_stale", "status"}
 # Crawl audit wall-clock fields (top level and inside `last_incremental_update`).
 VOLATILE_AUDIT_KEYS = {"generated_at_utc", "crawl_seconds", "ran_at_utc", "seconds"}
+_STALE_BANNER_RE = re.compile(r'[ \t]*<div class="stale-banner">.*?</div>[ \t]*\n?', re.DOTALL)
+_BRIEF_STATUS_RE = re.compile(r"Status:\s*(?:FRESH|STALE)\b")
+_MULTI_BLANK_RE = re.compile(r"\n(?:[ \t]*\n)+")
+
+
+def normalize_brief_html(html: str) -> str:
+    """Ignore wall-clock FRESH/STALE status & stale-banner diffs in rendered morning brief HTML."""
+    text = html.replace("\r\n", "\n")
+    text = _BRIEF_STATUS_RE.sub("Status: <STATUS>", text)
+    text = _STALE_BANNER_RE.sub("", text)
+    text = _MULTI_BLANK_RE.sub("\n\n", text)
+    return text
 
 
 def _committed_bytes(rel_path: str, ref: str = "HEAD") -> Optional[bytes]:
@@ -76,8 +90,19 @@ def normalize_bundle(text: str) -> Any:
         for run in pipeline.get("runs", []) or []:
             if isinstance(run, dict):
                 run.pop("duration_s", None)
+                run.pop("run_id", None)
         if isinstance(pipeline.get("summary"), dict):
             pipeline["summary"].pop("avg_duration_s", None)
+        if isinstance(pipeline.get("audit"), dict):
+            pipeline["audit"].pop("build_run_id", None)
+    briefs = data.get("briefs")
+    if isinstance(briefs, list):
+        for brief in briefs:
+            if isinstance(brief, dict):
+                for k in VOLATILE_BRIEF_KEYS:
+                    brief.pop(k, None)
+                if isinstance(brief.get("html"), str):
+                    brief["html"] = normalize_brief_html(brief["html"])
     return data
 
 
@@ -89,6 +114,8 @@ def is_meaningful_change(rel_path: str, old_text: Optional[str], new_text: str) 
             return normalize_bundle(old_text) != normalize_bundle(new_text)
         except ValueError:
             return old_text != new_text
+    if rel_path.endswith(".html"):
+        return normalize_brief_html(old_text) != normalize_brief_html(new_text)
     return old_text.replace("\r\n", "\n") != new_text.replace("\r\n", "\n")
 
 

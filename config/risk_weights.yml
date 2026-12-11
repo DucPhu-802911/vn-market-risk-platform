@@ -45,6 +45,9 @@ price_bands:
 # (e.g., HNX 10% band -> <= -9.5% counts as floor close to account for tick rounding)
 band_detection_tolerance: 0.005
 
+# Composite floor risk signal weight: active floor_streak * multiplier + floor_days_60d
+floor_streak_multiplier: 10.0
+
 # Data-quality quarantine threshold (excess above exchange band without corporate action)
 dq_band_breach_buffer: 0.005
 
@@ -65,6 +68,12 @@ stress_test:
   max_stocks_per_account: 5
   call_ltv: 0.70
   force_sell_ltv: 0.85
+  liquid_recovery_rate: 0.97
+  locked_recovery_rate: 0.65
+  broad_shock_pct: -10.0
+  floor_lock_scenario_days: 3
+  floor_lock_target_sectors: "Real Estate,Financials"
+  top_impacted_limit: 8
   account_sample_size: 400
   # Collateral allocation: only margin-eligible tiers (A-D) are pledged; weight x ADTV^exponent
   tier_allocation_weights: { A: 2.6, B: 2.2, C: 1.6, D: 1.1, E: 0.0 }

@@ -10,6 +10,7 @@ import {
   WorkspacePreset,
 } from '../types/market';
 import { GridPanel } from '../components/GridPanel';
+import { BrokerMarginPanel } from '../components/BrokerMarginPanel';
 import { NormalizedPerfChart } from '../components/NormalizedPerfChart';
 import { RiskScoreBar, SignedPct, TierBadge } from '../components/TickerBadges';
 import { fmtBn, fmtInt, fmtNum, fmtPct } from '../utils/format';
@@ -913,6 +914,16 @@ export const TodayRiskView: React.FC<TodayRiskViewProps> = ({
             </div>
           ))}
         </Responsive>
+      )}
+
+      {bundle.broker_margin_debt && (
+        <div style={{ padding: '4px 8px 10px' }}>
+          <BrokerMarginPanel
+            data={bundle.broker_margin_debt}
+            scorecardTickers={new Set(bundle.scorecard.map((r) => r.ticker))}
+            onSelectTicker={(tk) => onSelectTicker(tk)}
+          />
+        </div>
       )}
     </div>
   );

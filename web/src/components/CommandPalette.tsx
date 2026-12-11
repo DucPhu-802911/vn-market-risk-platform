@@ -34,6 +34,7 @@ const FUNCTIONS: { code: FunctionCode; title: string; desc: string }[] = [
   { code: 'SCR', title: 'Risk Scorecard', desc: 'Perspective-style sortable & groupable universe table' },
   { code: 'ALRT', title: 'Risk Alerts Center', desc: 'Tier downgrades, floor streaks, score spikes' },
   { code: 'STRS', title: 'Margin Stress Test', desc: 'Interactive 5,000-account margin shock simulator (HOSE ±7% / HNX ±10% bands)' },
+  { code: 'BOOK', title: 'Loan Book Upload', desc: 'In-memory CSV margin book analyzer, LTV, concentration & 3-scenario stress test' },
   { code: 'BRF', title: 'Morning Market Brief', desc: '7:30 AM daily brief archive & HTML email preview' },
   { code: 'VAL', title: 'Walk-Forward Validation', desc: 'Out-of-sample Precision@K, Lift & baseline comparison' },
   { code: 'PIPE', title: 'Pipeline Health & DQ', desc: 'Medallion runs & data quality quarantine log' },

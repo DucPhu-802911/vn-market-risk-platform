@@ -102,7 +102,8 @@ def compute_risk_scores(
     df = metrics_df.copy().sort_values(["date", "ticker"]).reset_index(drop=True)
 
     # Composite floor risk signal: active floor streak dominates recent 60D floor hits
-    df["_floor_signal"] = df["floor_streak"].astype(float) * 10.0 + df["floor_days_60d"].astype(float)
+    floor_mult = float(risk_cfg.get("floor_streak_multiplier", 10.0))
+    df["_floor_signal"] = df["floor_streak"].astype(float) * floor_mult + df["floor_days_60d"].astype(float)
     df["_adtv_inv"] = -df["adtv_20d_bn_vnd"].astype(float)
     df["_dd_mag"] = -df["max_drawdown_250d"].astype(float)
 
@@ -373,4 +374,5 @@ def generate_alerts(
 
     severity_rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
     alerts.sort(key=lambda a: (a["date"], -severity_rank.get(a["severity"], 9)), reverse=True)
-    return alerts[:40]
+    max_alerts = int(alerts_cfg.get("max_alerts", 40))
+    return alerts[:max_alerts]

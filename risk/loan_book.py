@@ -168,6 +168,8 @@ def generate_synthetic_loan_book(
         "avg_ltv_pct": avg_ltv_pct,
         "call_threshold_ltv_pct": round(call_ltv * 100.0, 1),
         "force_sell_threshold_ltv_pct": round(force_sell_ltv * 100.0, 1),
+        "liquid_recovery_rate": float(st_cfg.get("liquid_recovery_rate", 0.97)),
+        "locked_recovery_rate": float(st_cfg.get("locked_recovery_rate", 0.65)),
         # Floor-lock depth per session, from config (the client stress engine mirrors the server formula).
         "hnx_price_band_pct": round(price_bands.get("HNX", 0.10) * 100.0, 2),
         "hose_price_band_pct": round(price_bands.get("HOSE", 0.07) * 100.0, 2),

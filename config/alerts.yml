@@ -1,4 +1,6 @@
 # Risk Alert Rule Thresholds
+max_alerts: 40
+
 alerts:
   tier_downgrade:
     enabled: true

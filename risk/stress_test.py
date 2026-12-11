@@ -35,6 +35,10 @@ def run_custom_stress_test(
     description: str = "Parameterized equity shock and floor-lock liquidity stress test.",
     hnx_band: float = 0.10,
     price_bands: Optional[Dict[str, float]] = None,
+    liquid_recovery_rate: Optional[float] = None,
+    locked_recovery_rate: Optional[float] = None,
+    top_impacted_limit: Optional[int] = None,
+    risk_cfg: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Run a deterministic margin stress test across all accounts in `loan_book`.
 
@@ -58,6 +62,16 @@ def run_custom_stress_test(
         liquidatable collateral (`liquid_collateral + 0.50 * locked_collateral` after floor-lock
         liquidation haircut, or `loan - stressed_collateral` when unlocked).
     """
+    cfg = risk_cfg if risk_cfg is not None else load_risk_config()
+    st_cfg = cfg.get("stress_test", {}) or {}
+    liq_rec = float(
+        liquid_recovery_rate if liquid_recovery_rate is not None else st_cfg.get("liquid_recovery_rate", 0.97)
+    )
+    lock_rec = float(
+        locked_recovery_rate if locked_recovery_rate is not None else st_cfg.get("locked_recovery_rate", 0.65)
+    )
+    top_n = int(top_impacted_limit if top_impacted_limit is not None else st_cfg.get("top_impacted_limit", 8))
+
     target_set = _parse_target_sectors(target_sector)
     bands: Dict[str, float] = {"HNX": float(hnx_band)}
     if price_bands:
@@ -82,10 +96,11 @@ def run_custom_stress_test(
     for acc in accounts:
         loan_mn = float(acc["loan_mn_vnd"])
         orig_coll_mn = float(acc["collateral_mn_vnd"])
-        if orig_coll_mn <= 0:
+        cash_mn = max(0.0, float(acc.get("cash_mn_vnd", 0.0) or 0.0))
+        if orig_coll_mn <= 0 and cash_mn <= 0:
             continue
 
-        stressed_coll_mn = 0.0
+        stressed_equity_mn = 0.0
         locked_coll_mn = 0.0
         pos_details = []
 
@@ -110,37 +125,42 @@ def run_custom_stress_test(
 
             factor = max(0.0, 1.0 + eff_shock_pct / 100.0)
             stressed_mv = mv_mn * factor
-            stressed_coll_mn += stressed_mv
+            stressed_equity_mn += stressed_mv
             if is_locked:
                 locked_coll_mn += stressed_mv
             pos_details.append((tk, mv_mn, stressed_mv, is_targeted))
 
-        stressed_ltv = (loan_mn / stressed_coll_mn) if stressed_coll_mn > 1e-6 else 9.99
+        stressed_coll_mn = stressed_equity_mn + cash_mn
+        stressed_ltv = (loan_mn / stressed_coll_mn) if stressed_coll_mn > 1e-6 else (9.99 if loan_mn > 0 else 0.0)
         book_loan_mn += loan_mn
         book_stressed_coll_mn += stressed_coll_mn
         is_called = stressed_ltv >= call_ltv
         is_force_sell = stressed_ltv >= force_sell_ltv
+
+        orig_equity_mn = sum(mv for _tk, mv, _smv, _tgt in pos_details)
+        attrib_denom = orig_equity_mn if orig_equity_mn > 1e-9 else orig_coll_mn
 
         if is_called:
             accounts_called += 1
         if is_force_sell:
             accounts_force_sell += 1
             total_locked_mn += locked_coll_mn
-            # Recoverable proceeds under stress: liquid collateral at 97% execution, locked collateral at 65% haircut
-            liquid_coll = stressed_coll_mn - locked_coll_mn
-            recoverable = 0.97 * liquid_coll + 0.65 * locked_coll_mn
+            # Recoverable proceeds under stress (rates configured in config/risk_weights.yml); cash recovers 100%
+            liquid_equity = stressed_equity_mn - locked_coll_mn
+            recoverable = cash_mn + liq_rec * liquid_equity + lock_rec * locked_coll_mn
             acc_shortfall = max(0.0, loan_mn - recoverable)
             total_shortfall_mn += acc_shortfall
 
-            # Attribute exposure & shortfall across account's positions proportionally
+            # Attribute exposure & shortfall across account's equity positions proportionally
+            if attrib_denom > 1e-9:
+                for tk, mv_mn, _smv, _tgt in pos_details:
+                    weight = mv_mn / attrib_denom
+                    ticker_loan_exp[tk] = ticker_loan_exp.get(tk, 0.0) + loan_mn * weight
+                    ticker_shortfall[tk] = ticker_shortfall.get(tk, 0.0) + acc_shortfall * weight
+                    ticker_accounts_hit[tk] = ticker_accounts_hit.get(tk, 0) + 1
+        elif is_called and attrib_denom > 1e-9:
             for tk, mv_mn, _smv, _tgt in pos_details:
-                weight = mv_mn / orig_coll_mn
-                ticker_loan_exp[tk] = ticker_loan_exp.get(tk, 0.0) + loan_mn * weight
-                ticker_shortfall[tk] = ticker_shortfall.get(tk, 0.0) + acc_shortfall * weight
-                ticker_accounts_hit[tk] = ticker_accounts_hit.get(tk, 0) + 1
-        elif is_called:
-            for tk, mv_mn, _smv, _tgt in pos_details:
-                weight = mv_mn / orig_coll_mn
+                weight = mv_mn / attrib_denom
                 ticker_loan_exp[tk] = ticker_loan_exp.get(tk, 0.0) + loan_mn * weight
                 ticker_accounts_hit[tk] = ticker_accounts_hit.get(tk, 0) + 1
 
@@ -156,7 +176,7 @@ def run_custom_stress_test(
             "shortfall_bn_vnd": round(ticker_shortfall.get(tk, 0.0) / 1000.0, 2),
             "accounts_hit": int(ticker_accounts_hit.get(tk, 0)),
         }
-        for tk in impacted[:8]
+        for tk in impacted[:top_n]
     ]
 
     target_label = target_sector if isinstance(target_sector, str) else ",".join(target_sector)
@@ -257,41 +277,46 @@ def run_canonical_stress_tests(
     replay_cfg = st_cfg.get("historical_replay", {}) or {}
     n_tickers = len({str(p["ticker"]) for a in accounts for p in a["positions"]})
 
-    # Scenario 1: Broad Market -10% (3 Sessions)
+    # Scenario 1: Broad Market Shock (configured in config/risk_weights.yml)
+    broad_shock = float(st_cfg.get("broad_shock_pct", -10.0))
+    fl_days = int(st_cfg.get("floor_lock_scenario_days", 3))
+    fl_sectors = str(st_cfg.get("floor_lock_target_sectors", "Real Estate,Financials"))
     s1 = run_custom_stress_test(
         accounts=accounts,
-        shock_pct=-10.0,
+        shock_pct=broad_shock,
         floor_lock_days=0,
         target_sector="ALL",
         call_ltv=call_ltv,
         force_sell_ltv=force_sell_ltv,
         scenario_id="market_shock_10",
-        name="Broad Market -10% (3 Sessions)",
-        description=f"Uniform -10% equity drop across all {universe_label} collateral over 3 liquid sessions.",
+        name=f"Broad Market {broad_shock:.0f}% (3 Sessions)",
+        description=f"Uniform {broad_shock:.0f}% equity drop across all {universe_label} collateral over 3 liquid sessions.",
         hnx_band=hnx_band,
         price_bands=bands,
+        risk_cfg=risk_cfg,
     )
 
     # Scenario 2: Real Estate & Financials Floor Lock (3 Sessions), exchange-aware floor depth
-    hose_3d = round(((1.0 - hose_band) ** 3 - 1.0) * 100.0, 2)
-    hnx_3d = round(((1.0 - hnx_band) ** 3 - 1.0) * 100.0, 2)
+    hose_3d = round(((1.0 - hose_band) ** fl_days - 1.0) * 100.0, 2)
+    hnx_3d = round(((1.0 - hnx_band) ** fl_days - 1.0) * 100.0, 2)
     s2 = run_custom_stress_test(
         accounts=accounts,
-        # Shallowest band's 3-session floor depth; deeper-band exchanges are pushed to their own floor
+        # Shallowest band's N-session floor depth; deeper-band exchanges are pushed to their own floor
         # via min(shock, floor_drop_exchange), so HOSE gets -19.6% and HNX -27.1%.
         shock_pct=max(hose_3d, hnx_3d),
-        floor_lock_days=3,
-        target_sector="Real Estate,Financials",
+        floor_lock_days=fl_days,
+        target_sector=fl_sectors,
         call_ltv=call_ltv,
         force_sell_ltv=force_sell_ltv,
         scenario_id="re_fin_floor_lock",
-        name="Real Estate & Financials Floor Lock (3 Sessions)",
+        name=f"Real Estate & Financials Floor Lock ({fl_days} Sessions)",
         description=(
-            "3 consecutive floor-limit sessions with buyer evaporation on Real Estate & Financials collateral: "
+            f"{fl_days} consecutive floor-limit sessions with buyer evaporation on Real Estate & Financials collateral: "
             f"HOSE -{hose_band * 100:.0f}%/day ({hose_3d:.1f}%), HNX -{hnx_band * 100:.0f}%/day ({hnx_3d:.1f}%)."
         ),
         hnx_band=hnx_band,
         price_bands=bands,
+        risk_cfg=risk_cfg,
     )
 
     # Scenario 3: 2022-2023 VN Market Crash Historical Replay (real per-ticker worst 20-session drawdown)
@@ -328,6 +353,7 @@ def run_canonical_stress_tests(
         ),
         hnx_band=hnx_band,
         price_bands=bands,
+        risk_cfg=risk_cfg,
     )
     s3["replay_window"] = {"start": r_start, "end": r_end, "window_days": r_window}
     for sc in (s1, s2, s3):

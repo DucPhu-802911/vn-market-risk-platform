@@ -14,6 +14,7 @@ import { TodayRiskView } from './views/TodayRiskView';
 import { ScorecardView } from './views/ScorecardView';
 import { AlertsView } from './views/AlertsView';
 import { StressTestView } from './views/StressTestView';
+import { BookUploadView } from './views/BookUploadView';
 import { BriefView } from './views/BriefView';
 import { ValidationView } from './views/ValidationView';
 import { PipelineView } from './views/PipelineView';
@@ -251,6 +252,10 @@ export const App: React.FC = () => {
               presetScenarioId={stressPresetId}
               onSelectTicker={handleSelectTicker}
             />
+          )}
+
+          {activeFn === 'BOOK' && (
+            <BookUploadView bundle={bundle} onSelectTicker={handleSelectTicker} />
           )}
 
           {activeFn === 'BRF' && (
