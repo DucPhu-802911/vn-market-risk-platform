@@ -1,0 +1,745 @@
+{
+  "data": {
+    "list": [
+      {
+        "id": 2433,
+        "securitiesId": 8839.0,
+        "securitiesCode": "FUEVCDIV",
+        "name": "Quỹ ETF VCAM GROWTH VNDIVIDEND",
+        "datePublish": 1795996800,
+        "reason": "<p>Thời gian niêm yết dưới 06 tháng.</p>",
+        "isin": "VN0FUEVCDIV2",
+        "bloomberg": "BBG026R8B362"
+      },
+      {
+        "id": 2393,
+        "securitiesId": 2446.0,
+        "securitiesCode": "TDW",
+        "name": "Công ty Cổ phần Cấp nước Thủ Đức",
+        "datePublish": 1795392000,
+        "reason": "<p>Công ty nhận được kết luận của cơ quan thuế về việc công ty vi phạm pháp luật thuế.</p>",
+        "isin": "VN000000TDW2",
+        "bloomberg": "BBG0016TLPP1"
+      },
+      {
+        "id": 2373,
+        "securitiesId": 8859.0,
+        "securitiesCode": "AMY",
+        "name": "Công ty Cổ phần Công nghiệp Á Mỹ",
+        "datePublish": 1795132800,
+        "reason": "<p>Thời gian niêm yết dưới 06 tháng.</p>",
+        "isin": "VN000000AMY9",
+        "bloomberg": "BBG026NTL3N0"
+      },
+      {
+        "id": 2374,
+        "securitiesId": 7979.0,
+        "securitiesCode": "BMJ",
+        "name": "Công ty Cổ phần Khoáng sản Miền Đông AHP",
+        "datePublish": 1795132800,
+        "reason": "<p>Thời gian niêm yết dưới 06 tháng.</p>",
+        "isin": "VN000000BMJ8",
+        "bloomberg": null
+      },
+      {
+        "id": 2357,
+        "securitiesId": 8633.0,
+        "securitiesCode": "HIO",
+        "name": "Công ty Cổ phần Helio Energy",
+        "datePublish": 1794787200,
+        "reason": "<p>Thời gian niêm yết dưới 06 tháng.</p>",
+        "isin": "VN000000HIO3",
+        "bloomberg": "BBG01JRW8J70"
+      },
+      {
+        "id": 2353,
+        "securitiesId": 7619.0,
+        "securitiesCode": "GDA",
+        "name": "Công ty Cổ phần Tôn Đông Á",
+        "datePublish": 1794528000,
+        "reason": "<p>Thời gian niêm yết dưới 06 tháng.</p>",
+        "isin": "VN000000GDA5",
+        "bloomberg": "BBG01J3YB3S0"
+      },
+      {
+        "id": 2355,
+        "securitiesId": 3175.0,
+        "securitiesCode": "SGN",
+        "name": "Công ty Cổ phần Phục vụ Mặt đất Sài Gòn",
+        "datePublish": 1794528000,
+        "reason": "<p>Công ty nhận được kết luận của cơ quan thuế về việc công ty vi phạm pháp luật thuế.</p>",
+        "isin": "VN000000SGN6",
+        "bloomberg": "BBG00BL5GNC9"
+      },
+      {
+        "id": 2333,
+        "securitiesId": 8639.0,
+        "securitiesCode": "DVV",
+        "name": "Công ty Cổ phần DatViet VAC Group Holdings",
+        "datePublish": 1793664000,
+        "reason": "<p>Thời gian niêm yết dưới 06 tháng.</p>",
+        "isin": "VN000000DVV0",
+        "bloomberg": "BBG024M5FZM5"
+      },
+      {
+        "id": 2313,
+        "securitiesId": 8579.0,
+        "securitiesCode": "DSH",
+        "name": "Công ty Cổ phần Đông Sơn Holdings",
+        "datePublish": 1792972800,
+        "reason": "<p>Thời gian niêm yết dưới 06 tháng.</p>",
+        "isin": "VN000000DSH5",
+        "bloomberg": "BBG01TF707X1"
+      },
+      {
+        "id": 2293,
+        "securitiesId": 4450.0,
+        "securitiesCode": "FUCTVGF4",
+        "name": "Quỹ Đầu tư Tăng trưởng Thiên Việt 4",
+        "datePublish": 1791417600,
+        "reason": "<p>Quỹ đầu tư đại chúng có tối thiểu một tháng có giá trị tài sản ròng (NAV) tính trên một đơn vị chứng chỉ quỹ nhỏ hơn mệnh giá căn cứ trên báo cáo thay đổi giá trị tài sản ròng hàng tháng xét trong 03 tháng liên tiếp.</p>",
+        "isin": "VN0FUCTVGF47",
+        "bloomberg": "BBG01BFC4C00"
+      },
+      {
+        "id": 2294,
+        "securitiesId": 3405.0,
+        "securitiesCode": "FUCTVGF5",
+        "name": "Quỹ Đầu tư Tăng trưởng Thiên Việt 5",
+        "datePublish": 1791417600,
+        "reason": "<p>Quỹ đầu tư đại chúng có tối thiểu một tháng có giá trị tài sản ròng (NAV) tính trên một đơn vị chứng chỉ quỹ nhỏ hơn mệnh giá căn cứ trên báo cáo thay đổi giá trị tài sản ròng hàng tháng xét trong 03 tháng liên tiếp.</p>",
+        "isin": "VN0FUCTVGF54",
+        "bloomberg": "BBG01KT1SN45"
+      },
+      {
+        "id": 2193,
+        "securitiesId": 3055.0,
+        "securitiesCode": "AAT",
+        "name": "Công ty Cổ phần Tập đoàn Tiên Sơn Thanh Hóa",
+        "datePublish": 1790899200,
+        "reason": "<p>BCTC Hợp nhất bán niên năm 2026 được soát xét có kết luận soát xét không phải là ý kiến chấp nhận toàn phần của tổ chức kiểm toán.</p>",
+        "isin": "VN000000AAT4",
+        "bloomberg": "BBG00YQ95PD2"
+      },
+      {
+        "id": 1000,
+        "securitiesId": 3143.0,
+        "securitiesCode": "ABS",
+        "name": "Công ty Cổ phần Dịch vụ Nông nghiệp Bình Thuận",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện kiểm soát.</p>",
+        "isin": "VN000000ABS4",
+        "bloomberg": "BBG00R8768Y5"
+      },
+      {
+        "id": 1995,
+        "securitiesId": 2872.0,
+        "securitiesCode": "APG",
+        "name": "Công ty Cổ phần Chứng khoán APG",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện cảnh báo.</p>",
+        "isin": "VN000000APG9",
+        "bloomberg": "BBG000D4JBN6"
+      },
+      {
+        "id": 2215,
+        "securitiesId": 2385.0,
+        "securitiesCode": "BCE",
+        "name": "Công ty Cổ phần Xây dựng và Giao thông Bình Dương",
+        "datePublish": 1790899200,
+        "reason": "<p>Lợi nhuận sau thuế của cổ đông công ty mẹ trên BCTC Hợp nhất soát xét bán niên năm 2026 là số âm.</p>",
+        "isin": "VN000000BCE0",
+        "bloomberg": "BBG000R2F295"
+      },
+      {
+        "id": 2113,
+        "securitiesId": 8199.0,
+        "securitiesCode": "BVB",
+        "name": "Ngân hàng Thương mại Cổ phần Bản Việt",
+        "datePublish": 1790899200,
+        "reason": "<p>Thời gian niêm yết dưới 06 tháng.</p>",
+        "isin": "VN000000BVB6",
+        "bloomberg": "BBG00VW997D7"
+      },
+      {
+        "id": 965,
+        "securitiesId": 2513.0,
+        "securitiesCode": "CIG",
+        "name": "Công ty Cổ phần COMA18",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện&nbsp;cảnh báo.</p>",
+        "isin": "VN000000CIG0",
+        "bloomberg": "BBG001VHQTV9"
+      },
+      {
+        "id": 2013,
+        "securitiesId": 3153.0,
+        "securitiesCode": "DGC",
+        "name": "Công ty Cổ phần Tập đoàn Hóa chất Đức Giang",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện hạn chế giao dịch</p>",
+        "isin": "VN000000DGC1",
+        "bloomberg": "BBG003QTZ0W7"
+      },
+      {
+        "id": 986,
+        "securitiesId": 2386.0,
+        "securitiesCode": "DLG",
+        "name": "Công ty Cổ phần Tập đoàn Đức Long Gia Lai",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện&nbsp;cảnh báo.</p>",
+        "isin": "VN000000DLG2",
+        "bloomberg": "BBG000R1SL00"
+      },
+      {
+        "id": 2133,
+        "securitiesId": 8400.0,
+        "securitiesCode": "DMX",
+        "name": "Công ty Cổ phần Đầu tư Điện Máy Xanh",
+        "datePublish": 1790899200,
+        "reason": "<p>Thời gian niêm yết dưới 06 tháng.</p>",
+        "isin": "VN000000DMX5",
+        "bloomberg": "BBG02309V523"
+      },
+      {
+        "id": 1006,
+        "securitiesId": 2505.0,
+        "securitiesCode": "DQC",
+        "name": "Công ty Cổ phần Tập đoàn Điện Quang",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện kiểm soát.</p>",
+        "isin": "VN000000DQC0",
+        "bloomberg": "BBG000VBYTB7"
+      },
+      {
+        "id": 1021,
+        "securitiesId": 2390.0,
+        "securitiesCode": "DRH",
+        "name": "Công ty Cổ phần DRH Holdings",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện hạn chế giao dịch</p>",
+        "isin": "VN000000DRH7",
+        "bloomberg": "BBG000BDM3V3"
+      },
+      {
+        "id": 2015,
+        "securitiesId": 2399.0,
+        "securitiesCode": "DTA",
+        "name": "Công ty Cổ phần Đệ Tam",
+        "datePublish": 1790899200,
+        "reason": "<p>Chưa đủ thời gian 06 tháng đưa vào danh sách không đủ điều kiện giao dịch ký quỹ.</p>",
+        "isin": "VN000000DTA8",
+        "bloomberg": "BBG000BBD4Z1"
+      },
+      {
+        "id": 997,
+        "securitiesId": 2397.0,
+        "securitiesCode": "DTL",
+        "name": "Công ty Cổ phần Đại Thiên Lộc",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện&nbsp;cảnh báo.</p>",
+        "isin": "VN000000DTL5",
+        "bloomberg": "BBG000QZFN51"
+      },
+      {
+        "id": 969,
+        "securitiesId": 2318.0,
+        "securitiesCode": "DXV",
+        "name": "Công ty Cổ phần Vicem Vật liệu Xây dựng Đà Nẵng",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện&nbsp;cảnh báo.</p>",
+        "isin": "VN000000DXV6",
+        "bloomberg": "BBG000BM0Y49"
+      },
+      {
+        "id": 2273,
+        "securitiesId": 7967.0,
+        "securitiesCode": "ECO",
+        "name": "Công ty Cổ phần Nhựa sinh thái Việt Nam",
+        "datePublish": 1790899200,
+        "reason": "<p>Thời gian niêm yết dưới 06 tháng.</p>",
+        "isin": "VN000000ECO3",
+        "bloomberg": "BBG01Q3Z88Z6"
+      },
+      {
+        "id": 2153,
+        "securitiesId": 2479.0,
+        "securitiesCode": "FUCVREIT",
+        "name": "Quỹ Đầu tư Bất động sản Techcom Việt Nam",
+        "datePublish": 1790899200,
+        "reason": "<p>Quỹ đầu tư đại chúng có tối thiểu một tháng có giá trị tài sản ròng (NAV) tính trên một đơn vị chứng chỉ quỹ nhỏ hơn mệnh giá căn cứ trên báo cáo thay đổi giá trị tài sản ròng hàng tháng xét trong 03 tháng liên tiếp.</p>",
+        "isin": "VN0FUCVREIT6",
+        "bloomberg": "BBG00FZKDM64"
+      },
+      {
+        "id": 2154,
+        "securitiesId": 4843.0,
+        "securitiesCode": "FUEABVND",
+        "name": "Quỹ ETF ABFVN DIAMOND",
+        "datePublish": 1790899200,
+        "reason": "<p>Quỹ đầu tư đại chúng có tối thiểu một tháng có giá trị tài sản ròng (NAV) tính trên một đơn vị chứng chỉ quỹ nhỏ hơn mệnh giá căn cứ trên báo cáo thay đổi giá trị tài sản ròng hàng tháng xét trong 03 tháng liên tiếp.</p>",
+        "isin": "VN0FUEABVND8",
+        "bloomberg": "BBG01P4S5VJ3"
+      },
+      {
+        "id": 2053,
+        "securitiesId": 8120.0,
+        "securitiesCode": "FUEMITEC",
+        "name": "Quỹ ETF VINACAPITAL VNMITECH",
+        "datePublish": 1790899200,
+        "reason": "<p>Thời gian niêm yết dưới 06 tháng.</p>",
+        "isin": "VN0FUEMITEC3",
+        "bloomberg": "BBG022WPN5J5"
+      },
+      {
+        "id": 2233,
+        "securitiesId": 8419.0,
+        "securitiesCode": "FUEPHVNS",
+        "name": "Quỹ ETF PHFM VNSHINE",
+        "datePublish": 1790899200,
+        "reason": "<p>Thời gian niêm yết dưới 06 tháng.</p>",
+        "isin": "VN0FUEPHVNS1",
+        "bloomberg": "BBG0254SW772"
+      },
+      {
+        "id": 2155,
+        "securitiesId": 7311.0,
+        "securitiesCode": "FUETPVND",
+        "name": "Quỹ ETF VFCVN DIAMOND",
+        "datePublish": 1790899200,
+        "reason": "<p>Quỹ đầu tư đại chúng có tối thiểu một tháng có giá trị tài sản ròng (NAV) tính trên một đơn vị chứng chỉ quỹ nhỏ hơn mệnh giá căn cứ trên báo cáo thay đổi giá trị tài sản ròng hàng tháng xét trong 03 tháng liên tiếp.</p>",
+        "isin": "VN0FUETPVND8",
+        "bloomberg": "BBG01XB2NB54"
+      },
+      {
+        "id": 2054,
+        "securitiesId": 8119.0,
+        "securitiesCode": "FUEVN50G",
+        "name": "Quỹ ETF VINACAPITAL VN50 GROWTH",
+        "datePublish": 1790899200,
+        "reason": "<p>Thời gian niêm yết dưới 06 tháng.</p>",
+        "isin": "VN0FUEVN50G0",
+        "bloomberg": "BBG022WPG3H0"
+      },
+      {
+        "id": 2213,
+        "securitiesId": 2157.0,
+        "securitiesCode": "GIL",
+        "name": "Công ty Cổ phần Sản xuất Kinh doanh Xuất nhập khẩu Bình Thạnh",
+        "datePublish": 1790899200,
+        "reason": "<p>BCTC bán niên năm 2026 được soát xét có kết luận soát xét không phải là ý kiến chấp nhận toàn phần của tổ chức kiểm toán.</p>",
+        "isin": "VN000000GIL1",
+        "bloomberg": "BBG000BTBGW0"
+      },
+      {
+        "id": 1011,
+        "securitiesId": 2132.0,
+        "securitiesCode": "HAS",
+        "name": "Công ty Cổ phần HACISCO",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện kiểm soát.</p>",
+        "isin": "VN000000HAS1",
+        "bloomberg": "BBG000M992T0"
+      },
+      {
+        "id": 1775,
+        "securitiesId": 2730.0,
+        "securitiesCode": "HID",
+        "name": "Công ty Cổ phần Halcom Việt Nam",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện&nbsp;cảnh báo.</p>",
+        "isin": "VN000000HID6",
+        "bloomberg": "BBG00D621W35"
+      },
+      {
+        "id": 982,
+        "securitiesId": 2837.0,
+        "securitiesCode": "HVN",
+        "name": "Tổng Công ty Hàng không Việt Nam - CTCP",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện cảnh báo.</p>",
+        "isin": "VN000000HVN8",
+        "bloomberg": "BBG000FWLXH8"
+      },
+      {
+        "id": 963,
+        "securitiesId": 2477.0,
+        "securitiesCode": "JVC",
+        "name": "Công ty Cổ phần Đầu tư và Phát triển Y tế Việt Nhật",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện cảnh báo.</p>",
+        "isin": "VN000000JVC7",
+        "bloomberg": "BBG001QQZ3M2"
+      },
+      {
+        "id": 2223,
+        "securitiesId": 7331.0,
+        "securitiesCode": "KLB",
+        "name": "Ngân hàng Thương mại Cổ phần Kiên Long",
+        "datePublish": 1790899200,
+        "reason": "<p>BCTC Hợp nhất bán niên năm 2026 được soát xét có kết luận soát xét không phải là ý kiến chấp nhận toàn phần của tổ chức kiểm toán.</p>",
+        "isin": "VN000000KLB8",
+        "bloomberg": "BBG00GXYHCK6"
+      },
+      {
+        "id": 1029,
+        "securitiesId": 2671.0,
+        "securitiesCode": "LDG",
+        "name": "Công ty Cổ phần Đầu tư LDG",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện cảnh báo.</p>",
+        "isin": "VN000000LDG2",
+        "bloomberg": "BBG009RRQXY3"
+      },
+      {
+        "id": 2179,
+        "securitiesId": 8399.0,
+        "securitiesCode": "LPS",
+        "name": "Công ty Cổ phần Chứng khoán LPS",
+        "datePublish": 1790899200,
+        "reason": "<p>Thời gian niêm yết dưới 06 tháng.</p>",
+        "isin": "VN000000LPS1",
+        "bloomberg": "BBG023B637Y9"
+      },
+      {
+        "id": 2173,
+        "securitiesId": 2152.0,
+        "securitiesCode": "MCP",
+        "name": "Công ty Cổ phần In và Bao bì Mỹ Châu",
+        "datePublish": 1790899200,
+        "reason": "<p>Lợi nhuận sau thuế trên BCTC soát xét bán niên năm 2026 là số âm.</p>",
+        "isin": "VN000000MCP3",
+        "bloomberg": "BBG000QMWKF6"
+      },
+      {
+        "id": 2225,
+        "securitiesId": 2187.0,
+        "securitiesCode": "MHC",
+        "name": "Công ty Cổ phần MHC",
+        "datePublish": 1790899200,
+        "reason": "<p>Lợi nhuận sau thuế của cổ đông công ty mẹ trên BCTC Hợp nhất soát xét bán niên năm 2026 là số âm.</p>",
+        "isin": "VN000000MHC0",
+        "bloomberg": "BBG000BX72W7"
+      },
+      {
+        "id": 2073,
+        "securitiesId": 7655.0,
+        "securitiesCode": "MZG",
+        "name": "Công ty Cổ phần Miza",
+        "datePublish": 1790899200,
+        "reason": "<p>Thời gian niêm yết dưới 06 tháng.</p>",
+        "isin": "VN000000MZG3",
+        "bloomberg": "BBG01QMZ90Y2"
+      },
+      {
+        "id": 2174,
+        "securitiesId": 3111.0,
+        "securitiesCode": "NHA",
+        "name": "Tổng Công ty Đầu tư Phát triển Nhà và Đô thị Nam Hà Nội",
+        "datePublish": 1790899200,
+        "reason": "<p>Lợi nhuận sau thuế trên BCTC soát xét bán niên năm 2026 là số âm.</p>",
+        "isin": "VN000000NHA2",
+        "bloomberg": "BBG000R55T36"
+      },
+      {
+        "id": 980,
+        "securitiesId": 2412.0,
+        "securitiesCode": "NVT",
+        "name": "Công ty Cổ phần Bất động sản Du lịch Ninh Vân Bay",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện&nbsp;cảnh báo.</p>",
+        "isin": "VN000000NVT3",
+        "bloomberg": "BBG000QTW822"
+      },
+      {
+        "id": 971,
+        "securitiesId": 2393.0,
+        "securitiesCode": "OGC",
+        "name": "Công ty Cổ phần Tập đoàn Đại Dương",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện cảnh báo.</p>",
+        "isin": "VN000000OGC8",
+        "bloomberg": "BBG000QSB710"
+      },
+      {
+        "id": 981,
+        "securitiesId": 2275.0,
+        "securitiesCode": "PIT",
+        "name": "Công ty Cổ phần Xuất nhập khẩu Petrolimex",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện&nbsp;cảnh báo.</p>",
+        "isin": "VN000000PIT5",
+        "bloomberg": "BBG000PMW935"
+      },
+      {
+        "id": 2253,
+        "securitiesId": 3162.0,
+        "securitiesCode": "PLP",
+        "name": "Công ty Cổ phần Sản xuất và Công nghệ Nhựa Pha Lê",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện cảnh báo.</p>",
+        "isin": "VN000000PLP7",
+        "bloomberg": "BBG00H44X8M1"
+      },
+      {
+        "id": 2218,
+        "securitiesId": 2164.0,
+        "securitiesCode": "PNC",
+        "name": "Công ty Cổ phần Văn hóa Phương Nam",
+        "datePublish": 1790899200,
+        "reason": "<p>Lợi nhuận sau thuế của cổ đông công ty mẹ trên BCTC Hợp nhất soát xét bán niên năm 2026 là số âm.</p>",
+        "isin": "VN000000PNC1",
+        "bloomberg": "BBG000CXCXK5"
+      },
+      {
+        "id": 976,
+        "securitiesId": 2428.0,
+        "securitiesCode": "PTL",
+        "name": "Công ty Cổ phần Victory Group",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện cảnh báo.</p>",
+        "isin": "VN000000PTL9",
+        "bloomberg": "BBG001645YS2"
+      },
+      {
+        "id": 993,
+        "securitiesId": 2472.0,
+        "securitiesCode": "SBV",
+        "name": "Công ty Cổ phần Siam Brothers Việt Nam",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện kiểm soát.</p>",
+        "isin": "VN000000SBV0",
+        "bloomberg": "BBG00DR8HYH3"
+      },
+      {
+        "id": 2175,
+        "securitiesId": 2440.0,
+        "securitiesCode": "SMA",
+        "name": "Công ty Cổ phần Thiết bị Phụ tùng Sài Gòn",
+        "datePublish": 1790899200,
+        "reason": "<p>Lợi nhuận sau thuế trên BCTC soát xét bán niên năm 2026 là số âm.</p>",
+        "isin": "VN000000SMA1",
+        "bloomberg": "BBG00170KPB9"
+      },
+      {
+        "id": 1993,
+        "securitiesId": 2207.0,
+        "securitiesCode": "ST8",
+        "name": "Công ty Cổ phần Tập đoàn ST8",
+        "datePublish": 1790899200,
+        "reason": "<p>Lợi nhuận sau thuế của cổ đông công ty mẹ trên BCTC Hợp nhất soát xét bán niên năm 2026 là số âm.</p>",
+        "isin": "VN000000ST84",
+        "bloomberg": "BBG000V0CKG9"
+      },
+      {
+        "id": 2228,
+        "securitiesId": 2726.0,
+        "securitiesCode": "STK",
+        "name": "Công ty Cổ phần Sợi Thế Kỷ",
+        "datePublish": 1790899200,
+        "reason": "<p>Lợi nhuận sau thuế của cổ đông công ty mẹ trên BCTC Hợp nhất soát xét bán niên năm 2026 là số âm.</p>",
+        "isin": "VN000000STK5",
+        "bloomberg": "BBG00B06W3Q1"
+      },
+      {
+        "id": 1014,
+        "securitiesId": 2911.0,
+        "securitiesCode": "SVD",
+        "name": "Công ty Cổ phần Đầu tư & Thương mại Vũ Đăng",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện&nbsp;cảnh báo.</p>",
+        "isin": "VN000000SVD6",
+        "bloomberg": "BBG00YNMBPM9"
+      },
+      {
+        "id": 978,
+        "securitiesId": 2211.0,
+        "securitiesCode": "TCR",
+        "name": "Công ty Cổ phần Công nghiệp Gốm sứ TAICERA",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện cảnh báo.</p>",
+        "isin": "VN000000TCR4",
+        "bloomberg": "BBG000QN5CR9"
+      },
+      {
+        "id": 968,
+        "securitiesId": 2228.0,
+        "securitiesCode": "TDH",
+        "name": "Công ty Cổ phần Phát triển Nhà Thủ Đức",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện&nbsp;cảnh báo.</p>",
+        "isin": "VN000000TDH3",
+        "bloomberg": "BBG000QGMH85"
+      },
+      {
+        "id": 1010,
+        "securitiesId": 2404.0,
+        "securitiesCode": "TLH",
+        "name": "Công ty Cổ phần Tập đoàn Thép Tiến Lên",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện&nbsp;cảnh báo.</p>",
+        "isin": "VN000000TLH6",
+        "bloomberg": "BBG000QHNX96"
+      },
+      {
+        "id": 1012,
+        "securitiesId": 2366.0,
+        "securitiesCode": "TMT",
+        "name": "Công ty Cổ phần Ô tô TMT",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện&nbsp;cảnh báo.</p>",
+        "isin": "VN000000TMT9",
+        "bloomberg": "BBG000Q6C334"
+      },
+      {
+        "id": 2115,
+        "securitiesId": 2319.0,
+        "securitiesCode": "TNC",
+        "name": "Công ty Cổ phần Cao su Thống Nhất",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện cảnh báo.</p>",
+        "isin": "VN000000TNC3",
+        "bloomberg": "BBG000DW4B05"
+      },
+      {
+        "id": 1566,
+        "securitiesId": 3018.0,
+        "securitiesCode": "TNH",
+        "name": "Công ty Cổ phần Tập đoàn Bệnh viện TNH",
+        "datePublish": 1790899200,
+        "reason": "<p>Lợi nhuận sau thuế của cổ đông công ty mẹ trên BCTC Hợp nhất soát xét bán niên năm 2026 là số âm.</p>",
+        "isin": "VN000000TNH2",
+        "bloomberg": "BBG00YPRV2W4"
+      },
+      {
+        "id": 1533,
+        "securitiesId": 2278.0,
+        "securitiesCode": "TSC",
+        "name": "Công ty Cổ phần Vật tư Kỹ thuật Nông nghiệp Cần Thơ",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện&nbsp;cảnh báo.</p>",
+        "isin": "VN000000TSC2",
+        "bloomberg": "BBG000TGKR64"
+      },
+      {
+        "id": 975,
+        "securitiesId": 2417.0,
+        "securitiesCode": "TTF",
+        "name": "Công ty Cổ phần Tập đoàn Kỹ nghệ Gỗ Trường Thành",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện kiểm soát.</p>",
+        "isin": "VN000000TTF3",
+        "bloomberg": "BBG000TFT0R3"
+      },
+      {
+        "id": 2093,
+        "securitiesId": 7939.0,
+        "securitiesCode": "VBB",
+        "name": "Ngân hàng TMCP Việt Nam Thương Tín",
+        "datePublish": 1790899200,
+        "reason": "<p>Thời gian niêm yết dưới 06 tháng.</p>",
+        "isin": "VN000000VBB6",
+        "bloomberg": "BBG00PT9JQ23"
+      },
+      {
+        "id": 1433,
+        "securitiesId": 3077.0,
+        "securitiesCode": "VCA",
+        "name": "Công ty Cổ phần Thép VICASA",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện&nbsp;cảnh báo.</p>",
+        "isin": "VN000000VCA6",
+        "bloomberg": "BBG000TRCXM8"
+      },
+      {
+        "id": 2194,
+        "securitiesId": 2287.0,
+        "securitiesCode": "VID",
+        "name": "Công ty Cổ phần Đầu tư Phát triển Thương mại Viễn Đông",
+        "datePublish": 1790899200,
+        "reason": "<p>Lợi nhuận sau thuế của cổ đông công ty mẹ trên BCTC Hợp nhất soát xét bán niên năm 2026 là số âm.</p>",
+        "isin": "VN000000VID7",
+        "bloomberg": "BBG000QMX6H4"
+      },
+      {
+        "id": 1595,
+        "securitiesId": 2426.0,
+        "securitiesCode": "VMD",
+        "name": "Công ty Cổ phần Y Dược phẩm Vimedimex",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện hạn chế giao dịch.</p>",
+        "isin": "VN000000VMD9",
+        "bloomberg": "BBG0014VX2F7"
+      },
+      {
+        "id": 2219,
+        "securitiesId": 2357.0,
+        "securitiesCode": "VNG",
+        "name": "Công ty Cổ phần Du lịch Thành Thành Công",
+        "datePublish": 1790899200,
+        "reason": "<p>Lợi nhuận sau thuế của cổ đông công ty mẹ trên BCTC Hợp nhất soát xét bán niên năm 2026 là số âm.</p>",
+        "isin": "VN000000VNG0",
+        "bloomberg": "BBG000Q08635"
+      },
+      {
+        "id": 2222,
+        "securitiesId": 2307.0,
+        "securitiesCode": "VNS",
+        "name": "Công ty Cổ phần Ánh Dương Việt Nam",
+        "datePublish": 1790899200,
+        "reason": "<p>Lợi nhuận sau thuế của cổ đông công ty mẹ trên BCTC Hợp nhất soát xét bán niên năm 2026 là số âm.</p>",
+        "isin": "VN000000VNS5",
+        "bloomberg": "BBG000HG0KH2"
+      },
+      {
+        "id": 2001,
+        "securitiesId": 2794.0,
+        "securitiesCode": "VPG",
+        "name": "Công ty Cổ phần Đầu tư Thương mại Xuất nhập khẩu Việt Phát",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện cảnh báo.</p>",
+        "isin": "VN000000VPG5",
+        "bloomberg": "BBG00HK82J35"
+      },
+      {
+        "id": 1555,
+        "securitiesId": 2252.0,
+        "securitiesCode": "VPH",
+        "name": "Công ty Cổ phần Vạn Phát Hưng",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện cảnh báo.</p>",
+        "isin": "VN000000VPH3",
+        "bloomberg": "BBG000P65NG5"
+      },
+      {
+        "id": 2195,
+        "securitiesId": 2172.0,
+        "securitiesCode": "VTB",
+        "name": "Công ty Cổ phần Viettronics Tân Bình",
+        "datePublish": 1790899200,
+        "reason": "<p>BCTC bán niên năm 2026 được soát xét có kết luận soát xét không phải là ý kiến chấp nhận toàn phần của tổ chức kiểm toán.</p>",
+        "isin": "VN000000VTB8",
+        "bloomberg": "BBG000QMXCB7"
+      },
+      {
+        "id": 2004,
+        "securitiesId": 2822.0,
+        "securitiesCode": "YBM",
+        "name": "Công ty Cổ phần YBM",
+        "datePublish": 1790899200,
+        "reason": "<p>Chứng khoán thuộc diện cảnh báo.</p>",
+        "isin": "VN000000YBM7",
+        "bloomberg": "BBG00LPN2JJ1"
+      }
+    ],
+    "object": null,
+    "paging": {
+      "pageIndex": 1,
+      "pageSize": 200,
+      "totalCount": 73,
+      "totalPages": 1
+    }
+  },
+  "success": true,
+  "message": null
+}
