@@ -1,0 +1,15 @@
+# Data source configuration & ingestion thresholds (Phase 1+)
+margin_lists:
+  # Content-based full-list classification threshold (Review Focus 2):
+  # If a notice's ticker overlap with the previous full list is >= full_list_overlap_min,
+  # classify it as full_list regardless of title wording (e.g. mislabelled "bổ sung").
+  full_list_overlap_min: 0.60
+  # Minimum ticker count to classify an initial notice (empty prev_full) as full_list.
+  min_full_list_size: 20
+  hnx:
+    # Polite crawling limit (strictly <= 1.0 req/s per host).
+    max_rps: 1.0
+    timeout_s: 25.0
+    max_retries: 3
+    backoff_base_s: 1.5
+    page_size: 50
