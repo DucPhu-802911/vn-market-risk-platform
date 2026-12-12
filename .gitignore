@@ -56,3 +56,7 @@ Thumbs.db
 .vscode/
 .idea/
 supabase/.temp/
+
+# Phase 0 throwaway probes and raw caches
+scratch/
+data/bronze_phase0/
