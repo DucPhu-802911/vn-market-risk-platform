@@ -5,10 +5,12 @@ name: Seed HOSE Non-Marginable Lists (OCR)
 # Dispatched manually via workflow_dispatch:
 #   1. Installs tesseract-ocr, tesseract-ocr-vie, poppler-utils and Python OCR deps
 #      (OCR dependencies are intentionally kept out of requirements.txt).
-#   2. Runs `python -m ingestion.margin_lists.hose --seed-ocr`, appending HOSE rows
-#      to `data/margin_ineligible_lists.csv` without modifying HNX rows and writing
+#   2. Runs `python -m ingestion.margin_lists.hose --seed-ocr`, replacing HOSE rows
+#      in `data/margin_ineligible_lists.csv` without modifying HNX rows and writing
 #      audit results under the `"hose"` key of `data/margin_lists_audit.json`.
-#   3. Verifies HNX rows are byte-for-byte unchanged and commits ONLY those two files.
+#   3. Verifies HNX rows are byte-for-byte unchanged and enforces acceptance targets
+#      (2022Q1-2026Q4 within +-2 tickers with <=2 missed quarters; as-of-today count
+#      within +-3 of live snapshot) before committing ONLY those two files.
 
 on:
   workflow_dispatch:
@@ -76,14 +78,16 @@ jobs:
       - name: Run HOSE OCR seed
         env:
           SEED_SINCE: ${{ github.event.inputs.since || '2022-01-01' }}
+          OMP_THREAD_LIMIT: "1"
         run: |
           python -m ingestion.margin_lists.hose --seed-ocr --since "$SEED_SINCE"
 
-      - name: Verify HNX rows untouched and inspect HOSE audit
+      - name: Verify HNX rows untouched and enforce HOSE acceptance targets
         run: |
           python -c "
           import hashlib, json, pandas as pd
           from pathlib import Path
+          from ingestion.margin_lists.hose import evaluate_seed_acceptance
           df = pd.read_csv('data/margin_ineligible_lists.csv', dtype=str).fillna('')
           hnx = df[df['exchange'] == 'HNX'].sort_values(list(df.columns)).reset_index(drop=True)
           digest = hashlib.sha256(hnx.to_csv(index=False).encode('utf-8')).hexdigest()
@@ -99,7 +103,21 @@ jobs:
           print('HOSE quarters:', hose_a.get('full_list_quarters_count'), hose_a.get('full_list_quarters'))
           print('OCR mismatches:', json.dumps(hose_a.get('ocr_mismatch', []), ensure_ascii=False))
           print('Quarantine count:', hose_a.get('quarantine_count', 0))
-          print('Live reconciliation:', hose_a.get('matches_live_snapshot'), 'live=', hose_a.get('live_snapshot_count'))
+          print(
+              'Live reconciliation:',
+              hose_a.get('matches_live_snapshot'),
+              'history=', hose_a.get('history_as_of_count'),
+              'live=', hose_a.get('live_snapshot_count'),
+          )
+          acc = evaluate_seed_acceptance(
+              hose_a,
+              coverage_csv='docs/phase0/margin_lists_coverage.csv',
+              quarter_tol=2,
+              max_missed_quarters=2,
+              live_tol=3,
+          )
+          print('Acceptance gate:', json.dumps(acc, ensure_ascii=False))
+          assert acc['passed'], f\"HOSE OCR seed failed acceptance targets: {acc['failures']}\"
           "
 
       - name: Commit HOSE seeded dataset and audit JSON only

@@ -612,3 +612,478 @@ def test_seed_ocr_appends_hose_preserves_hnx_and_writes_hose_audit_key(tmp_path:
     assert hose_audit["live_snapshot_count"] == 73
 
 
+def _make_synthetic_hose_table_image(
+    rows_count: int = 5,
+    *,
+    include_header: bool = True,
+    tilt_deg: float = 0.4,
+    include_red_stamp: bool = True,
+    include_footer_rule: bool = True,
+) -> Any:
+    """Create a synthetic 4-column bordered HOSE scan image (PIL RGB) for offline grid tests."""
+    from PIL import Image, ImageDraw
+
+    w, h = 1650, 2340
+    img = Image.new("RGB", (w, h), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+
+    # 5 vertical borders matching HOSE layout: STT | Ma CK | Ten | Ly do
+    xs = [180, 280, 420, 960, 1480]
+    y_start = 620 if include_header else 180
+    total_rows = rows_count + (1 if include_header else 0)
+    row_h = 115
+    ys = [y_start + i * row_h for i in range(total_rows + 1)]
+
+    # Draw crisp black table grid lines
+    for y in ys:
+        draw.line([(xs[0], y), (xs[-1], y)], fill=(20, 20, 20), width=2)
+    for x in xs:
+        draw.line([(x, ys[0]), (x, ys[-1])], fill=(20, 20, 20), width=2)
+
+    # Draw fake dark ink blobs inside cells (simulating text)
+    for r_idx in range(total_rows):
+        ym = (ys[r_idx] + ys[r_idx + 1]) // 2
+        draw.rectangle([xs[0] + 25, ym - 12, xs[1] - 25, ym + 12], fill=(25, 25, 25))
+        draw.rectangle([xs[1] + 35, ym - 14, xs[2] - 35, ym + 14], fill=(25, 25, 25))
+        draw.rectangle([xs[2] + 30, ym - 16, xs[3] - 40, ym + 16], fill=(25, 25, 25))
+        draw.rectangle([xs[3] + 30, ym - 16, xs[4] - 40, ym + 16], fill=(25, 25, 25))
+
+    # Red official stamp overlapping right edge (must be suppressed by Red channel)
+    if include_red_stamp:
+        draw.ellipse([1420, ys[0] + 40, 1620, ys[0] + 240], outline=(220, 20, 30), width=8)
+
+    # Bottom footer rule (must NOT be mistaken for a table row)
+    if include_footer_rule:
+        draw.line([(180, 2180), (1480, 2180)], fill=(20, 20, 20), width=2)
+
+    if tilt_deg:
+        img = img.rotate(tilt_deg, resample=Image.BICUBIC, fillcolor=(255, 255, 255))
+    return img
+
+
+def test_detect_hose_table_grid_recovers_rows_and_5_column_borders() -> None:
+    """Table grid detector deskews scanned page, ignores red stamp/footer rule, and finds exact rows & 5 columns."""
+    from ingestion.margin_lists.hose import detect_hose_table_grid
+
+    page_img = _make_synthetic_hose_table_image(
+        rows_count=5,
+        include_header=True,
+        tilt_deg=0.4,
+        include_red_stamp=True,
+        include_footer_rule=True,
+    )
+    red = page_img.convert("RGB").split()[0]
+    _deskewed, row_ranges, col_bounds = detect_hose_table_grid(red)
+
+    assert len(col_bounds) == 5
+    # 1 header row + 5 data rows = 6 table rows; footer rule excluded
+    assert len(row_ranges) == 6
+    # Column 1 (Ma CK) lies cleanly between col_bounds[1] and col_bounds[2]
+    assert col_bounds[1][1] < col_bounds[2][0]
+
+
+def test_ocr_pdf_default_uses_eng_whitelist_for_ticker_column_and_caches_per_page_raw_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_ocr_pdf_default runs 300 DPI table-cell OCR with eng + A-Z0-9 whitelist and caches per-page raw text."""
+    import types
+    from ingestion.margin_lists.hose import _ocr_pdf_default
+
+    page1 = _make_synthetic_hose_table_image(rows_count=3, include_header=True, tilt_deg=0.0)
+    page2 = _make_synthetic_hose_table_image(rows_count=2, include_header=False, tilt_deg=0.0)
+
+    recorded_dpi: list[int] = []
+    recorded_calls: list[tuple[str, str]] = []
+
+    # Ticker responses in sequence for page 1 (3 data rows) and page 2 (2 data rows)
+    ticker_answers = iter(["AAM", "FUCT\nVGF3", "FTM", "FUCV\nREIT", "OGC"])
+    reason_answers = iter(
+        [
+            "Chứng khoán thuộc diện cảnh báo",
+            "Thời gian niêm yết dưới 06 tháng",
+            "Chứng khoán thuộc diện kiểm soát",
+            "Giá trị tài sản ròng (NAV) nhỏ hơn mệnh giá",
+            "Chứng khoán thuộc diện kiểm soát - VNX",
+        ]
+    )
+
+    def fake_convert_from_path(path: str, dpi: int = 200, **kwargs: Any) -> list[Any]:
+        recorded_dpi.append(dpi)
+        return [page1, page2]
+
+    def fake_image_to_string(img: Any, lang: str = "eng", config: str = "", **kwargs: Any) -> str:
+        recorded_calls.append((lang, config))
+        if "tessedit_char_whitelist=0123456789" in config:
+            return "STT"
+        if "tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" in config:
+            return next(ticker_answers, "")
+        return next(reason_answers, "")
+
+    fake_pdf2image = types.SimpleNamespace(convert_from_path=fake_convert_from_path)
+    fake_pytesseract = types.SimpleNamespace(image_to_string=fake_image_to_string)
+    monkeypatch.setitem(sys.modules, "pdf2image", fake_pdf2image)
+    monkeypatch.setitem(sys.modules, "pytesseract", fake_pytesseract)
+
+    pdf_path = tmp_path / "2022Q1_1623820.pdf"
+    pdf_path.write_bytes(b"%PDF-1.4 dummy")
+    raw_dir = tmp_path / "raw_pages"
+
+    text, method = _ocr_pdf_default(pdf_path, raw_pages_dir=raw_dir)
+
+    assert method == "ocr"
+    assert recorded_dpi == [300]
+
+    # Ticker column MUST be OCR'd with lang="eng", --psm 6, and A-Z0-9 whitelist
+    ticker_calls = [
+        (lang, cfg)
+        for lang, cfg in recorded_calls
+        if "tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" in cfg
+    ]
+    assert len(ticker_calls) == 5
+    assert all(lang == "eng" and "--psm 6" in cfg for lang, cfg in ticker_calls)
+
+    # Per-page raw OCR text cached in bronze directory for audit
+    p1_cache = raw_dir / "2022Q1_1623820_page_01.ocr.txt"
+    p2_cache = raw_dir / "2022Q1_1623820_page_02.ocr.txt"
+    assert p1_cache.exists()
+    assert p2_cache.exists()
+    assert "AAM" in p1_cache.read_text(encoding="utf-8")
+    assert "FUCTVGF3" in p1_cache.read_text(encoding="utf-8")
+    assert "FUCVREIT" in p2_cache.read_text(encoding="utf-8")
+
+    # Structured parse recovers all 5 tickers (including wrapped 2-line ETFs) and ignores VNX/NAV decoys
+    universe = {"AAM", "FUCTVGF3", "FTM", "FUCVREIT", "OGC", "VNX", "NAV", "HCM"}
+    accepted, rejected = parse_ocr_text(text, universe)
+    assert accepted == ["AAM", "FUCTVGF3", "FTM", "FUCVREIT", "OGC"]
+    assert rejected == []
+
+
+def test_load_hose_universe_unions_all_historical_sources_including_delisted_and_reference(
+    tmp_path: Path,
+) -> None:
+    """Historical universe unions full_market, delisted_ohlcv, HNX margin lists, status/notices, and reference CSV."""
+    from ingestion.margin_lists.hose import DEFAULT_SYMBOLS_HISTORY_CSV, load_hose_universe
+
+    assert DEFAULT_SYMBOLS_HISTORY_CSV.exists(), f"Missing cached reference: {DEFAULT_SYMBOLS_HISTORY_CSV}"
+    ref_df = pd.read_csv(DEFAULT_SYMBOLS_HISTORY_CSV, dtype=str)
+    assert "ticker" in ref_df.columns
+    assert "source_url" in ref_df.columns
+    assert (ref_df["source_url"].fillna("") != "").all()
+
+    # Create a margin list CSV containing both a real HNX ticker and a polluted HOSE token
+    dirty_lists_csv = tmp_path / "margin_ineligible_lists.csv"
+    save_lists(
+        pd.DataFrame(
+            [
+                {
+                    "announce_date": "2022-01-08",
+                    "effective_date": "2022-01-09",
+                    "exchange": "HNX",
+                    "ticker": "HNXHIST",
+                    "list_type": "full_list",
+                    "reason_code": "warning",
+                    "reason_text": "Cảnh báo",
+                    "source_url": "https://owa.hnx.vn/q1.xlsx",
+                    "fetched_at": "2026-12-12T00:00:00Z",
+                    "parse_method": "xlsx",
+                },
+                {
+                    "announce_date": "2022-01-05",
+                    "effective_date": "2022-01-05",
+                    "exchange": "HOSE",
+                    "ticker": "BADOCR99",
+                    "list_type": "full_list",
+                    "reason_code": "other",
+                    "reason_text": "Bad OCR",
+                    "source_url": "https://staticfile.hsx.vn/q1.pdf",
+                    "fetched_at": "2026-12-12T00:00:00Z",
+                    "parse_method": "ocr",
+                },
+            ]
+        ),
+        dirty_lists_csv,
+    )
+
+    universe = load_hose_universe(
+        include_live=False,
+        margin_lists_csv=dirty_lists_csv,
+    )
+
+    # Historical/delisted HOSE tickers & ETFs/IFCs must ALL be present offline
+    must_have = {
+        "FTM",
+        "GTN",
+        "FLC",
+        "ROS",
+        "AMD",
+        "GAB",
+        "HAI",
+        "HOT",
+        "RIC",
+        "SII",
+        "VIS",
+        "RDP",
+        "BCG",
+        "TCD",
+        "VAF",
+        "VNE",
+        "FUCVREIT",
+        "FUCTVGF3",
+        "FUEVN50G",
+        "FUEPHVNS",
+        "HNXHIST",
+    }
+    assert must_have.issubset(universe), f"Missing historical tickers: {sorted(must_have - universe)}"
+    # Polluted HOSE rows from margin_ineligible_lists.csv must NOT leak into the universe
+    assert "BADOCR99" not in universe
+    # Genuine OCR misreads must NOT be in the universe
+    assert "0GC" not in universe
+    assert "H0T" not in universe
+
+
+def test_seed_ocr_replaces_existing_hose_rows_and_leaves_hnx_untouched(tmp_path: Path) -> None:
+    """Re-running --seed-ocr REPLACES bad commit-9908007 HOSE rows (never appends) while leaving HNX untouched."""
+    margin_payload = json.loads(MARGIN_TRADE_JSON.read_text(encoding="utf-8"))
+    csv_path = tmp_path / "margin_ineligible_lists.csv"
+    audit_path = tmp_path / "margin_lists_audit.json"
+    cov_csv = tmp_path / "coverage.csv"
+
+    # Pre-populate CSV with HNX rows + stale/bad HOSE rows (like commit 9908007)
+    initial_rows = pd.DataFrame(
+        [
+            {
+                "announce_date": "2026-10-08",
+                "effective_date": "2026-10-09",
+                "exchange": "HNX",
+                "ticker": "HBS",
+                "list_type": "full_list",
+                "reason_code": "restriction",
+                "reason_text": "Chứng khoán thuộc diện bị hạn chế giao dịch",
+                "source_url": "https://owa.hnx.vn/q4.xlsx",
+                "fetched_at": "2026-12-12T04:26:30Z",
+                "parse_method": "xlsx",
+            },
+            {
+                "announce_date": "2022-01-05",
+                "effective_date": "2022-01-05",
+                "exchange": "HOSE",
+                "ticker": "STALEBAD",
+                "list_type": "full_list",
+                "reason_code": "warning",
+                "reason_text": "Bad commit 9908007 row",
+                "source_url": "https://staticfile.hsx.vn/old.pdf",
+                "fetched_at": "2026-12-12T04:46:55Z",
+                "parse_method": "ocr",
+            },
+            {
+                "announce_date": "2022-04-05",
+                "effective_date": "2022-04-05",
+                "exchange": "HOSE",
+                "ticker": "VNX",
+                "list_type": "addition",
+                "reason_code": "other",
+                "reason_text": "Misclassified addition from commit 9908007",
+                "source_url": "https://staticfile.hsx.vn/old_q2.pdf",
+                "fetched_at": "2026-12-12T04:46:55Z",
+                "parse_method": "ocr",
+            },
+        ]
+    )
+    save_lists(initial_rows, csv_path)
+    hnx_before = load_lists(csv_path)
+    hnx_before = hnx_before.loc[hnx_before["exchange"] == "HNX"].reset_index(drop=True)
+
+    tickers_22 = [f"TK{i:02d}" for i in range(1, 23)]
+    cov_csv.write_text(
+        "\n".join(
+            [
+                "exchange,quarter,found,list_type,n_tickers,format,source_url,unmatched_tickers",
+                "HOSE,2022Q1,True,full_list,22,pdf_text,https://staticfile.hsx.vn/q1.pdf,",
+                "HOSE,2022Q2,True,full_list,22,pdf_scan,https://staticfile.hsx.vn/q2.pdf,",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    notices_payload = {
+        "data": {
+            "list": [
+                {
+                    "id": 1620365,
+                    "title": "HOSE: Thông báo danh sách chứng khoán không đủ điều kiện giao dịch ký quỹ quý 2/2022",
+                    "publishFrom": 1649116800,
+                    "postedDate": 1649116800,
+                },
+                {
+                    "id": 1623820,
+                    "title": "HOSE: Thông báo danh sách chứng khoán không đủ điều kiện giao dịch ký quỹ quý 1/2022",
+                    "publishFrom": 1641340800,
+                    "postedDate": 1641340800,
+                },
+            ],
+            "paging": {"pageIndex": 1, "pageSize": 50, "totalCount": 2, "totalPages": 1},
+        }
+    }
+    ocr_lines = "\n".join(
+        f"ROW|{i}|{tk}|Chứng khoán thuộc diện cảnh báo" for i, tk in enumerate(tickers_22, 1)
+    )
+
+    class MockSession:
+        def __init__(self) -> None:
+            self.headers: dict[str, str] = {}
+
+        def get(self, url: str, params: dict[str, Any] | None = None, **kwargs: Any) -> MagicMock:
+            if url == HSX_MARGIN_TRADE_URL:
+                return _mock_response(200, json_data=margin_payload)
+            if url == HSX_NEWS_CATE_URL:
+                return _mock_response(200, json_data=notices_payload)
+            if url == HSX_MEDIA_URL_TEMPLATE.format(news_id=1623820):
+                return _mock_response(
+                    200,
+                    json_data={"data": {"list": [{"fileType": ".pdf", "filePath": "~/Uploads/q1.pdf"}]}},
+                )
+            if url == HSX_MEDIA_URL_TEMPLATE.format(news_id=1620365):
+                return _mock_response(
+                    200,
+                    json_data={"data": {"list": [{"fileType": ".pdf", "filePath": "~/Uploads/q2.pdf"}]}},
+                )
+            if url.endswith(".pdf"):
+                return _mock_response(200, content=b"%PDF-1.4 dummy")
+            raise AssertionError(f"Unexpected GET URL: {url}")
+
+    run_seed_ocr(
+        since=date(2022, 1, 1),
+        until=date(2022, 6, 30),
+        output_path=csv_path,
+        audit_path=audit_path,
+        bronze_dir=tmp_path / "bronze",
+        coverage_csv=cov_csv,
+        session=MockSession(),
+        universe=set(tickers_22),
+        ocr_fn=lambda _: (ocr_lines, "ocr"),
+        sleep=lambda _: None,
+    )
+
+    out_df = load_lists(csv_path)
+    hnx_after = out_df.loc[out_df["exchange"] == "HNX"].reset_index(drop=True)
+    pd.testing.assert_frame_equal(hnx_before, hnx_after)
+
+    hose_after = out_df.loc[out_df["exchange"] == "HOSE"]
+    assert "STALEBAD" not in set(hose_after["ticker"])
+    assert "VNX" not in set(hose_after["ticker"])
+    assert len(hose_after) == 44  # 22 for 2022Q1 + 22 for 2022Q2 (replaced, not appended)
+    assert (hose_after["list_type"] == "full_list").all()
+
+
+def test_evaluate_seed_acceptance_checks_quarter_tolerance_and_live_reconciliation(
+    tmp_path: Path,
+) -> None:
+    """Acceptance check enforces +-2 per quarter (<=2 misses allowed) and live snapshot +-3."""
+    from ingestion.margin_lists.hose import evaluate_seed_acceptance
+
+    cov_csv = tmp_path / "coverage.csv"
+    quarters = [
+        ("2022Q1", 66),
+        ("2022Q2", 66),
+        ("2022Q3", 55),
+        ("2022Q4", 62),
+        ("2023Q1", 65),
+        ("2023Q2", 74),
+    ]
+    cov_csv.write_text(
+        "exchange,quarter,found,list_type,n_tickers,format,source_url,unmatched_tickers\n"
+        + "\n".join(
+            f"HOSE,{q},True,full_list,{n},pdf_scan,https://staticfile.hsx.vn/{q}.pdf,"
+            for q, n in quarters
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # 1. Commit 9908007-like bad audit MUST fail
+    bad_audit = {
+        "rows_per_quarter": {"2022Q1": 39},
+        "live_snapshot_count": 73,
+        "history_as_of_count": 212,
+    }
+    bad_res = evaluate_seed_acceptance(bad_audit, coverage_csv=cov_csv)
+    assert bad_res["passed"] is False
+    assert bad_res["missed_quarters_count"] == 6
+    assert bad_res["live_ok"] is False
+    assert bad_res["live_diff"] == 139
+
+    # 2. Good audit: 4 within +-2, 2 miss by 3 (<=2 misses allowed), live diff 2 (<=3) -> PASS
+    good_audit = {
+        "rows_per_quarter": {
+            "2022Q1": 66,
+            "2022Q2": 64,  # -2 OK
+            "2022Q3": 57,  # +2 OK
+            "2022Q4": 62,
+            "2023Q1": 62,  # -3 miss #1
+            "2023Q2": 71,  # -3 miss #2
+        },
+        "live_snapshot_count": 73,
+        "history_as_of_count": 75,
+    }
+    good_res = evaluate_seed_acceptance(good_audit, coverage_csv=cov_csv)
+    assert good_res["passed"] is True
+    assert good_res["missed_quarters_count"] == 2
+    assert good_res["live_ok"] is True
+
+    # 3. >2 quarters miss +-2 -> FAIL even if live matches
+    too_many_misses = {
+        "rows_per_quarter": {
+            "2022Q1": 60,  # miss #1
+            "2022Q2": 60,  # miss #2
+            "2022Q3": 50,  # miss #3
+            "2022Q4": 62,
+            "2023Q1": 65,
+            "2023Q2": 74,
+        },
+        "live_snapshot_count": 73,
+        "history_as_of_count": 73,
+    }
+    miss_res = evaluate_seed_acceptance(too_many_misses, coverage_csv=cov_csv)
+    assert miss_res["passed"] is False
+    assert miss_res["missed_quarters_count"] == 3
+    assert miss_res["live_ok"] is True
+
+    # 4. All quarters match, but live diff > 3 -> FAIL
+    bad_live = {
+        "rows_per_quarter": dict(quarters),
+        "live_snapshot_count": 73,
+        "history_as_of_count": 80,
+    }
+    live_res = evaluate_seed_acceptance(bad_live, coverage_csv=cov_csv)
+    assert live_res["passed"] is False
+    assert live_res["missed_quarters_count"] == 0
+    assert live_res["live_ok"] is False
+    assert live_res["live_diff"] == 7
+
+
+def test_seed_hose_workflow_enforces_acceptance_gate_before_commit() -> None:
+    """seed_hose_margin_lists.yml parses cleanly and enforces evaluate_seed_acceptance before committing."""
+    import yaml
+
+    wf_path = REPO_ROOT / ".github" / "workflows" / "seed_hose_margin_lists.yml"
+    wf = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+    steps = wf["jobs"]["seed-hose-ocr"]["steps"]
+
+    gate_idx = None
+    commit_idx = None
+    for idx, step in enumerate(steps):
+        run_block = str(step.get("run") or "")
+        if "evaluate_seed_acceptance" in run_block and "assert acc['passed']" in run_block:
+            gate_idx = idx
+        if "git commit" in run_block:
+            commit_idx = idx
+
+    assert gate_idx is not None, "Missing acceptance gate step in seed_hose_margin_lists.yml"
+    assert commit_idx is not None, "Missing commit step in seed_hose_margin_lists.yml"
+    assert gate_idx < commit_idx, "Acceptance gate must run strictly before git commit"
+
+
+
+

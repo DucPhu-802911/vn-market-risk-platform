@@ -23,11 +23,13 @@ CLI:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 import io
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import sys
@@ -36,6 +38,7 @@ from typing import Any, Callable
 import unicodedata
 from urllib.parse import quote, urlsplit, urlunsplit
 
+import numpy as np
 import pandas as pd
 import requests
 
@@ -65,6 +68,10 @@ HSX_MARGIN_TRADE_URL = "https://api.hsx.vn/l/api/v1/1/securities/margin-trade"
 HSX_STOCKS_URL = "https://api.hsx.vn/l/api/v1/1/securities/stock"
 HSX_ETFS_URL = "https://api.hsx.vn/l/api/v1/1/securities/etf"
 SSI_IBOARD_BASE = "https://iboard-query.ssi.com.vn/stock/exchange"
+VNDIRECT_STOCKS_HISTORY_URL = (
+    "https://api-finfo.vndirect.com.vn/v4/stocks"
+    "?q=type:STOCK,IFC,ETF~floor:HOSE,HNX,UPCOM&size=5000"
+)
 HSX_MARGIN_ALIAS = "tin-tuc/giao-dich-ky-quy"
 
 DEFAULT_BRONZE_DIR = _REPO_ROOT / "data" / "bronze_margin_lists" / "hose"
@@ -74,6 +81,9 @@ DEFAULT_UNIVERSE_CSV = _REPO_ROOT / "docs" / "phase0" / "full_market_universe.cs
 DEFAULT_SAMPLES_CSV = _REPO_ROOT / "docs" / "phase0" / "margin_lists_samples.csv"
 DEFAULT_DELISTED_CSV = _REPO_ROOT / "data" / "delisted_ohlcv.csv.gz"
 DEFAULT_UNIVERSE_HISTORY_CSV = _REPO_ROOT / "data" / "full_market" / "universe_history.csv"
+DEFAULT_DISCLOSURE_EVENTS_CSV = _REPO_ROOT / "data" / "disclosure_events.csv"
+DEFAULT_STATUS_SNAPSHOTS_DIR = _REPO_ROOT / "data" / "status_snapshots"
+DEFAULT_SYMBOLS_HISTORY_CSV = _REPO_ROOT / "data" / "reference" / "hose_symbols_history.csv"
 
 ICT = timezone(timedelta(hours=7))
 
@@ -92,9 +102,9 @@ DEFAULT_SSI_HEADERS: dict[str, str] = {
     "Referer": "https://iboard.ssi.com.vn/",
 }
 
-# Real HOSE tickers that also appear inside boilerplate headers/company names/reasons
-# (e.g. "(NAV)", "TP.HCM", "VND"); only accept them when clearly in the ticker column.
-_AMBIGUOUS_TICKERS = frozenset({"NAV", "HCM", "VND"})
+# Real Vietnamese tickers that also appear inside boilerplate headers/company names/footers
+# (e.g. "(NAV)", "TP.HCM", "VND", "VNX (để b/c)"); only accept them in the ticker column.
+_AMBIGUOUS_TICKERS = frozenset({"NAV", "HCM", "VND", "VNX"})
 
 # Non-ticker uppercase tokens / Vietnamese boilerplate commonly seen on HOSE PDFs
 _BOILERPLATE_TOKENS = frozenset(
@@ -383,6 +393,7 @@ def _scrub_ocr_text(text: str, universe_upper: set[str]) -> str:
     s = re.sub(r"\b\d+[ \t]*/[ \t]*Q[ĐD]-UBCK(?:NN)?\b", " ", s, flags=re.IGNORECASE)
     s = re.sub(r"\bHOSE[_ \t]+BM[-. \t0-9A-Za-z/]+\b", " ", s, flags=re.IGNORECASE)
     s = re.sub(r"\bTrang[ \t]*\d+[ \t]*/[ \t]*\d+\b", " ", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bVNX[ \t]*\([^)]*\)", " ", s, flags=re.IGNORECASE)
     return s
 
 
@@ -403,14 +414,17 @@ def parse_ocr_rows(
     accepted_order: list[str] = []
     accepted_set: set[str] = set()
     accepted_line_idx: dict[str, int] = {}
+    structured_reasons: dict[str, str] = {}
     rejected_order: list[str] = []
     rejected_set: set[str] = set()
 
-    def _accept(tok: str, line_i: int) -> None:
+    def _accept(tok: str, line_i: int, reason_override: str | None = None) -> None:
         if tok in universe_upper and tok not in accepted_set:
             accepted_set.add(tok)
             accepted_order.append(tok)
             accepted_line_idx[tok] = line_i
+            if reason_override is not None:
+                structured_reasons[tok] = reason_override
 
     def _reject(tok: str) -> None:
         t = tok.upper()
@@ -418,7 +432,11 @@ def parse_ocr_rows(
             rejected_set.add(t)
             rejected_order.append(t)
 
-    # Row-anchored patterns:
+    # Structured cell-OCR line emitted by `_ocr_pdf_default`:
+    #   "ROW|<stt>|<ticker_cell>|<reason_cell>"
+    structured_row_re = re.compile(r"^ROW\|([^|]*)\|([^|]*)\|(.*)$")
+
+    # Row-anchored patterns (for unstructured full-page OCR / legacy fixtures):
     # 1) Start-of-line STT + token (tolerating OCR'd vertical table grid lines '|'):
     #    "1. AAN ...", "| 1. | NAV | ...", "2. 0GC ...", "t2 FTM ...", "13. FUCTVGF3 ..."
     row_start_re = re.compile(
@@ -434,7 +452,21 @@ def parse_ocr_rows(
     # 4) General uppercase alphanumeric tokens on a table line
     upper_tok_re = re.compile(r"\b([A-Z0-9]{3,8})\b")
 
+    _header_cell_tokens = frozenset({"STT", "MACK", "MCK", "MA", "MACHUNGKHOAN"})
+
     for idx, line in enumerate(lines):
+        m_struct = structured_row_re.match(line)
+        if m_struct:
+            raw_tk = re.sub(r"[^A-Z0-9]", "", m_struct.group(2).upper())
+            rsn_cell = _clean_text(m_struct.group(3))[:400]
+            if not raw_tk or raw_tk in _header_cell_tokens:
+                continue
+            if raw_tk in universe_upper:
+                _accept(raw_tk, idx, reason_override=rsn_cell)
+            else:
+                _reject(raw_tk)
+            continue
+
         if _BOILERPLATE_LINE_RE.search(line):
             continue
 
@@ -488,16 +520,19 @@ def parse_ocr_rows(
     ordered_idx = sorted(accepted_line_idx.values())
     rows_out: list[tuple[str, str]] = []
     for tk in accepted_order:
-        start_i = accepted_line_idx[tk]
-        # Bound reason slice to at most 4 lines or before next accepted ticker's line
-        next_indices = [i for i in ordered_idx if i > start_i]
-        end_i = min(start_i + 4, next_indices[0] if next_indices else len(lines))
-        chunk = " ".join(lines[start_i:end_i])
-        m_cue = reason_cue_re.search(chunk)
-        if m_cue:
-            rsn = _clean_text(chunk[m_cue.start() :])[:400]
+        if tk in structured_reasons:
+            rsn = structured_reasons[tk]
         else:
-            rsn = _clean_text(lines[start_i])[:400]
+            start_i = accepted_line_idx[tk]
+            # Bound reason slice to at most 4 lines or before next accepted ticker's line
+            next_indices = [i for i in ordered_idx if i > start_i]
+            end_i = min(start_i + 4, next_indices[0] if next_indices else len(lines))
+            chunk = " ".join(lines[start_i:end_i])
+            m_cue = reason_cue_re.search(chunk)
+            if m_cue:
+                rsn = _clean_text(chunk[m_cue.start() :])[:400]
+            else:
+                rsn = _clean_text(lines[start_i])[:400]
         rows_out.append((tk, rsn or "Không đủ điều kiện giao dịch ký quỹ"))
 
     return rows_out, rejected_order
@@ -694,11 +729,228 @@ def parse_adhoc_notice_title(title: str) -> list[tuple[str, str]]:
     return results
 
 
-def _ocr_pdf_default(pdf_path: Path) -> tuple[str, str]:
-    """Extract text from a HOSE PDF using Tesseract OCR (vie+eng) or embedded PDF text.
+def _cluster_1d(indices: np.ndarray, gap: int = 10) -> list[tuple[int, int]]:
+    """Group sorted 1-D pixel indices separated by at most `gap` pixels into `(start, end)` spans."""
+    if len(indices) == 0:
+        return []
+    clusters: list[list[int]] = [[int(indices[0])]]
+    for x in indices[1:]:
+        xi = int(x)
+        if xi - clusters[-1][-1] <= gap:
+            clusters[-1].append(xi)
+        else:
+            clusters.append([xi])
+    return [(c[0], c[-1]) for c in clusters]
 
-    Returns `(text, parse_method)` where `parse_method` is `'ocr'` or `'pdf_text'`.
-    Lazily imports `pytesseract` / `pdf2image` so core runtime and tests stay lightweight.
+
+def _morph_dilate_h(bin_arr: np.ndarray, k: int = 4) -> np.ndarray:
+    """Binary horizontal dilation by `k` pixels (pure numpy, zero OpenCV dependency)."""
+    out = bin_arr.copy()
+    for s in range(1, k + 1):
+        out[:, s:] |= bin_arr[:, :-s]
+        out[:, :-s] |= bin_arr[:, s:]
+    return out
+
+
+def _morph_dilate_v(bin_arr: np.ndarray, k: int = 3) -> np.ndarray:
+    """Binary vertical dilation by `k` pixels (pure numpy, zero OpenCV dependency)."""
+    out = bin_arr.copy()
+    for s in range(1, k + 1):
+        out[s:, :] |= bin_arr[:-s, :]
+        out[:-s, :] |= bin_arr[s:, :]
+    return out
+
+
+def _deskew_red_channel(red_img: Any) -> tuple[Any, float]:
+    """Straighten slight scan tilt ([-2.5, +2.5] deg) by maximizing horizontal grid-line sharpness."""
+    from PIL import Image, ImageFilter
+
+    w, h = red_img.size
+    if w <= 0 or h <= 0:
+        return red_img, 0.0
+    thick = red_img.filter(ImageFilter.MinFilter(3))
+    small_w = min(600, w)
+    small_h = max(1, int(round(h * small_w / float(w))))
+    small = thick.resize((small_w, small_h), Image.BILINEAR)
+    arr = (np.asarray(small) < 210).astype(np.uint8)
+
+    best_angle = 0.0
+    best_score = -1.0
+    for angle in np.linspace(-2.5, 2.5, 26):
+        rot = Image.fromarray(arr * 255).rotate(float(angle), resample=Image.NEAREST, fillcolor=0)
+        row_frac = (np.asarray(rot) > 0).mean(axis=1)
+        score = float((row_frac ** 4).sum())
+        if score > best_score:
+            best_score = score
+            best_angle = float(angle)
+
+    for angle in np.linspace(best_angle - 0.25, best_angle + 0.25, 11):
+        rot = Image.fromarray(arr * 255).rotate(float(angle), resample=Image.NEAREST, fillcolor=0)
+        row_frac = (np.asarray(rot) > 0).mean(axis=1)
+        score = float((row_frac ** 4).sum())
+        if score > best_score:
+            best_score = score
+            best_angle = float(angle)
+
+    if abs(best_angle) < 0.03:
+        return red_img, 0.0
+    return red_img.rotate(best_angle, resample=Image.BICUBIC, fillcolor=255), best_angle
+
+
+def _select_5_vertical_borders(
+    v_all: list[tuple[int, int]],
+    bv_band: np.ndarray,
+    width: int,
+) -> list[tuple[int, int]]:
+    """Select the 5 strongest vertical table borders sorted left-to-right."""
+    if len(v_all) <= 5:
+        return v_all
+    scored: list[tuple[float, float, tuple[int, int]]] = []
+    for a, b in v_all:
+        cov = float(bv_band[:, a : b + 1].max(axis=1).mean())
+        cx = (a + b) / (2.0 * max(width, 1))
+        scored.append((cov, cx, (a, b)))
+    scored.sort(key=lambda t: t[0], reverse=True)
+    top5 = sorted(scored[:5], key=lambda t: t[1])
+    return [t[2] for t in top5]
+
+
+def detect_hose_table_grid(
+    red_img: Any,
+) -> tuple[Any, list[tuple[int, int]], list[tuple[int, int]]]:
+    """Detect the 4-column bordered HOSE table (`STT | Mã CK | Tên | Lý do`) on a red-channel scan.
+
+    Returns `(deskewed_red_img, row_y_ranges, col_x_bounds)` where `col_x_bounds` has 5 vertical
+    border spans `(x0..x4)` when a valid 4-column table grid is detected, or empty lists otherwise.
+    """
+    deskewed, _angle = _deskew_red_channel(red_img)
+    bin_arr = np.asarray(deskewed) < 215
+    h, w = bin_arr.shape
+    if h < 100 or w < 100:
+        return deskewed, [], []
+
+    # Ignore dark page-edge scan artifacts at the outer 5% margins
+    x_lo, x_hi = int(0.05 * w), int(0.95 * w)
+    kv = max(3, int(round(h * 0.0018)))
+    kh = max(4, int(round(w * 0.003)))
+    bh = _morph_dilate_v(bin_arr, k=kv)
+    bv = _morph_dilate_h(bin_arr, k=kh)
+
+    h_gap = max(10, int(round(h * 0.005)))
+    v_gap = max(12, int(round(w * 0.009)))
+    max_rule_thickness = max(20, int(round(h * 0.012)))
+    h_init = [
+        span
+        for span in _cluster_1d(np.where(bh[:, x_lo:x_hi].mean(axis=1) >= 0.60)[0], gap=h_gap)
+        if (span[1] - span[0]) <= max_rule_thickness
+    ]
+    if len(h_init) < 2:
+        return deskewed, [], []
+
+    # Identify vertical table extent by requiring >=4 vertical column borders between h-lines
+    # (this automatically excludes standalone bottom footer rules).
+    min_row_h = max(35, int(round(h * 0.025)))
+    y_top: int | None = None
+    y_bot: int | None = None
+    for i in range(len(h_init) - 1):
+        y1, y2 = h_init[i][1] + 1, h_init[i + 1][0] - 1
+        if y2 - y1 < min_row_h:
+            continue
+        vl = _cluster_1d(
+            np.where(bv[y1:y2, x_lo:x_hi].mean(axis=0) >= 0.60)[0] + x_lo,
+            gap=v_gap,
+        )
+        if len(vl) >= 4:
+            if y_top is None:
+                y_top = h_init[i][0]
+            y_bot = h_init[i + 1][1]
+
+    if y_top is None or y_bot is None:
+        return deskewed, [], []
+
+    bv_band = bv[y_top:y_bot, :]
+    v_all = _cluster_1d(
+        np.where(bv_band[:, x_lo:x_hi].mean(axis=0) >= 0.55)[0] + x_lo,
+        gap=v_gap,
+    )
+    if len(v_all) < 5:
+        v_all = _cluster_1d(
+            np.where(bv_band[:, x_lo:x_hi].mean(axis=0) >= 0.40)[0] + x_lo,
+            gap=v_gap,
+        )
+    v_all = _select_5_vertical_borders(v_all, bv_band, w)
+    if len(v_all) != 5:
+        return deskewed, [], v_all
+
+    # 2-zone horizontal row-border invariant: a true table rule is solid dark in BOTH
+    # [x0, x2] (STT + Mã CK, where text never fills >65% horizontally) AND [x2, x4] (Tên + Lý do).
+    x0, x2, x4 = v_all[0][0], v_all[2][1], v_all[4][1]
+    bh_wide = _morph_dilate_v(bin_arr, k=kv + 1)
+    mask = (bh_wide[:, x0:x2].mean(axis=1) >= 0.65) & (bh_wide[:, x2:x4].mean(axis=1) >= 0.65)
+    mask[: max(0, y_top - 15)] = False
+    mask[min(h, y_bot + 15) :] = False
+    h_rows = [
+        span
+        for span in _cluster_1d(np.where(mask)[0], gap=h_gap)
+        if (span[1] - span[0]) <= max_rule_thickness
+    ]
+
+    row_ranges: list[tuple[int, int]] = []
+    for i in range(len(h_rows) - 1):
+        y1, y2 = h_rows[i][1] + 1, h_rows[i + 1][0] - 1
+        if y2 - y1 >= min_row_h:
+            row_ranges.append((y1, y2))
+
+    return deskewed, row_ranges, v_all
+
+
+def _tight_crop_cell(gray_img: Any, *, pad: int = 24, ink_thresh: int = 200) -> Any | None:
+    """Tight-crop around dark ink inside a cell and add a clean white border for Tesseract LSTM."""
+    from PIL import ImageOps
+
+    arr = np.asarray(gray_img)
+    ys, xs = np.where(arr < ink_thresh)
+    if len(xs) < 12:
+        return None
+    y0, y1 = int(ys.min()), int(ys.max()) + 1
+    x0, x1 = int(xs.min()), int(xs.max()) + 1
+    cropped = gray_img.crop((x0, y0, x1, y1))
+    return ImageOps.expand(cropped, border=pad, fill=255)
+
+
+def _ocr_ticker_cell(pytesseract: Any, cell_img: Any) -> str:
+    """OCR a single cropped `Mã CK` cell with `eng`, `--psm 6`, and `A-Z0-9` whitelist."""
+    whitelist = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    base_cfg = f"--oem 3 --psm 6 -c tessedit_char_whitelist={whitelist}"
+    raw = pytesseract.image_to_string(cell_img, lang="eng", config=base_cfg)
+    tok = re.sub(r"[^A-Z0-9]", "", str(raw or "").upper())
+    if len(tok) >= 3:
+        return tok
+    # Fallback PSMs ONLY when --psm 6 produced empty or <3 chars on an isolated short code
+    for psm in (7, 8):
+        alt_cfg = f"--oem 3 --psm {psm} -c tessedit_char_whitelist={whitelist}"
+        alt_raw = pytesseract.image_to_string(cell_img, lang="eng", config=alt_cfg)
+        alt_tok = re.sub(r"[^A-Z0-9]", "", str(alt_raw or "").upper())
+        if len(alt_tok) >= 3:
+            return alt_tok
+    return tok
+
+
+def _ocr_pdf_default(
+    pdf_path: Path,
+    *,
+    raw_pages_dir: Path | None = None,
+    cache_stem: str | None = None,
+    max_workers: int = 1,
+) -> tuple[str, str]:
+    """Extract structured table rows from a scanned HOSE PDF at 300 DPI using Tesseract OCR.
+
+    Primary path: deskewed Red channel -> 4-column table grid detection -> per-cell OCR
+    (`lang='eng'`, `--psm 6`, `A-Z0-9` whitelist for `Mã CK`; `lang='vie+eng'`, `--psm 6`
+    for `Lý do`), joining wrapped 2-line ETF/fund tickers cleanly and ignoring footers/stamps.
+    Falls back to full-page OCR if a page has no detectable 4-column table grid.
+    When `raw_pages_dir` is provided, writes raw per-page OCR text files (`*_page_01.ocr.txt`, ...)
+    into the bronze cache for audit.
     """
     embedded_text = ""
     try:
@@ -711,7 +963,7 @@ def _ocr_pdf_default(pdf_path: Path) -> tuple[str, str]:
 
     try:
         import pytesseract
-        from PIL import Image
+        from PIL import Image, ImageOps
     except ImportError:
         if len(embedded_text) >= 200:
             return embedded_text, "pdf_text"
@@ -744,19 +996,153 @@ def _ocr_pdf_default(pdf_path: Path) -> tuple[str, str]:
             return embedded_text, "pdf_text"
         return "", "ocr"
 
+    if raw_pages_dir is not None:
+        raw_pages_dir = Path(raw_pages_dir)
+        raw_pages_dir.mkdir(parents=True, exist_ok=True)
+    stem = cache_stem or pdf_path.stem
+
+    workers = max(int(max_workers), 1)
+    if workers > 1:
+        os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+
     page_texts: list[str] = []
-    for img in images:
+    row_seq = 0
+
+    for page_idx, img in enumerate(images):
         # Taking the Red channel suppresses red official HOSE ink stamps while keeping black text dark.
         rgb = img.convert("RGB")
         red_channel = rgb.split()[0]
-        full_txt = pytesseract.image_to_string(
-            red_channel,
-            lang="vie+eng",
-            config="--oem 3 --psm 6",
-        )
-        page_texts.append(full_txt)
+        deskewed, row_ranges, col_bounds = detect_hose_table_grid(red_channel)
+
+        if len(col_bounds) == 5 and row_ranges:
+            w, h = deskewed.size
+            pad_x = max(5, int(round(w * 0.004)))
+            pad_y = max(3, int(round(h * 0.002)))
+
+            stt_x1, stt_x2 = col_bounds[0][1] + pad_x, col_bounds[1][0] - pad_x
+            tk_x1, tk_x2 = col_bounds[1][1] + pad_x, col_bounds[2][0] - pad_x
+            rsn_x1, rsn_x2 = col_bounds[3][1] + pad_x, col_bounds[4][0] - pad_x
+
+            # On page 1, check row 0's STT cell to skip the header row ("STT | Mã CK | ...")
+            data_rows = list(row_ranges)
+            if page_idx == 0 and data_rows and stt_x2 > stt_x1:
+                hy1, hy2 = data_rows[0]
+                if hy2 - pad_y > hy1 + pad_y:
+                    stt_crop = deskewed.crop((stt_x1, hy1 + pad_y, stt_x2, hy2 - pad_y))
+                    stt_clean = _tight_crop_cell(stt_crop, pad=16) or ImageOps.expand(stt_crop, border=16, fill=255)
+                    stt_txt = pytesseract.image_to_string(
+                        stt_clean,
+                        lang="eng",
+                        config="--oem 3 --psm 7 -c tessedit_char_whitelist=0123456789.",
+                    )
+                    if not any(ch.isdigit() for ch in str(stt_txt or "")):
+                        data_rows = data_rows[1:]
+
+            # Prepare cropped (ticker_img, reason_img) pairs in row order
+            row_crops: list[tuple[Any, Any | None]] = []
+            for y1, y2 in data_rows:
+                cy1, cy2 = y1 + pad_y, y2 - pad_y
+                if cy2 <= cy1 or tk_x2 <= tk_x1:
+                    continue
+                tk_crop = deskewed.crop((tk_x1, cy1, tk_x2, cy2))
+                tk_clean = _tight_crop_cell(tk_crop, pad=24)
+                if tk_clean is None:
+                    continue
+                rsn_clean = None
+                if rsn_x2 > rsn_x1:
+                    rsn_crop = deskewed.crop((rsn_x1, cy1, rsn_x2, cy2))
+                    rsn_clean = _tight_crop_cell(rsn_crop, pad=16)
+                row_crops.append((tk_clean, rsn_clean))
+
+            def _ocr_one_row(pair: tuple[Any, Any | None]) -> tuple[str, str]:
+                tk_img, rsn_img = pair
+                tk_val = _ocr_ticker_cell(pytesseract, tk_img)
+                if rsn_img is not None:
+                    rsn_raw = pytesseract.image_to_string(
+                        rsn_img,
+                        lang="vie+eng",
+                        config="--oem 3 --psm 6",
+                    )
+                    rsn_val = _clean_text(rsn_raw).replace("|", " ")
+                else:
+                    rsn_val = ""
+                return tk_val, rsn_val
+
+            if workers > 1 and len(row_crops) > 1:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    ocr_pairs = list(pool.map(_ocr_one_row, row_crops))
+            else:
+                ocr_pairs = [_ocr_one_row(pair) for pair in row_crops]
+
+            page_lines: list[str] = []
+            for tk_val, rsn_val in ocr_pairs:
+                row_seq += 1
+                page_lines.append(f"ROW|{row_seq}|{tk_val}|{rsn_val}")
+            page_txt = "\n".join(page_lines)
+        else:
+            page_txt = pytesseract.image_to_string(
+                deskewed,
+                lang="vie+eng",
+                config="--oem 3 --psm 6",
+            )
+
+        page_texts.append(page_txt)
+        if raw_pages_dir is not None:
+            page_cache = raw_pages_dir / f"{stem}_page_{page_idx + 1:02d}.ocr.txt"
+            page_cache.write_text(page_txt, encoding="utf-8")
 
     return "\n".join(page_texts), "ocr"
+
+
+def refresh_hose_symbols_history(
+    output_csv: Path | str = DEFAULT_SYMBOLS_HISTORY_CSV,
+    *,
+    session: Any = None,
+    sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> pd.DataFrame:
+    """Fetch free historical VN equity/ETF/IFC symbols (listed + delisted) and cache with `source_url`."""
+    client = HoseHttpClient(session=session, max_rps=1.0, sleep=sleep, monotonic=monotonic)
+    resp = client.get(VNDIRECT_STOCKS_HISTORY_URL)
+    if resp is None:
+        return pd.DataFrame(
+            columns=[
+                "ticker",
+                "exchange",
+                "security_type",
+                "status",
+                "listed_date",
+                "delisted_date",
+                "source_url",
+                "fetched_at",
+            ]
+        )
+    items = (resp.json() or {}).get("data") or []
+    fetched_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for it in items:
+        tk = _clean_text(it.get("code")).upper()
+        if not tk or not _TICKER_RE.fullmatch(tk) or tk in seen:
+            continue
+        seen.add(tk)
+        rows.append(
+            {
+                "ticker": tk,
+                "exchange": _clean_text(it.get("floor")).upper(),
+                "security_type": _clean_text(it.get("type")).upper(),
+                "status": _clean_text(it.get("status")).lower(),
+                "listed_date": _clean_text(it.get("listedDate"))[:10],
+                "delisted_date": _clean_text(it.get("delistedDate"))[:10],
+                "source_url": VNDIRECT_STOCKS_HISTORY_URL,
+                "fetched_at": fetched_at,
+            }
+        )
+    df = pd.DataFrame(rows).sort_values(["exchange", "ticker"]).reset_index(drop=True)
+    out_p = Path(output_csv)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(out_p, index=False)
+    return df
 
 
 def load_hose_universe(
@@ -764,62 +1150,86 @@ def load_hose_universe(
     session: Any = None,
     include_live: bool = True,
     extra_notice_titles: list[str] | None = None,
+    universe_csv: Path | str = DEFAULT_UNIVERSE_CSV,
+    universe_history_csv: Path | str = DEFAULT_UNIVERSE_HISTORY_CSV,
+    delisted_csv: Path | str = DEFAULT_DELISTED_CSV,
+    margin_lists_csv: Path | str = DEFAULT_LISTS_PATH,
+    samples_csv: Path | str = DEFAULT_SAMPLES_CSV,
+    disclosure_events_csv: Path | str = DEFAULT_DISCLOSURE_EVENTS_CSV,
+    status_snapshots_dir: Path | str = DEFAULT_STATUS_SNAPSHOTS_DIR,
+    symbols_history_csv: Path | str = DEFAULT_SYMBOLS_HISTORY_CSV,
     sleep: Callable[[float], None] = time.sleep,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> set[str]:
-    """Build the HOSE ticker universe (listed stocks, ETFs, funds, delisted/UPCoM transfers).
+    """Build the historical Vietnam equity/ETF/IFC ticker universe for honest OCR validation.
 
-    Combines committed repo CSVs with optional live official exchange/SSI directories so
-    historical 2022-2026 HOSE securities are validated honestly without fabricating symbols.
+    Unions all known historical ticker sources so delisted HOSE names and HOSE->UPCoM transfers
+    (e.g. FTM, GTN, FLC, ROS, BCG, FUCVREIT, FUCTVGF3) are never falsely quarantined:
+      - `docs/phase0/full_market_universe.csv` (HOSE + HNX)
+      - `data/full_market/universe_history.csv` (if present)
+      - `data/delisted_ohlcv.csv.gz` (all exchanges)
+      - HNX rows of `data/margin_ineligible_lists.csv` (excluding HOSE rows to avoid self-pollution)
+      - `docs/phase0/margin_lists_samples.csv` (Phase 0 verified samples)
+      - `data/disclosure_events.csv` (HOSE/HNX issuer disclosures)
+      - `data/status_snapshots/*.json` (HOSE/HNX trading-status snapshots)
+      - `data/reference/hose_symbols_history.csv` (cached VNDirect listed+delisted symbol history)
+      - `extra_notice_titles` (ad-hoc HOSE notice titles)
+      - Optional live HSX / SSI / VNDirect directories when `include_live=True`
     """
     universe: set[str] = set()
 
-    if DEFAULT_UNIVERSE_CSV.exists():
-        df_u = pd.read_csv(DEFAULT_UNIVERSE_CSV, dtype=str)
-        if "ticker" in df_u.columns and "exchange" in df_u.columns:
-            universe |= set(
-                df_u.loc[df_u["exchange"].str.upper() == "HOSE", "ticker"]
-                .dropna()
-                .str.strip()
-                .str.upper()
-            )
+    def _add_csv_tickers(path: Path | str, *, exchange_filter: str | None = None) -> None:
+        p = Path(path)
+        if not p.exists():
+            return
+        try:
+            header = pd.read_csv(p, nrows=0)
+            if "ticker" not in header.columns:
+                return
+            usecols = ["ticker", "exchange"] if (exchange_filter and "exchange" in header.columns) else ["ticker"]
+            df_t = pd.read_csv(p, dtype=str, usecols=usecols)
+            if exchange_filter and "exchange" in df_t.columns:
+                df_t = df_t.loc[df_t["exchange"].astype(str).str.strip().str.upper() == exchange_filter.upper()]
+            universe.update(df_t["ticker"].dropna().astype(str).str.strip().str.upper())
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Skipping universe source %s: %s", p, exc)
 
-    if DEFAULT_UNIVERSE_HISTORY_CSV.exists():
-        df_uh = pd.read_csv(DEFAULT_UNIVERSE_HISTORY_CSV, dtype=str)
-        if "ticker" in df_uh.columns:
-            if "exchange" in df_uh.columns:
-                universe |= set(
-                    df_uh.loc[df_uh["exchange"].str.upper() == "HOSE", "ticker"]
-                    .dropna()
-                    .str.strip()
-                    .str.upper()
-                )
-            else:
-                universe |= set(df_uh["ticker"].dropna().str.strip().str.upper())
+    # 1. Full market universe (HOSE + HNX) & universe_history
+    _add_csv_tickers(universe_csv)
+    _add_csv_tickers(universe_history_csv)
 
-    if DEFAULT_DELISTED_CSV.exists():
-        df_d = pd.read_csv(DEFAULT_DELISTED_CSV, dtype=str, usecols=["ticker", "exchange"])
-        universe |= set(
-            df_d.loc[df_d["exchange"].str.upper() == "HOSE", "ticker"]
-            .dropna()
-            .str.strip()
-            .str.upper()
-        )
+    # 2. Delisted OHLCV (all exchanges)
+    _add_csv_tickers(delisted_csv)
 
-    if DEFAULT_SAMPLES_CSV.exists():
-        df_s = pd.read_csv(DEFAULT_SAMPLES_CSV, dtype=str, usecols=["ticker", "exchange"])
-        universe |= set(
-            df_s.loc[df_s["exchange"].str.upper() == "HOSE", "ticker"]
-            .dropna()
-            .str.strip()
-            .str.upper()
-        )
+    # 3. HNX rows ONLY of margin_ineligible_lists.csv (never pull potentially stale HOSE rows)
+    _add_csv_tickers(margin_lists_csv, exchange_filter="HNX")
 
+    # 4. Phase 0 margin list samples & disclosure events
+    _add_csv_tickers(samples_csv)
+    _add_csv_tickers(disclosure_events_csv)
+
+    # 5. Status snapshots (JSON dict under "statuses")
+    snap_dir = Path(status_snapshots_dir)
+    if snap_dir.exists() and snap_dir.is_dir():
+        for snap_path in sorted(snap_dir.glob("*.json")):
+            try:
+                payload = json.loads(snap_path.read_text(encoding="utf-8"))
+                statuses = payload.get("statuses") if isinstance(payload, dict) else None
+                if isinstance(statuses, dict):
+                    universe.update(str(k).strip().upper() for k in statuses.keys() if str(k).strip())
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Skipping status snapshot %s: %s", snap_path, exc)
+
+    # 6. Cached historical symbol list (listed + delisted HOSE/HNX/UPCoM STOCK/IFC/ETF)
+    _add_csv_tickers(symbols_history_csv)
+
+    # 7. Ad-hoc HOSE notice titles
     if extra_notice_titles:
         for title in extra_notice_titles:
             for tk, _ in parse_adhoc_notice_title(title):
                 universe.add(tk)
 
+    # 8. Optional live exchange/brokerage symbol directories
     if include_live:
         client = HoseHttpClient(session=session, max_rps=1.0, sleep=sleep, monotonic=monotonic)
         for ep_url, page_size in ((HSX_STOCKS_URL, 200), (HSX_ETFS_URL, 200), (HSX_MARGIN_TRADE_URL, 200)):
@@ -856,7 +1266,109 @@ def load_hose_universe(
                 if tk and _TICKER_RE.fullmatch(tk):
                     universe.add(tk)
 
+        # If reference CSV is missing at runtime, fetch VNDirect historical symbol list live
+        if not Path(symbols_history_csv).exists():
+            resp = client.get(VNDIRECT_STOCKS_HISTORY_URL)
+            if resp is not None:
+                try:
+                    for it in (resp.json() or {}).get("data") or []:
+                        tk = _clean_text(it.get("code")).upper()
+                        if tk and _TICKER_RE.fullmatch(tk):
+                            universe.add(tk)
+                except Exception:  # noqa: BLE001
+                    pass
+
     return {t for t in universe if t and _TICKER_RE.fullmatch(t)}
+
+
+def evaluate_seed_acceptance(
+    hose_audit: dict[str, Any],
+    *,
+    coverage_csv: Path | str = DEFAULT_COVERAGE_PATH,
+    min_quarter: str = "2022Q1",
+    max_quarter: str = "2026Q4",
+    quarter_tol: int = 2,
+    max_missed_quarters: int = 2,
+    live_tol: int = 3,
+) -> dict[str, Any]:
+    """Evaluate HOSE OCR seed acceptance targets against Phase 0 coverage and live snapshot.
+
+    Targets:
+      - For each HOSE quarter in `min_quarter..max_quarter`, `abs(observed - expected) <= quarter_tol`
+        (default +-2); fails if more than `max_missed_quarters` (default 2) quarters miss.
+      - As-of-today history count equals `live_snapshot_count` within `+-live_tol` (default +-3).
+    """
+    counts_by_quarter = hose_audit.get("rows_per_quarter") or {}
+    cov_path = Path(coverage_csv)
+    failures: list[str] = []
+
+    checked = 0
+    within_tol = 0
+    missed_quarters: list[dict[str, Any]] = []
+
+    if not cov_path.exists():
+        failures.append(f"Coverage file not found: {cov_path}")
+    else:
+        cov = pd.read_csv(cov_path)
+        hose = cov.loc[
+            (cov["exchange"].astype(str).str.upper() == "HOSE")
+            & (cov["found"].astype(str).str.lower() == "true")
+        ].copy()
+        hose["n_tickers_num"] = pd.to_numeric(hose["n_tickers"], errors="coerce")
+        hose = hose.loc[hose["n_tickers_num"].notna()].copy()
+        hose["quarter"] = hose["quarter"].astype(str).str.strip()
+        hose = hose.loc[(hose["quarter"] >= min_quarter) & (hose["quarter"] <= max_quarter)]
+        hose = hose.sort_values("quarter")
+
+        checked = int(len(hose))
+        for _, row in hose.iterrows():
+            q = str(row["quarter"])
+            expected = int(row["n_tickers_num"])
+            observed = int(counts_by_quarter.get(q, 0))
+            diff = observed - expected
+            if abs(diff) <= quarter_tol:
+                within_tol += 1
+            else:
+                missed_quarters.append(
+                    {
+                        "quarter": q,
+                        "expected_n_tickers": expected,
+                        "observed_n_tickers": observed,
+                        "diff": diff,
+                    }
+                )
+
+        if len(missed_quarters) > max_missed_quarters:
+            failures.append(
+                f"{len(missed_quarters)}/{checked} HOSE quarters missed +-{quarter_tol} target "
+                f"(max allowed {max_missed_quarters})"
+            )
+
+    live_count = int(hose_audit.get("live_snapshot_count") or 0)
+    history_count = int(hose_audit.get("history_as_of_count") or 0)
+    live_diff = abs(history_count - live_count)
+    live_ok = (live_count == 0) or (live_diff <= live_tol)
+    if not live_ok:
+        failures.append(
+            f"As-of-today count {history_count} differs from live snapshot {live_count} "
+            f"by {live_diff} (max allowed +-{live_tol})"
+        )
+
+    return {
+        "passed": len(failures) == 0,
+        "checked_quarters": checked,
+        "within_tolerance_quarters": within_tol,
+        "missed_quarters": missed_quarters,
+        "missed_quarters_count": len(missed_quarters),
+        "max_missed_quarters": max_missed_quarters,
+        "quarter_tolerance": quarter_tol,
+        "live_snapshot_count": live_count,
+        "history_as_of_count": history_count,
+        "live_diff": live_diff,
+        "live_tolerance": live_tol,
+        "live_ok": live_ok,
+        "failures": failures,
+    }
 
 
 def verify_quarter_counts(
@@ -1196,7 +1708,12 @@ def fetch_hose_notices(
             elif use_cache and ocr_txt_cache.exists():
                 ocr_text = ocr_txt_cache.read_text(encoding="utf-8")
             else:
-                ocr_text, parse_method = _ocr_pdf_default(pdf_cache)
+                ocr_text, parse_method = _ocr_pdf_default(
+                    pdf_cache,
+                    raw_pages_dir=pdfs_dir,
+                    cache_stem=f"{quarter}_{notice.news_id}",
+                    max_workers=min(4, os.cpu_count() or 2),
+                )
                 ocr_txt_cache.write_text(ocr_text, encoding="utf-8")
         except Exception as exc:  # noqa: BLE001
             client._warn(f"OCR failed for {pdf_cache.name} ({pdf_url}): {exc}")
@@ -1414,6 +1931,10 @@ def run_seed_ocr(
     hose_audit["matches_live_snapshot"] = history_live == api_live
     hose_audit["live_only_tickers"] = sorted(api_live - history_live)
     hose_audit["history_only_tickers"] = sorted(history_live - api_live)
+    hose_audit["acceptance"] = evaluate_seed_acceptance(
+        hose_audit,
+        coverage_csv=coverage_csv,
+    )
 
     _write_hose_audit(audit_p, hose_audit)
     return hose_audit
@@ -1626,11 +2147,13 @@ def main(argv: list[str] | None = None) -> int:
         "output": str(args.output),
         "audit": str(args.audit),
         "live_snapshot_count": audit.get("live_snapshot_count"),
+        "history_as_of_count": audit.get("history_as_of_count"),
         "matches_live_snapshot": audit.get("matches_live_snapshot"),
         "total_rows": audit.get("total_rows", audit.get("total_hose_rows")),
         "full_list_quarters_count": audit.get("full_list_quarters_count"),
         "ocr_mismatch_count": len(audit.get("ocr_mismatch") or []),
         "quarantine_count": audit.get("quarantine_count", 0),
+        "acceptance_passed": (audit.get("acceptance") or {}).get("passed"),
         "warnings": len(audit.get("warnings") or []),
     }
     print(json.dumps(summary, ensure_ascii=False, indent=2))
