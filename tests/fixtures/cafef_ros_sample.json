@@ -1,0 +1,99 @@
+{
+  "Data": {
+    "TotalCount": 6,
+    "Data": [
+      {
+        "Symbol": "ROS",
+        "Ngay": "15/09/2022",
+        "GiaThamChieu": 2.51,
+        "GiaDieuChinh": 2.51,
+        "GiaDongCua": 2.51,
+        "ThayDoi": "0(0.00 %)",
+        "KhoiLuongKhopLenh": 0,
+        "GiaTriKhopLenh": 0.0,
+        "KLThoaThuan": 0,
+        "GtThoaThuan": 0.0,
+        "GiaMoCua": 0.0,
+        "GiaCaoNhat": 0.0,
+        "GiaThapNhat": 0.0
+      },
+      {
+        "Symbol": "ROS",
+        "Ngay": "12/08/2022",
+        "GiaThamChieu": 2.51,
+        "GiaDieuChinh": 2.51,
+        "GiaDongCua": 2.51,
+        "ThayDoi": "0(0.00 %)",
+        "KhoiLuongKhopLenh": 0,
+        "GiaTriKhopLenh": 0.0,
+        "KLThoaThuan": 0,
+        "GtThoaThuan": 0.0,
+        "GiaMoCua": 0.0,
+        "GiaCaoNhat": 0.0,
+        "GiaThapNhat": 0.0
+      },
+      {
+        "Symbol": "ROS",
+        "Ngay": "11/08/2022",
+        "GiaThamChieu": 2.69,
+        "GiaDieuChinh": 2.51,
+        "GiaDongCua": 2.51,
+        "ThayDoi": "-0.18(-6.69 %)",
+        "KhoiLuongKhopLenh": 8500000,
+        "GiaTriKhopLenh": 21.34,
+        "KLThoaThuan": 0,
+        "GtThoaThuan": 0.0,
+        "GiaMoCua": 2.51,
+        "GiaCaoNhat": 2.55,
+        "GiaThapNhat": 2.51
+      },
+      {
+        "Symbol": "ROS",
+        "Ngay": "10/08/2022",
+        "GiaThamChieu": 2.89,
+        "GiaDieuChinh": 2.69,
+        "GiaDongCua": 2.69,
+        "ThayDoi": "-0.20(-6.92 %)",
+        "KhoiLuongKhopLenh": 4200000,
+        "GiaTriKhopLenh": 11.30,
+        "KLThoaThuan": 0,
+        "GtThoaThuan": 0.0,
+        "GiaMoCua": 2.75,
+        "GiaCaoNhat": 2.40,
+        "GiaThapNhat": 2.65
+      },
+      {
+        "Symbol": "ROS",
+        "Ngay": "09/08/2022",
+        "GiaThamChieu": 3.10,
+        "GiaDieuChinh": 2.89,
+        "GiaDongCua": 2.89,
+        "ThayDoi": "-0.21(-6.77 %)",
+        "KhoiLuongKhopLenh": 0,
+        "GiaTriKhopLenh": 0.0,
+        "KLThoaThuan": 0,
+        "GtThoaThuan": 0.0,
+        "GiaMoCua": 0.0,
+        "GiaCaoNhat": 0.0,
+        "GiaThapNhat": 0.0
+      },
+      {
+        "Symbol": "ROS",
+        "Ngay": "08/08/2022",
+        "GiaThamChieu": 3.33,
+        "GiaDieuChinh": 3.10,
+        "GiaDongCua": 3.10,
+        "ThayDoi": "-0.23(-6.91 %)",
+        "KhoiLuongKhopLenh": 12000000,
+        "GiaTriKhopLenh": 37.20,
+        "KLThoaThuan": 0,
+        "GtThoaThuan": 0.0,
+        "GiaMoCua": 3.25,
+        "GiaCaoNhat": 3.30,
+        "GiaThapNhat": 3.10
+      }
+    ]
+  },
+  "Message": null,
+  "Success": true
+}

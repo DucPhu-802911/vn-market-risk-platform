@@ -23,8 +23,15 @@ from portfolio_manager import (
     run_walkforward_beta,
     run_walkforward_momentum,
 )
-from risk.config import load_risk_config
-from risk.metrics import INDEX_TICKERS, classify_band_moves
+from risk.config import load_risk_config, load_universe_config
+from risk.metrics import (
+    INDEX_TICKERS,
+    classify_band_moves,
+    compute_point_in_time_metrics,
+    is_single_tick_move,
+    ohlcv_to_wide,
+)
+from risk.scoring import compute_risk_scores
 from utils import MONTH_END_FREQ
 
 
@@ -89,15 +96,31 @@ def _compute_forward_bad_events(
     return _forward_bad_event_matrix(prices[tickers], flags, horizon_days, dd_threshold, floor_streak_days)
 
 
-def build_clean_adj_levels(adj_wide: pd.DataFrame, outlier_abs: float = 0.155) -> pd.DataFrame:
+def build_clean_adj_levels(
+    adj_wide: pd.DataFrame,
+    outlier_abs: float = 0.155,
+    close_wide: Optional[pd.DataFrame] = None,
+    exchange_by_ticker: Optional[Dict[str, str]] = None,
+    risk_cfg: Optional[Dict[str, Any]] = None,
+) -> pd.DataFrame:
     """Causal clean level index per ticker from adj_close: sessions whose adjusted move is impossible
-    under any VN band (unadjusted corporate actions) are neutralised; NaN where the stock did not print."""
+    under any VN band (unadjusted corporate actions) are neutralised — exempting moves of exactly one
+    exchange minimum price tick loaded from `risk_cfg['price_ticks']`; NaN where the stock did not print."""
+    cfg = risk_cfg if risk_cfg is not None else (load_risk_config() if exchange_by_ticker else {})
+    price_ticks = cfg.get("price_ticks") or {}
+    exch_map = exchange_by_ticker or {}
     out = {}
     for col in adj_wide.columns:
         s = adj_wide[col]
         obs = s.dropna()
         r = obs.pct_change()
-        r = r.where(r.abs() <= outlier_abs, 0.0).fillna(0.0)
+        cl_s = close_wide[col] if (close_wide is not None and col in close_wide.columns) else None
+        exch = exch_map.get(col)
+        single_tick = is_single_tick_move(s, exch, price_ticks, close_series=cl_s).reindex(
+            obs.index, fill_value=False
+        )
+        is_outlier = (r.abs() > outlier_abs) & ~single_tick
+        r = r.where(~is_outlier, 0.0).fillna(0.0)
         out[col] = ((1.0 + r).cumprod() * float(obs.iloc[0]) if len(obs) else obs).reindex(adj_wide.index)
     return pd.DataFrame(out, index=adj_wide.index)
 
@@ -113,17 +136,28 @@ def compute_live_bad_events(
 ) -> pd.DataFrame:
     """`ohlcv_live` label: forward adj_close drawdown OR consecutive exchange floor-limit RAW closes."""
     bands = {k: float(v) for k, v in risk_cfg["price_bands"].items()}
+    price_ticks = risk_cfg.get("price_ticks") or {}
     tol = float(risk_cfg.get("band_detection_tolerance", 0.005))
     buf = float(risk_cfg.get("dq_band_breach_buffer", 0.005))
     outlier_abs = float(risk_cfg.get("return_outlier_abs", 0.155))
     tickers = [c for c in adj_wide.columns if c not in INDEX_TICKERS]
-    levels = build_clean_adj_levels(adj_wide[tickers], outlier_abs)
+    levels = build_clean_adj_levels(
+        adj_wide[tickers],
+        outlier_abs,
+        close_wide=close_wide[tickers],
+        exchange_by_ticker=exchange_by_ticker,
+        risk_cfg=risk_cfg,
+    )
     flags = {}
     for tk in tickers:
-        band = bands.get(exchange_by_ticker.get(tk, "HOSE"), 0.07)
+        exch = exchange_by_ticker.get(tk, "HOSE")
+        band = bands.get(exch, 0.07)
         adj_r = adj_wide[tk].dropna().pct_change().reindex(adj_wide.index)
         raw_r = close_wide[tk].dropna().pct_change().reindex(adj_wide.index)
-        _, is_floor, _, _ = classify_band_moves(raw_r, adj_r, band, tol, buf, outlier_abs)
+        single_tick = is_single_tick_move(adj_wide[tk], exch, price_ticks, close_series=close_wide[tk])
+        _, is_floor, _, _ = classify_band_moves(
+            raw_r, adj_r, band, tol, buf, outlier_abs, single_tick_exempt=single_tick
+        )
         flags[tk] = is_floor
     flag_df = pd.DataFrame(flags, index=adj_wide.index)
     return _forward_bad_event_matrix(levels, flag_df, horizon_days, dd_threshold, floor_streak_days)
@@ -315,7 +349,13 @@ def run_walkforward_validation(
     if live:
         outlier_abs = float(risk_cfg.get("return_outlier_abs", 0.155))
         stock_cols = [c for c in prices.columns if c not in INDEX_TICKERS]
-        wf_prices = build_clean_adj_levels(prices[stock_cols], outlier_abs)
+        wf_prices = build_clean_adj_levels(
+            prices[stock_cols],
+            outlier_abs,
+            close_wide=close_df[stock_cols] if close_df is not None else None,
+            exchange_by_ticker=exchange_by_ticker,
+            risk_cfg=risk_cfg,
+        )
         wf_prices[benchmark_col] = prices[benchmark_col]
     else:
         wf_prices = prices
@@ -391,6 +431,474 @@ def run_walkforward_validation(
     }
 
 
+def compute_pit_bounds(ohlcv_long: pd.DataFrame) -> pd.DataFrame:
+    """Compute strict point-in-time `[first_trading_day, last_trading_day]` bounds per ticker.
+
+    When a `delisting_date` column is present and non-null, `last_trading_day` is clamped to
+    `<= delisting_date` so post-delisting placeholder ticks can never leak into the active window.
+    """
+    if ohlcv_long.empty:
+        return pd.DataFrame(columns=["first_trading_day", "last_trading_day", "delisting_date"])
+    df = ohlcv_long.copy()
+    df["date"] = pd.to_datetime(df["date"]).dt.normalize()
+    df["ticker"] = df["ticker"].astype(str).str.upper()
+
+    grouped = df.groupby("ticker", sort=True)["date"]
+    bounds = pd.DataFrame(
+        {
+            "first_trading_day": grouped.min(),
+            "last_trading_day": grouped.max(),
+        }
+    )
+    if "delisting_date" in df.columns:
+        delist_raw = df.groupby("ticker", sort=True)["delisting_date"].last()
+        delist_ts = pd.to_datetime(delist_raw, errors="coerce").dt.normalize()
+        bounds["delisting_date"] = delist_ts
+        has_delist = delist_ts.notna()
+        bounds.loc[has_delist, "last_trading_day"] = bounds.loc[has_delist, ["last_trading_day", "delisting_date"]].min(
+            axis=1
+        )
+    else:
+        bounds["delisting_date"] = pd.NaT
+    return bounds
+
+
+def filter_pit_universe(
+    df: pd.DataFrame,
+    as_of_date: Optional[pd.Timestamp | str] = None,
+    bounds: Optional[pd.DataFrame] = None,
+) -> pd.DataFrame:
+    """Enforce zero-look-ahead PIT universe membership: a ticker exists ONLY on trading days
+    within `[first_trading_day, last_trading_day]` (clamped to `<= delisting_date` when present).
+
+    When `as_of_date` is provided, returns only rows active on that exact date (no carry-forward
+    after delisting, no backfill before listing).
+    """
+    if df.empty:
+        return df.copy()
+    out = df.copy()
+    out["date"] = pd.to_datetime(out["date"]).dt.normalize()
+    out["ticker"] = out["ticker"].astype(str).str.upper()
+
+    pit = bounds if bounds is not None else compute_pit_bounds(out)
+    first_map = out["ticker"].map(pit["first_trading_day"])
+    last_map = out["ticker"].map(pit["last_trading_day"])
+    mask = first_map.notna() & last_map.notna() & (out["date"] >= first_map) & (out["date"] <= last_map)
+    if as_of_date is not None:
+        target = pd.Timestamp(as_of_date).normalize()
+        mask &= out["date"] == target
+    return out.loc[mask].reset_index(drop=True)
+
+
+def _summarize_pre_delisting_window(
+    ticker_df: pd.DataFrame,
+    levels: pd.Series,
+    window_days: int,
+) -> Dict[str, Any]:
+    """Summarize strictly causal risk-tier rankings and drawdown capture in the final `window_days` sessions."""
+    win = ticker_df.tail(window_days).copy()
+    if win.empty:
+        return {
+            "window_days": window_days,
+            "sessions_scored": 0,
+            "avg_risk_score": None,
+            "max_risk_score": None,
+            "final_risk_score": None,
+            "final_tier": None,
+            "tier_distribution": {t: 0 for t in ("A", "B", "C", "D", "E")},
+            "pct_days_tier_de": 0.0,
+            "pct_days_tier_e": 0.0,
+            "pct_days_top10_risk": 0.0,
+            "window_return_pct": None,
+            "window_max_drawdown_pct": None,
+            "drawdown_captured_in_de_pct": None,
+            "drawdown_captured_in_e_pct": None,
+        }
+
+    tiers = win["risk_tier"].astype(str)
+    tier_dist = {t: int((tiers == t).sum()) for t in ("A", "B", "C", "D", "E")}
+    is_de = tiers.isin(["D", "E"])
+    is_e = tiers == "E"
+    in_top10 = win["_in_top10"].astype(bool)
+
+    win_lv = levels.reindex(win["date"]).dropna()
+    if len(win_lv) >= 2 and float(win_lv.iloc[0]) > 0:
+        win_ret_pct = round(((float(win_lv.iloc[-1]) / float(win_lv.iloc[0])) - 1.0) * 100.0, 2)
+        run_peak = np.maximum.accumulate(win_lv.to_numpy(dtype=float))
+        win_max_dd = round(float(np.min(win_lv.to_numpy(dtype=float) / run_peak - 1.0)) * 100.0, 2)
+    else:
+        win_ret_pct = None
+        win_max_dd = None
+
+    # Causal drawdown capture: share of negative daily return magnitude occurring on days where
+    # the PRIOR trading day's (t-1) risk tier was already D/E (or E).
+    full_lv = levels.reindex(ticker_df["date"]).to_numpy(dtype=float)
+    full_tiers = ticker_df["risk_tier"].astype(str).to_numpy()
+    start_idx = max(0, len(ticker_df) - len(win))
+    total_down = 0.0
+    down_in_de = 0.0
+    down_in_e = 0.0
+    for i in range(max(1, start_idx), len(ticker_df)):
+        prev_lv, curr_lv = full_lv[i - 1], full_lv[i]
+        if not (np.isfinite(prev_lv) and np.isfinite(curr_lv) and prev_lv > 0):
+            continue
+        r = (curr_lv / prev_lv) - 1.0
+        if r < 0:
+            mag = -r
+            total_down += mag
+            prev_tier = full_tiers[i - 1]
+            if prev_tier in ("D", "E"):
+                down_in_de += mag
+            if prev_tier == "E":
+                down_in_e += mag
+
+    dd_cap_de = round((down_in_de / total_down) * 100.0, 1) if total_down > 1e-12 else None
+    dd_cap_e = round((down_in_e / total_down) * 100.0, 1) if total_down > 1e-12 else None
+
+    return {
+        "window_days": window_days,
+        "sessions_scored": int(len(win)),
+        "avg_risk_score": round(float(win["risk_score"].mean()), 2),
+        "max_risk_score": round(float(win["risk_score"].max()), 2),
+        "final_risk_score": round(float(win["risk_score"].iloc[-1]), 2),
+        "final_tier": str(tiers.iloc[-1]),
+        "tier_distribution": tier_dist,
+        "pct_days_tier_de": round(float(is_de.mean()) * 100.0, 1),
+        "pct_days_tier_e": round(float(is_e.mean()) * 100.0, 1),
+        "pct_days_top10_risk": round(float(in_top10.mean()) * 100.0, 1),
+        "window_return_pct": win_ret_pct,
+        "window_max_drawdown_pct": win_max_dd,
+        "drawdown_captured_in_de_pct": dd_cap_de,
+        "drawdown_captured_in_e_pct": dd_cap_e,
+    }
+
+
+def run_survivorship_study(
+    current_ohlcv: pd.DataFrame,
+    delisted_ohlcv: pd.DataFrame,
+    current_validation: Dict[str, Any],
+    risk_cfg: Optional[Dict[str, Any]] = None,
+    universe_cfg: Optional[Dict[str, Any]] = None,
+    benchmark_col: str = "VNINDEX",
+    delisted_source: str = "data/delisted_ohlcv.csv.gz",
+    delisted_audit: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Run side-by-side walk-forward survivorship study: (a) current universe vs (b) current + delisted PIT.
+
+    Zero look-ahead:
+      - Every delisted ticker exists in the PIT universe strictly between its `first_trading_day`
+        and `last_trading_day` (`<= delisting_date`).
+      - All factor metrics, cross-sectional percentile ranks, and pre-delisting drawdown capture
+        strictly use information `<= t` (or `t-1` for next-day drawdown capture).
+    """
+    risk_cfg = risk_cfg or load_risk_config()
+    universe_cfg = universe_cfg or load_universe_config()
+    val_cfg = risk_cfg.get("validation", {})
+    horizon_days = int(val_cfg.get("horizon_days", 20))
+    dd_thresh = float(val_cfg.get("bad_event_drawdown_threshold", -0.30))
+    floor_days = int(val_cfg.get("bad_event_floor_streak_days", 3))
+    top_k_pct = int(val_cfg.get("top_k_pct", 10))
+    min_hist = int(val_cfg.get("min_history_days", 120))
+    outlier_abs = float(risk_cfg.get("return_outlier_abs", 0.155))
+
+    curr_df = current_ohlcv.copy()
+    curr_df["date"] = pd.to_datetime(curr_df["date"]).dt.normalize()
+    curr_df["ticker"] = curr_df["ticker"].astype(str).str.upper()
+    curr_tickers = set(curr_df["ticker"].unique())
+
+    del_pit = filter_pit_universe(delisted_ohlcv)
+    del_pit = del_pit.loc[~del_pit["ticker"].isin(curr_tickers | set(INDEX_TICKERS))].reset_index(drop=True)
+    if del_pit.empty:
+        raise ValueError("No valid non-overlapping delisted tickers available for survivorship study.")
+
+    del_bounds = compute_pit_bounds(del_pit)
+    del_tickers = sorted(del_pit["ticker"].unique().tolist())
+    del_set = set(del_tickers)
+
+    canon_cols = [
+        "date", "ticker", "exchange", "open", "high", "low", "close", "adj_close", "volume", "value_vnd", "source"
+    ]
+    for col in canon_cols:
+        if col not in curr_df.columns:
+            curr_df[col] = np.nan
+        if col not in del_pit.columns:
+            del_pit[col] = np.nan
+    combined_ohlcv = pd.concat([curr_df[canon_cols], del_pit[canon_cols]], ignore_index=True)
+    combined_ohlcv = combined_ohlcv.sort_values(["ticker", "date"]).reset_index(drop=True)
+
+    comb_metrics, comb_data_mode = compute_point_in_time_metrics(
+        combined_ohlcv, risk_cfg=risk_cfg, universe_cfg=universe_cfg
+    )
+    comb_scored = compute_risk_scores(comb_metrics, risk_cfg=risk_cfg)
+    comb_adj_wide = ohlcv_to_wide(combined_ohlcv, "adj_close")
+    comb_close_wide = ohlcv_to_wide(combined_ohlcv, "close").reindex(comb_adj_wide.index)
+    comb_exch = {
+        str(tk): str(ex)
+        for tk, ex in combined_ohlcv.dropna(subset=["exchange"]).groupby("ticker")["exchange"].last().items()
+        if str(tk) not in INDEX_TICKERS
+    }
+
+    combined_validation = run_walkforward_validation(
+        comb_scored,
+        comb_adj_wide,
+        risk_cfg=risk_cfg,
+        benchmark_col=benchmark_col,
+        close_df=comb_close_wide,
+        exchange_by_ticker=comb_exch,
+    )
+
+    # ---- Side-by-side headline comparison ----
+    curr_m = current_validation["methodology"]
+    comb_m = combined_validation["methodology"]
+    curr_eq_count = len([t for t in curr_tickers if t not in INDEX_TICKERS])
+    curr_base = (curr_m["total_bad_events"] / curr_m["total_stock_months"] * 100.0) if curr_m["total_stock_months"] else 0.0
+    comb_base = (comb_m["total_bad_events"] / comb_m["total_stock_months"] * 100.0) if comb_m["total_stock_months"] else 0.0
+
+    model_rows: List[Dict[str, Any]] = []
+    for c_row, b_row in zip(current_validation["summary"], combined_validation["summary"]):
+        model_rows.append(
+            {
+                "model": c_row["model"],
+                "current_precision_pct": c_row["precision_at_k_pct"],
+                "combined_precision_pct": b_row["precision_at_k_pct"],
+                "delta_precision_pp": round(b_row["precision_at_k_pct"] - c_row["precision_at_k_pct"], 2),
+                "current_recall_pct": c_row["recall_pct"],
+                "combined_recall_pct": b_row["recall_pct"],
+                "delta_recall_pp": round(b_row["recall_pct"] - c_row["recall_pct"], 2),
+                "current_lift": c_row["lift_vs_random"],
+                "combined_lift": b_row["lift_vs_random"],
+                "delta_lift": round(b_row["lift_vs_random"] - c_row["lift_vs_random"], 2),
+                "current_caught": c_row["bad_events_caught"],
+                "combined_caught": b_row["bad_events_caught"],
+                "delta_caught": int(b_row["bad_events_caught"] - c_row["bad_events_caught"]),
+                "current_flagged": c_row["flagged_count"],
+                "combined_flagged": b_row["flagged_count"],
+            }
+        )
+
+    headline_comparison = {
+        "current": {
+            "label": "Current Universe (Survivors Only)",
+            "universe_tickers": curr_eq_count,
+            "evaluation_periods": curr_m["evaluation_periods"],
+            "total_stock_months": curr_m["total_stock_months"],
+            "total_bad_events": curr_m["total_bad_events"],
+            "base_rate_pct": round(curr_base, 2),
+        },
+        "combined": {
+            "label": "Current + Delisted (PIT Combined)",
+            "universe_tickers": curr_eq_count + len(del_tickers),
+            "evaluation_periods": comb_m["evaluation_periods"],
+            "total_stock_months": comb_m["total_stock_months"],
+            "total_bad_events": comb_m["total_bad_events"],
+            "base_rate_pct": round(comb_base, 2),
+        },
+        "delta": {
+            "delisted_tickers_added": len(del_tickers),
+            "stock_months_added": int(comb_m["total_stock_months"] - curr_m["total_stock_months"]),
+            "bad_events_added": int(comb_m["total_bad_events"] - curr_m["total_bad_events"]),
+            "base_rate_delta_pp": round(comb_base - curr_base, 2),
+        },
+        "models": model_rows,
+    }
+
+    # ---- Delisted cohort walk-forward capture (same monthly rebalance dates & seasoning) ----
+    bad_mat = compute_live_bad_events(
+        comb_adj_wide, comb_close_wide, comb_exch, risk_cfg, horizon_days, dd_thresh, floor_days
+    )
+    dates = comb_adj_wide.index
+    valid_dates = dates[min_hist : len(dates) - horizon_days]
+    date_series = pd.Series(valid_dates, index=valid_dates)
+    eval_dates = [pd.Timestamp(d) for d in date_series.resample(MONTH_END_FREQ).last().dropna().to_list()]
+
+    seasoned = comb_scored.sort_values(["ticker", "date"]).copy()
+    seasoned["_hist_n"] = seasoned.groupby("ticker").cumcount() + 1
+    seasoned = seasoned.loc[seasoned["_hist_n"] >= min_hist]
+    scored_by_date = {pd.Timestamp(d): grp for d, grp in seasoned.groupby("date")}
+
+    del_sm = 0
+    del_bad = 0
+    del_sc_flagged = 0
+    del_sc_caught = 0
+    del_vol_flagged = 0
+    del_vol_caught = 0
+    del_de_sm = 0
+    del_de_caught = 0
+    del_e_sm = 0
+    del_e_caught = 0
+
+    for dt in eval_dates:
+        day_df = scored_by_date.get(dt)
+        if day_df is None or day_df.empty:
+            continue
+        day_valid = day_df.dropna(subset=["risk_score", "vol_20d"]).copy()
+        n_stocks = len(day_valid)
+        if n_stocks < 10:
+            continue
+        k = max(1, int(round(n_stocks * (top_k_pct / 100.0))))
+        bad_row = bad_mat.loc[dt]
+        day_valid["is_bad"] = day_valid["ticker"].map(lambda tk: bool(bad_row.get(tk, False)))
+        top_sc_tks = set(day_valid.sort_values("risk_score", ascending=False).head(k)["ticker"])
+        top_vol_tks = set(day_valid.sort_values("vol_20d", ascending=False).head(k)["ticker"])
+
+        del_rows = day_valid.loc[day_valid["ticker"].isin(del_set)]
+        if del_rows.empty:
+            continue
+        del_sm += int(len(del_rows))
+        del_bad += int(del_rows["is_bad"].sum())
+        sc_m = del_rows["ticker"].isin(top_sc_tks)
+        vol_m = del_rows["ticker"].isin(top_vol_tks)
+        de_m = del_rows["risk_tier"].isin(["D", "E"])
+        e_m = del_rows["risk_tier"] == "E"
+
+        del_sc_flagged += int(sc_m.sum())
+        del_sc_caught += int(del_rows.loc[sc_m, "is_bad"].sum())
+        del_vol_flagged += int(vol_m.sum())
+        del_vol_caught += int(del_rows.loc[vol_m, "is_bad"].sum())
+        del_de_sm += int(de_m.sum())
+        del_de_caught += int(del_rows.loc[de_m, "is_bad"].sum())
+        del_e_sm += int(e_m.sum())
+        del_e_caught += int(del_rows.loc[e_m, "is_bad"].sum())
+
+    delisted_cohort_walkforward = {
+        "stock_months": del_sm,
+        "bad_events": del_bad,
+        "base_rate_pct": round((del_bad / del_sm) * 100.0, 2) if del_sm else 0.0,
+        "scorecard_top10_flagged": del_sc_flagged,
+        "scorecard_top10_caught": del_sc_caught,
+        "scorecard_top10_recall_pct": round((del_sc_caught / del_bad) * 100.0, 2) if del_bad else 0.0,
+        "vol_top10_flagged": del_vol_flagged,
+        "vol_top10_caught": del_vol_caught,
+        "vol_top10_recall_pct": round((del_vol_caught / del_bad) * 100.0, 2) if del_bad else 0.0,
+        "tier_de_stock_months": del_de_sm,
+        "tier_de_pct_of_stock_months": round((del_de_sm / del_sm) * 100.0, 1) if del_sm else 0.0,
+        "tier_de_bad_events_caught": del_de_caught,
+        "tier_de_recall_pct": round((del_de_caught / del_bad) * 100.0, 2) if del_bad else 0.0,
+        "tier_e_stock_months": del_e_sm,
+        "tier_e_bad_events_caught": del_e_caught,
+        "tier_e_recall_pct": round((del_e_caught / del_bad) * 100.0, 2) if del_bad else 0.0,
+    }
+
+    # ---- Per-ticker 60D & 120D pre-delisting risk tier & drawdown capture ----
+    # Daily cross-sectional Top-10% risk flag strictly within each date `t` (zero look-ahead)
+    daily_rank = comb_scored.groupby("date")["risk_score"].rank(ascending=False, method="min")
+    daily_n = comb_scored.groupby("date")["risk_score"].transform("count")
+    daily_k = np.maximum(1, np.rint(daily_n * (top_k_pct / 100.0)))
+    scored_with_flag = comb_scored.assign(_in_top10=(daily_rank <= daily_k))
+
+    clean_levels = build_clean_adj_levels(
+        comb_adj_wide[del_tickers],
+        outlier_abs,
+        close_wide=comb_close_wide[del_tickers],
+        exchange_by_ticker=comb_exch,
+        risk_cfg=risk_cfg,
+    )
+    pre_delisting_windows: List[Dict[str, Any]] = []
+    for tk in del_tickers:
+        t_df = scored_with_flag.loc[scored_with_flag["ticker"] == tk].sort_values("date").reset_index(drop=True)
+        if t_df.empty:
+            continue
+        lv = clean_levels[tk].dropna()
+        if len(lv) >= 2 and float(lv.max()) > 0:
+            peak_to_final_dd = round(((float(lv.iloc[-1]) / float(lv.max())) - 1.0) * 100.0, 2)
+            run_peak = np.maximum.accumulate(lv.to_numpy(dtype=float))
+            full_max_dd = round(float(np.min(lv.to_numpy(dtype=float) / run_peak - 1.0)) * 100.0, 2)
+        else:
+            peak_to_final_dd = 0.0
+            full_max_dd = 0.0
+
+        w60 = _summarize_pre_delisting_window(t_df, clean_levels[tk], 60)
+        w120 = _summarize_pre_delisting_window(t_df, clean_levels[tk], 120)
+
+        # Lead time: first day inside the final 120 sessions that the stock was rated Tier D or E
+        tail_120 = t_df.tail(120).reset_index(drop=True)
+        de_indices = tail_120.index[tail_120["risk_tier"].isin(["D", "E"])].tolist()
+        first_de_days_before = int(len(tail_120) - 1 - de_indices[0]) if de_indices else None
+
+        tier_at_t60 = str(t_df.iloc[-60]["risk_tier"]) if len(t_df) >= 60 else str(t_df.iloc[0]["risk_tier"])
+        b_row = del_bounds.loc[tk]
+        delist_dt = (
+            pd.Timestamp(b_row["delisting_date"]).strftime("%Y-%m-%d")
+            if pd.notna(b_row["delisting_date"])
+            else pd.Timestamp(b_row["last_trading_day"]).strftime("%Y-%m-%d")
+        )
+        pre_delisting_windows.append(
+            {
+                "ticker": tk,
+                "exchange": comb_exch.get(tk, "HOSE"),
+                "first_trading_day": pd.Timestamp(b_row["first_trading_day"]).strftime("%Y-%m-%d"),
+                "last_trading_day": pd.Timestamp(b_row["last_trading_day"]).strftime("%Y-%m-%d"),
+                "delisting_date": delist_dt,
+                "sessions": int(len(t_df)),
+                "peak_to_final_dd_pct": peak_to_final_dd,
+                "full_max_drawdown_pct": full_max_dd,
+                "tier_at_t_minus_60": tier_at_t60,
+                "first_tier_de_days_before_final": first_de_days_before,
+                "window_60d": w60,
+                "window_120d": w120,
+            }
+        )
+
+    def _mean_opt(vals: List[Optional[float]], nd: int = 1) -> Optional[float]:
+        clean_v = [float(v) for v in vals if v is not None and np.isfinite(v)]
+        return round(float(np.mean(clean_v)), nd) if clean_v else None
+
+    dd_vals = [r["peak_to_final_dd_pct"] for r in pre_delisting_windows]
+    n_del = len(pre_delisting_windows)
+    pre_delisting_summary = {
+        "delisted_count": n_del,
+        "avg_peak_to_final_dd_pct": round(float(np.mean(dd_vals)), 2) if dd_vals else None,
+        "median_peak_to_final_dd_pct": round(float(np.median(dd_vals)), 2) if dd_vals else None,
+        "window_60d_avg_risk_score": _mean_opt([r["window_60d"]["avg_risk_score"] for r in pre_delisting_windows], 2),
+        "window_60d_avg_pct_days_tier_de": _mean_opt([r["window_60d"]["pct_days_tier_de"] for r in pre_delisting_windows], 1),
+        "window_60d_avg_pct_days_tier_e": _mean_opt([r["window_60d"]["pct_days_tier_e"] for r in pre_delisting_windows], 1),
+        "window_60d_avg_pct_days_top10": _mean_opt([r["window_60d"]["pct_days_top10_risk"] for r in pre_delisting_windows], 1),
+        "window_60d_avg_dd_captured_in_de_pct": _mean_opt(
+            [r["window_60d"]["drawdown_captured_in_de_pct"] for r in pre_delisting_windows], 1
+        ),
+        "window_120d_avg_risk_score": _mean_opt([r["window_120d"]["avg_risk_score"] for r in pre_delisting_windows], 2),
+        "window_120d_avg_pct_days_tier_de": _mean_opt([r["window_120d"]["pct_days_tier_de"] for r in pre_delisting_windows], 1),
+        "window_120d_avg_pct_days_tier_e": _mean_opt([r["window_120d"]["pct_days_tier_e"] for r in pre_delisting_windows], 1),
+        "window_120d_avg_pct_days_top10": _mean_opt([r["window_120d"]["pct_days_top10_risk"] for r in pre_delisting_windows], 1),
+        "window_120d_avg_dd_captured_in_de_pct": _mean_opt(
+            [r["window_120d"]["drawdown_captured_in_de_pct"] for r in pre_delisting_windows], 1
+        ),
+        "pct_tickers_tier_de_at_final_day": round(
+            sum(1 for r in pre_delisting_windows if r["window_60d"]["final_tier"] in ("D", "E")) / n_del * 100.0, 1
+        )
+        if n_del
+        else 0.0,
+        "pct_tickers_tier_e_at_final_day": round(
+            sum(1 for r in pre_delisting_windows if r["window_60d"]["final_tier"] == "E") / n_del * 100.0, 1
+        )
+        if n_del
+        else 0.0,
+        "pct_tickers_tier_de_at_t_minus_60": round(
+            sum(1 for r in pre_delisting_windows if r["tier_at_t_minus_60"] in ("D", "E")) / n_del * 100.0, 1
+        )
+        if n_del
+        else 0.0,
+    }
+
+    excluded_catalog = dict((delisted_audit or {}).get("dropped_symbols") or {})
+    return {
+        "data_mode": comb_data_mode,
+        "delisted_source": delisted_source,
+        "pit_rule": (
+            "Strict point-in-time: each delisted ticker enters the cross-section on its first trading day "
+            "and exits after its last active trading day (<= delisting_date); zero look-ahead."
+        ),
+        "delisted_count": n_del,
+        "delisted_tickers": del_tickers,
+        "excluded_catalog_tickers": excluded_catalog,
+        "headline_comparison": headline_comparison,
+        "delisted_cohort_walkforward": delisted_cohort_walkforward,
+        "pre_delisting_summary": pre_delisting_summary,
+        "pre_delisting_windows": pre_delisting_windows,
+        "combined_by_exchange": combined_validation.get("by_exchange") or [],
+    }
+
+
 def _fmt_table(header: Sequence[str], align: Sequence[str], rows: List[Sequence[Any]]) -> List[str]:
     out = ["| " + " | ".join(header) + " |", "|" + "|".join(align) + "|"]
     out += ["| " + " | ".join(str(c) for c in r) + " |" for r in rows]
@@ -405,6 +913,7 @@ def write_validation_report(
     universe: Optional[Dict[str, Any]] = None,
     data_quality: Optional[Dict[str, Any]] = None,
     stress_test: Optional[Dict[str, Any]] = None,
+    survivorship_study: Optional[Dict[str, Any]] = None,
 ) -> Path:
     """Write an honest, deterministic Markdown validation report from measured backtest output.
 
@@ -620,12 +1129,138 @@ def write_validation_report(
         ]
         sec += 1
 
+    if survivorship_study:
+        ss = survivorship_study
+        hc = ss["headline_comparison"]
+        dc = ss["delisted_cohort_walkforward"]
+        ps = ss["pre_delisting_summary"]
+        lines += [
+            f"## {sec}. Survivorship Bias Study: Current Universe vs Current + Delisted (PIT)",
+            "",
+            f"To quantify survivorship bias without modifying the main dashboard universe, we ran the exact same "
+            f"point-in-time walk-forward pipeline (`data_mode={ss.get('data_mode', data_mode)}`) on "
+            f"(a) the current **{hc['current']['universe_tickers']}**-ticker universe and "
+            f"(b) the combined **{hc['combined']['universe_tickers']}**-ticker PIT universe adding "
+            f"**{ss['delisted_count']}** verified delisted/suspended HOSE/HNX/UPCoM tickers from `{ss['delisted_source']}` "
+            f"({', '.join(ss['delisted_tickers'])}). {ss['pit_rule']}",
+            "",
+            "### Side-by-Side Walk-Forward Headline Metrics",
+            "",
+            f"- **Current (Survivors Only)**: **{hc['current']['total_stock_months']}** stock-months | "
+            f"**{hc['current']['total_bad_events']}** bad events (base rate **{hc['current']['base_rate_pct']:.2f}%**)",
+            f"- **Current + Delisted (PIT Combined)**: **{hc['combined']['total_stock_months']}** stock-months "
+            f"(+{hc['delta']['stock_months_added']}) | **{hc['combined']['total_bad_events']}** bad events "
+            f"(+{hc['delta']['bad_events_added']}, base rate **{hc['combined']['base_rate_pct']:.2f}%**, "
+            f"{hc['delta']['base_rate_delta_pp']:+.2f} pp)",
+            "",
+        ]
+        lines += _fmt_table(
+            [
+                "Model",
+                "Current Prec@10%",
+                "Combined Prec@10%",
+                "Delta (pp)",
+                "Current Lift",
+                "Combined Lift",
+                "Current Caught",
+                "Combined Caught",
+            ],
+            ["---", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
+            [
+                [
+                    m["model"],
+                    f"{m['current_precision_pct']:.2f}%",
+                    f"{m['combined_precision_pct']:.2f}%",
+                    f"{m['delta_precision_pp']:+.2f}",
+                    f"{m['current_lift']:.2f}x",
+                    f"{m['combined_lift']:.2f}x",
+                    m["current_caught"],
+                    m["combined_caught"],
+                ]
+                for m in hc["models"]
+            ],
+        )
+        lines += [
+            "",
+            "### Delisted Cohort Capture & Pre-Delisting 60D / 120D Risk-Tier Ranking",
+            "",
+            f"- **Delisted cohort walk-forward stock-months**: **{dc['stock_months']}** stock-months | "
+            f"**{dc['bad_events']}** bad events (base rate **{dc['base_rate_pct']:.2f}%** vs current survivors **{hc['current']['base_rate_pct']:.2f}%**)",
+            f"- **Delisted bad-event capture**: Scorecard Top-10% caught **{dc['scorecard_top10_caught']}/{dc['bad_events']}** "
+            f"({dc['scorecard_top10_recall_pct']:.1f}% recall); Vol-Only Top-10% caught **{dc['vol_top10_caught']}/{dc['bad_events']}** "
+            f"({dc['vol_top10_recall_pct']:.1f}% recall); Risk Tiers D/E covered **{dc['tier_de_bad_events_caught']}/{dc['bad_events']}** "
+            f"({dc['tier_de_recall_pct']:.1f}% recall; Tier E 0%-margin alone covered **{dc['tier_e_bad_events_caught']}/{dc['bad_events']}**, "
+            f"**{dc['tier_e_recall_pct']:.1f}%**).",
+            f"- **Pre-delisting 60D / 120D tier averages across {ps['delisted_count']} delisted names**: "
+            f"avg peak-to-final drawdown **{ps['avg_peak_to_final_dd_pct']:.2f}%** (median **{ps['median_peak_to_final_dd_pct']:.2f}%**); "
+            f"in the final **60D**, avg risk score **{ps['window_60d_avg_risk_score']:.2f}**, rated Tier D/E on **{ps['window_60d_avg_pct_days_tier_de']:.1f}%** "
+            f"of sessions (Tier E **{ps['window_60d_avg_pct_days_tier_e']:.1f}%**), with **{ps['window_60d_avg_dd_captured_in_de_pct']:.1f}%** "
+            f"of down-day return magnitude occurring while already rated Tier D/E on day `t-1` (strictly causal). "
+            f"Over the final **120D**, avg risk score **{ps['window_120d_avg_risk_score']:.2f}**, rated Tier D/E on "
+            f"**{ps['window_120d_avg_pct_days_tier_de']:.1f}%** of sessions (causal drawdown capture **{ps['window_120d_avg_dd_captured_in_de_pct']:.1f}%**). "
+            f"**{ps['pct_tickers_tier_de_at_final_day']:.1f}%** were in Tier D/E on their final trading day "
+            f"(**{ps['pct_tickers_tier_e_at_final_day']:.1f}%** in Tier E 0% margin; **{ps['pct_tickers_tier_de_at_t_minus_60']:.1f}%** already in Tier D/E at T-60D).",
+            "",
+        ]
+        lines += _fmt_table(
+            [
+                "Ticker",
+                "Exch",
+                "PIT Window",
+                "Delist Date",
+                "Peak->Final DD",
+                "60D Avg Score",
+                "60D % D/E",
+                "120D % D/E",
+                "60D Causal DD Cap (D/E)",
+                "Final Tier",
+            ],
+            ["---", "---", "---", "---", "---:", "---:", "---:", "---:", "---:", "---:"],
+            [
+                [
+                    r["ticker"],
+                    r["exchange"],
+                    f"{r['first_trading_day']}..{r['last_trading_day']}",
+                    r["delisting_date"],
+                    f"{r['peak_to_final_dd_pct']:.1f}%",
+                    f"{r['window_60d']['avg_risk_score']:.1f}" if r["window_60d"]["avg_risk_score"] is not None else "n/a",
+                    f"{r['window_60d']['pct_days_tier_de']:.1f}%",
+                    f"{r['window_120d']['pct_days_tier_de']:.1f}%",
+                    f"{r['window_60d']['drawdown_captured_in_de_pct']:.1f}%"
+                    if r["window_60d"]["drawdown_captured_in_de_pct"] is not None
+                    else "n/a",
+                    r["window_60d"]["final_tier"] or "n/a",
+                ]
+                for r in ss["pre_delisting_windows"]
+            ],
+        )
+        excluded = ss.get("excluded_catalog_tickers") or {}
+        if excluded:
+            ex_list = ", ".join(f"`{k}`" for k in sorted(excluded))
+            lines += [
+                "",
+                f"> **Honest CafeF Coverage Caveat**: additional curated delisted/suspended names ({ex_list}) were queried "
+                "from CafeF but excluded from the quantitative study because CafeF wiped their pre-delisting HOSE/HNX history "
+                "after UPCoM migration and only serves frozen zero-volume post-suspension placeholder ticks (see "
+                "`data/delisted_ohlcv_audit.json`). No prices are ever fabricated.",
+            ]
+        lines.append("")
+        sec += 1
+
     lines += [f"## {sec}. Known Limitations & Survivorship Disclosure", ""]
     if live:
-        lines += [
-            f"1. **Survivorship Bias**: the universe is today's {n_tk} VN30 / HOSE mid-cap / HNX30 constituents backfilled to "
+        surv_note = (
+            f"1. **Survivorship Bias (Quantified in Section {sec - 1})**: the main dashboard universe remains today's {n_tk} "
+            f"VN30 / HOSE mid-cap / HNX30 constituents backfilled to {start_str}. Section {sec - 1} quantifies the impact "
+            f"of adding {survivorship_study['delisted_count']} verified delisted/suspended tickers in a strict PIT study, "
+            "and daily VN30/HNX30 constituents archiving (`data/constituents/YYYY-MM-DD.json`) tracks future rebalances going forward."
+            if survivorship_study
+            else f"1. **Survivorship Bias**: the universe is today's {n_tk} VN30 / HOSE mid-cap / HNX30 constituents backfilled to "
             f"{start_str}. Names delisted or dropped from these baskets since 2020 are absent; Databricks Silver supports "
-            "point-in-time `index_membership` (`effective_from`, `effective_to`) once full exchange history is backfilled.",
+            "point-in-time `index_membership` (`effective_from`, `effective_to`) once full exchange history is backfilled."
+        )
+        lines += [
+            surv_note,
             "2. **Static Listing Venue**: `exchange` is the CURRENT venue. Sessions a stock spent on UPCoM/HNX before moving to "
             "HOSE are evaluated against the HOSE band, so genuine UPCoM/HNX-era floor closes are classified "
             "`venue_band_or_transfer` and excluded from floor streaks (conservative: fewer floors, never invented ones).",

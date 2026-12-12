@@ -41,6 +41,20 @@ price_bands:
   HNX: 0.10
   UPCoM: 0.15
 
+# Official Vietnam stock exchange minimum price tick sizes (prices in thousand VND).
+# Ascending brackets per exchange: `below` is the exclusive upper bound in thousand VND
+# (null = unbounded), `tick` is the minimum price step in thousand VND.
+# HOSE: 10 VND (< 10,000), 50 VND (10,000-49,950), 100 VND (>= 50,000); HNX/UPCoM: 100 VND.
+price_ticks:
+  HOSE:
+    - { below: 10.0, tick: 0.01 }
+    - { below: 50.0, tick: 0.05 }
+    - { below: null, tick: 0.10 }
+  HNX:
+    - { below: null, tick: 0.10 }
+  UPCoM:
+    - { below: null, tick: 0.10 }
+
 # Floor/ceiling detection tolerance relative to exchange price band
 # (e.g., HNX 10% band -> <= -9.5% counts as floor close to account for tick rounding)
 band_detection_tolerance: 0.005

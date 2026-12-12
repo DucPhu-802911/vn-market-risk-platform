@@ -467,6 +467,128 @@ export interface BrokerMarginDebtBundle {
   per_broker_latest: BrokerMarginLatestRow[];
 }
 
+export interface SurvivorshipModelComparison {
+  model: string;
+  current_precision_pct: number;
+  combined_precision_pct: number;
+  delta_precision_pp: number;
+  current_recall_pct: number;
+  combined_recall_pct: number;
+  delta_recall_pp: number;
+  current_lift: number;
+  combined_lift: number;
+  delta_lift: number;
+  current_caught: number;
+  combined_caught: number;
+  delta_caught: number;
+  current_flagged: number;
+  combined_flagged: number;
+}
+
+export interface PreDelistingWindowStats {
+  window_days: number;
+  sessions_scored: number;
+  avg_risk_score: number | null;
+  max_risk_score: number | null;
+  final_risk_score: number | null;
+  final_tier: RiskTier | null;
+  tier_distribution: Record<RiskTier, number>;
+  pct_days_tier_de: number;
+  pct_days_tier_e: number;
+  pct_days_top10_risk: number;
+  window_return_pct: number | null;
+  window_max_drawdown_pct: number | null;
+  drawdown_captured_in_de_pct: number | null;
+  drawdown_captured_in_e_pct: number | null;
+}
+
+export interface PreDelistingTickerStudy {
+  ticker: string;
+  exchange: ExchangeCode;
+  first_trading_day: string;
+  last_trading_day: string;
+  delisting_date: string;
+  sessions: number;
+  peak_to_final_dd_pct: number;
+  full_max_drawdown_pct: number;
+  tier_at_t_minus_60: RiskTier | string;
+  first_tier_de_days_before_final: number | null;
+  window_60d: PreDelistingWindowStats;
+  window_120d: PreDelistingWindowStats;
+}
+
+export interface SurvivorshipStudyBundle {
+  data_mode: string;
+  delisted_source: string;
+  pit_rule: string;
+  delisted_count: number;
+  delisted_tickers: string[];
+  excluded_catalog_tickers: Record<string, string>;
+  headline_comparison: {
+    current: {
+      label: string;
+      universe_tickers: number;
+      evaluation_periods: number;
+      total_stock_months: number;
+      total_bad_events: number;
+      base_rate_pct: number;
+    };
+    combined: {
+      label: string;
+      universe_tickers: number;
+      evaluation_periods: number;
+      total_stock_months: number;
+      total_bad_events: number;
+      base_rate_pct: number;
+    };
+    delta: {
+      delisted_tickers_added: number;
+      stock_months_added: number;
+      bad_events_added: number;
+      base_rate_delta_pp: number;
+    };
+    models: SurvivorshipModelComparison[];
+  };
+  delisted_cohort_walkforward: {
+    stock_months: number;
+    bad_events: number;
+    base_rate_pct: number;
+    scorecard_top10_flagged: number;
+    scorecard_top10_caught: number;
+    scorecard_top10_recall_pct: number;
+    vol_top10_flagged: number;
+    vol_top10_caught: number;
+    vol_top10_recall_pct: number;
+    tier_de_stock_months: number;
+    tier_de_pct_of_stock_months: number;
+    tier_de_bad_events_caught: number;
+    tier_de_recall_pct: number;
+    tier_e_stock_months: number;
+    tier_e_bad_events_caught: number;
+    tier_e_recall_pct: number;
+  };
+  pre_delisting_summary: {
+    delisted_count: number;
+    avg_peak_to_final_dd_pct: number | null;
+    median_peak_to_final_dd_pct: number | null;
+    window_60d_avg_risk_score: number | null;
+    window_60d_avg_pct_days_tier_de: number | null;
+    window_60d_avg_pct_days_tier_e: number | null;
+    window_60d_avg_pct_days_top10: number | null;
+    window_60d_avg_dd_captured_in_de_pct: number | null;
+    window_120d_avg_risk_score: number | null;
+    window_120d_avg_pct_days_tier_de: number | null;
+    window_120d_avg_pct_days_tier_e: number | null;
+    window_120d_avg_pct_days_top10: number | null;
+    window_120d_avg_dd_captured_in_de_pct: number | null;
+    pct_tickers_tier_de_at_final_day: number;
+    pct_tickers_tier_e_at_final_day: number;
+    pct_tickers_tier_de_at_t_minus_60: number;
+  };
+  pre_delisting_windows: PreDelistingTickerStudy[];
+  combined_by_exchange?: ValidationExchangeRow[];
+}
+
 export interface DashboardBundle {
   meta: BundleMeta;
   market_overview: MarketOverview;
@@ -480,6 +602,7 @@ export interface DashboardBundle {
   ticker_risk_history?: Record<string, RiskHistoryPoint[]>;
   stress_test: StressTestBundle;
   validation: ValidationBundle;
+  survivorship_study?: SurvivorshipStudyBundle | null;
   briefs: MorningBrief[];
   pipeline: PipelineBundle;
   broker_margin_debt?: BrokerMarginDebtBundle | null;

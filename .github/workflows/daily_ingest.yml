@@ -83,6 +83,10 @@ jobs:
         run: |
           python ingestion/update_ohlcv_incremental.py --lookback-days "$LOOKBACK_DAYS"
 
+      - name: Archive VN30 & HNX30 constituents snapshot (if changed, warning-only on failure)
+        continue-on-error: true
+        run: python ingestion/archive_constituents.py
+
       - name: Rebuild dashboard bundle, per-ticker files & validation report
         run: python scripts/build_dashboard_data.py
 

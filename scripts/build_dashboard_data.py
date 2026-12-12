@@ -40,7 +40,12 @@ from risk.metrics import (
 )
 from risk.scoring import build_scorecard_records, compute_risk_scores, generate_alerts
 from risk.stress_test import run_canonical_stress_tests
-from risk.validation import build_clean_adj_levels, run_walkforward_validation, write_validation_report
+from risk.validation import (
+    build_clean_adj_levels,
+    run_survivorship_study,
+    run_walkforward_validation,
+    write_validation_report,
+)
 
 
 def _pct_change_over(series: pd.Series, lookback: int) -> float:
@@ -168,6 +173,7 @@ def maybe_merge_live(
 
 DEFAULT_CSV_PATH = PROJECT_ROOT / "hnx30_daily_prices.csv"
 DEFAULT_OHLCV_PATH = PROJECT_ROOT / "data" / "vn_market_ohlcv.csv.gz"
+DEFAULT_DELISTED_OHLCV_PATH = PROJECT_ROOT / "data" / "delisted_ohlcv.csv.gz"
 DEFAULT_BUNDLE_PATH = PROJECT_ROOT / "web" / "public" / "data" / "dashboard_bundle.json"
 DEFAULT_REPORT_PATH = PROJECT_ROOT / "docs" / "validation_report.md"
 DEFAULT_BRIEF_PATH = PROJECT_ROOT / "output_reports" / "briefs" / "latest_brief.html"
@@ -576,6 +582,7 @@ def build_live_dashboard_bundle(
     use_llm: bool = False,
     ohlcv_recent_days: int = 250,
     risk_history_days: int = 250,
+    delisted_ohlcv_path: Optional[Path | str] = DEFAULT_DELISTED_OHLCV_PATH,
 ) -> Dict[str, Any]:
     """`ohlcv_live` pipeline over the real HOSE + HNX OHLCV dataset (`data/vn_market_ohlcv.csv.gz`)."""
     t0 = time.perf_counter()
@@ -636,7 +643,13 @@ def build_live_dashboard_bundle(
     t_stress_start = time.perf_counter()
     loan_book = generate_synthetic_loan_book(scorecard, risk_cfg=risk_cfg)
     outlier_abs = float(risk_cfg.get("return_outlier_abs", 0.155))
-    clean_levels = build_clean_adj_levels(adj_wide[stock_cols], outlier_abs)
+    clean_levels = build_clean_adj_levels(
+        adj_wide[stock_cols],
+        outlier_abs,
+        close_wide=close_wide[stock_cols],
+        exchange_by_ticker=exchange_by_ticker,
+        risk_cfg=risk_cfg,
+    )
     scenarios = run_canonical_stress_tests(
         loan_book["accounts"],
         clean_levels,
@@ -652,7 +665,7 @@ def build_live_dashboard_bundle(
     }
     t_stress_dur = round(time.perf_counter() - t_stress_start, 3)
 
-    # Step 7: Strict monthly walk-forward validation (exchange-aware bad-event label)
+    # Step 7: Strict monthly walk-forward validation (exchange-aware bad-event label) + survivorship study
     t_val_start = time.perf_counter()
     validation_payload = run_walkforward_validation(
         scored_df,
@@ -662,6 +675,26 @@ def build_live_dashboard_bundle(
         close_df=close_wide,
         exchange_by_ticker=exchange_by_ticker,
     )
+    survivorship_study: Optional[Dict[str, Any]] = None
+    if delisted_ohlcv_path is not None and Path(delisted_ohlcv_path).exists():
+        del_path = Path(delisted_ohlcv_path)
+        del_ohlcv = load_ohlcv_long(del_path)
+        del_audit = _read_crawl_audit(del_path.with_name("delisted_ohlcv_audit.json"))
+        if not del_ohlcv.empty:
+            survivorship_study = run_survivorship_study(
+                current_ohlcv=ohlcv_long,
+                delisted_ohlcv=del_ohlcv,
+                current_validation=validation_payload,
+                risk_cfg=risk_cfg,
+                universe_cfg=universe_cfg,
+                benchmark_col="VNINDEX",
+                delisted_source=(
+                    del_path.resolve().relative_to(PROJECT_ROOT).as_posix()
+                    if del_path.resolve().is_relative_to(PROJECT_ROOT)
+                    else del_path.name
+                ),
+                delisted_audit=del_audit,
+            )
     t_val_dur = round(time.perf_counter() - t_val_start, 3)
 
     by_exchange_counts: Dict[str, int] = {}
@@ -687,6 +720,7 @@ def build_live_dashboard_bundle(
         },
         data_quality=data_quality,
         stress_test={"book_summary": loan_book["book_summary"], "scenarios": scenarios},
+        survivorship_study=survivorship_study,
     )
 
     # Step 8: Morning Briefs (latest 5 sessions; all 3 indices + VN100_EW, real volume/52W signals)
@@ -800,6 +834,7 @@ def build_live_dashboard_bundle(
         "ticker_risk_history": ticker_risk_history,
         "stress_test": stress_test_payload,
         "validation": validation_payload,
+        "survivorship_study": survivorship_study,
         "briefs": briefs,
         "pipeline": pipeline_payload,
         "broker_margin_debt": load_broker_margin_summary(),
@@ -1105,6 +1140,7 @@ def build_legacy_dashboard_bundle(
         "ticker_risk_history": ticker_risk_history,
         "stress_test": stress_test_payload,
         "validation": validation_payload,
+        "survivorship_study": None,
         "briefs": briefs,
         "pipeline": pipeline_payload,
         "broker_margin_debt": load_broker_margin_summary(),

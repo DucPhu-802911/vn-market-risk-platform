@@ -1,0 +1,4 @@
+date,ticker,exchange,open,high,low,close,adj_close,volume,value_vnd,source,reason
+2021-08-10,LCM,HOSE,2.35,2.35,2.29,2.27,2.27,93100,210000000.0,cafef_delisted,ohlc_envelope_violation
+2021-02-08,VIS,HOSE,16.8,17.6,17.0,17.0,17.0,600,10000000.0,cafef_delisted,ohlc_envelope_violation
+2023-02-17,SGO,UPCoM,0.6,0.6,0.6,0.7,0.7,231200,140000000.0,cafef_delisted,ohlc_envelope_violation

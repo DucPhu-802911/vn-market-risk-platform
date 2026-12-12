@@ -64,9 +64,50 @@ The legacy `portfolio_manager.py` originally ranked stocks using full-sample / e
   - `unadjusted_outlier` (**5**): single-session adjusted move beyond +/-15.5% (impossible under any VN band, i.e. a corporate action missing from adj_close): SHB 2020-02-04 (adj +25.9% vs raw -13.9%), MBS 2021-05-17 (adj +49.3% vs raw -19.4%), MWG 2021-08-30 (adj -32.8% vs raw -32.8%), DP3 2023-07-12 (adj +170.4% vs raw +8.2%), GMD 2026-10-07 (adj -30.5% vs raw -30.5%). The return is excluded (NaN) from volatility/beta/Amihud and the level index is carried flat, so it creates neither a fake crash nor a fake bad-event label.
 - **Moves > 15% (raw close)**: **139** sessions, all classified above.
 
-## 5. Known Limitations & Survivorship Disclosure
+## 5. Survivorship Bias Study: Current Universe vs Current + Delisted (PIT)
 
-1. **Survivorship Bias**: the universe is today's 100 VN30 / HOSE mid-cap / HNX30 constituents backfilled to 2020-01-02. Names delisted or dropped from these baskets since 2020 are absent; Databricks Silver supports point-in-time `index_membership` (`effective_from`, `effective_to`) once full exchange history is backfilled.
+To quantify survivorship bias without modifying the main dashboard universe, we ran the exact same point-in-time walk-forward pipeline (`data_mode=ohlcv_live`) on (a) the current **100**-ticker universe and (b) the combined **115**-ticker PIT universe adding **15** verified delisted/suspended HOSE/HNX/UPCoM tickers from `data/delisted_ohlcv.csv.gz` (AMD, ATG, BII, CDO, CLG, GAB, LCM, PVV, PVX, PXT, ROS, SDH, SGO, TGG, VIS). Strict point-in-time: each delisted ticker enters the cross-section on its first trading day and exits after its last active trading day (<= delisting_date); zero look-ahead.
+
+### Side-by-Side Walk-Forward Headline Metrics
+
+- **Current (Survivors Only)**: **7731** stock-months | **225** bad events (base rate **2.91%**)
+- **Current + Delisted (PIT Combined)**: **8057** stock-months (+326) | **269** bad events (+44, base rate **3.34%**, +0.43 pp)
+
+| Model | Current Prec@10% | Combined Prec@10% | Delta (pp) | Current Lift | Combined Lift | Current Caught | Combined Caught |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Margin Risk Scorecard (6-Factor) | 6.15% | 8.60% | +2.45 | 2.11x | 2.58x | 48 | 69 |
+| Baseline 1: Volatility-Only (20D) | 6.79% | 7.73% | +0.94 | 2.33x | 2.32x | 53 | 62 |
+| Baseline 2: Random Selection (Top 10%) | 2.91% | 3.34% | +0.43 | 1.00x | 1.00x | 23 | 27 |
+
+### Delisted Cohort Capture & Pre-Delisting 60D / 120D Risk-Tier Ranking
+
+- **Delisted cohort walk-forward stock-months**: **326** stock-months | **44** bad events (base rate **13.50%** vs current survivors **2.91%**)
+- **Delisted bad-event capture**: Scorecard Top-10% caught **34/44** (77.3% recall); Vol-Only Top-10% caught **24/44** (54.5% recall); Risk Tiers D/E covered **40/44** (90.9% recall; Tier E 0%-margin alone covered **26/44**, **59.1%**).
+- **Pre-delisting 60D / 120D tier averages across 15 delisted names**: avg peak-to-final drawdown **-58.75%** (median **-64.71%**); in the final **60D**, avg risk score **69.89**, rated Tier D/E on **92.4%** of sessions (Tier E **85.3%**), with **89.4%** of down-day return magnitude occurring while already rated Tier D/E on day `t-1` (strictly causal). Over the final **120D**, avg risk score **70.70**, rated Tier D/E on **93.4%** of sessions (causal drawdown capture **91.5%**). **93.3%** were in Tier D/E on their final trading day (**93.3%** in Tier E 0% margin; **93.3%** already in Tier D/E at T-60D).
+
+| Ticker | Exch | PIT Window | Delist Date | Peak->Final DD | 60D Avg Score | 60D % D/E | 120D % D/E | 60D Causal DD Cap (D/E) | Final Tier |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|
+| AMD | HOSE | 2020-01-02..2023-03-08 | 2023-05-31 | -89.2% | 74.8 | 100.0% | 100.0% | 100.0% | E |
+| ATG | HOSE | 2020-01-02..2021-06-11 | 2021-06-11 | 0.0% | 45.4 | 100.0% | 100.0% | n/a | E |
+| BII | HNX | 2020-01-02..2023-12-22 | 2023-12-22 | -98.3% | 81.6 | 100.0% | 100.0% | 100.0% | E |
+| CDO | HOSE | 2020-01-02..2021-05-14 | 2021-05-14 | -43.9% | 83.9 | 100.0% | 100.0% | 100.0% | E |
+| CLG | HOSE | 2020-01-02..2021-06-11 | 2021-06-11 | -70.1% | 51.8 | 100.0% | 100.0% | 100.0% | E |
+| GAB | HOSE | 2020-01-02..2022-03-25 | 2023-07-11 | -0.2% | 44.9 | 100.0% | 100.0% | 100.0% | E |
+| LCM | HOSE | 2020-01-02..2022-06-10 | 2022-06-10 | -70.9% | 87.0 | 100.0% | 100.0% | 100.0% | E |
+| PVV | HNX | 2020-01-02..2021-05-14 | 2021-05-14 | -30.0% | 79.6 | 86.7% | 93.3% | 51.2% | E |
+| PVX | HNX | 2020-01-02..2021-05-14 | 2021-05-14 | -32.3% | 58.1 | 0.0% | 37.5% | 0.0% | C |
+| PXT | HOSE | 2020-01-02..2022-06-24 | 2022-06-24 | -60.4% | 75.3 | 100.0% | 94.2% | 100.0% | E |
+| ROS | HOSE | 2020-01-02..2022-08-11 | 2022-09-05 | -84.4% | 82.9 | 100.0% | 75.8% | 100.0% | E |
+| SDH | UPCoM | 2020-01-02..2022-07-22 | 2022-07-22 | -64.7% | 61.3 | 100.0% | 100.0% | 100.0% | E |
+| SGO | UPCoM | 2020-01-02..2023-02-24 | 2023-02-24 | -80.8% | 70.3 | 100.0% | 100.0% | 100.0% | E |
+| TGG | HOSE | 2020-01-02..2023-09-15 | 2023-12-18 | -96.8% | 88.5 | 100.0% | 100.0% | 100.0% | E |
+| VIS | HOSE | 2020-01-02..2022-04-21 | 2022-05-23 | -59.2% | 63.0 | 100.0% | 100.0% | 100.0% | E |
+
+> **Honest CafeF Coverage Caveat**: additional curated delisted/suspended names (`ART`, `FLC`, `HAI`, `KLF`) were queried from CafeF but excluded from the quantitative study because CafeF wiped their pre-delisting HOSE/HNX history after UPCoM migration and only serves frozen zero-volume post-suspension placeholder ticks (see `data/delisted_ohlcv_audit.json`). No prices are ever fabricated.
+
+## 6. Known Limitations & Survivorship Disclosure
+
+1. **Survivorship Bias (Quantified in Section 5)**: the main dashboard universe remains today's 100 VN30 / HOSE mid-cap / HNX30 constituents backfilled to 2020-01-02. Section 5 quantifies the impact of adding 15 verified delisted/suspended tickers in a strict PIT study, and daily VN30/HNX30 constituents archiving (`data/constituents/YYYY-MM-DD.json`) tracks future rebalances going forward.
 2. **Static Listing Venue**: `exchange` is the CURRENT venue. Sessions a stock spent on UPCoM/HNX before moving to HOSE are evaluated against the HOSE band, so genuine UPCoM/HNX-era floor closes are classified `venue_band_or_transfer` and excluded from floor streaks (conservative: fewer floors, never invented ones).
 3. **Adjusted Price Precision**: adj_close is published with 2 decimals; for heavily adjusted early history this adds rounding noise to daily returns (raw close is unaffected and drives floor detection).
 4. **Synthetic Loan Book**: stress exposures use a deterministic synthetic 5,000-account retail/HNW book (`seed=42`) because real client balances are confidential.

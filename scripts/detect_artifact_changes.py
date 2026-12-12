@@ -21,6 +21,7 @@ DEFAULT_ARTIFACTS = [
     "data/vn_market_ohlcv.csv.gz",
     "data/vn_market_ohlcv_audit.json",
     "data/vn_market_ohlcv_quarantine.csv",
+    "data/constituents",  # directory: dated VN30/HNX30 constituents snapshots (written only on change)
     "web/public/data/dashboard_bundle.json",
     "web/public/data/tickers",  # directory: lazily-fetched per-ticker history files
     "docs/validation_report.md",

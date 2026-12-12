@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -118,6 +118,78 @@ def _rolling_max_drawdown_pct_fast(levels: np.ndarray, window: int = 250) -> np.
     return out
 
 
+def min_price_tick(
+    prices: pd.Series,
+    exchange: str,
+    price_ticks: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> pd.Series:
+    """Return the minimum exchange price tick (in thousand VND) for each price from config brackets.
+
+    Each exchange entry in `price_ticks` is an ascending sequence of `{below, tick}` mappings where
+    `below` is the exclusive upper bound in thousand VND (`None` = unbounded). Returns NaN where
+    `prices` is NaN/non-positive or `exchange` is absent from `price_ticks`.
+    """
+    brackets = price_ticks.get(exchange) if price_ticks else None
+    out = pd.Series(np.nan, index=prices.index, dtype=float)
+    if not brackets:
+        return out
+    vals = pd.to_numeric(prices, errors="coerce")
+    valid = vals.notna() & (vals > 0)
+    if not valid.any():
+        return out
+    assigned = pd.Series(False, index=prices.index, dtype=bool)
+    for rule in brackets:
+        tick_val = float(rule["tick"])
+        below = rule.get("below")
+        mask = (valid & ~assigned) if below is None else (valid & ~assigned & (vals < float(below)))
+        out = out.mask(mask, tick_val)
+        assigned = assigned | mask
+    return out
+
+
+def is_single_tick_move(
+    adj_series: pd.Series,
+    exchange: Optional[str],
+    price_ticks: Mapping[str, Sequence[Mapping[str, Any]]],
+    close_series: Optional[pd.Series] = None,
+    tick_tol: float = 1e-6,
+    ca_div_tol: float = 0.01,
+) -> pd.Series:
+    """True on observed sessions where the price moved by exactly one minimum exchange price tick.
+
+    Strictly causal: at date `t` uses only the current and immediately preceding printed session.
+    When `close_series` is provided, tests the raw traded close against `price_ticks` and requires
+    raw and adjusted returns to agree within `ca_div_tol` so unadjusted corporate actions are never
+    exempted.
+    """
+    idx = adj_series.index
+    false_s = pd.Series(False, index=idx, dtype=bool)
+    if not exchange or not price_ticks or exchange not in price_ticks:
+        return false_s
+
+    adj_obs = pd.to_numeric(adj_series, errors="coerce").dropna()
+    if len(adj_obs) < 2:
+        return false_s
+
+    if close_series is not None:
+        cl_obs = pd.to_numeric(close_series, errors="coerce").dropna()
+        if len(cl_obs) < 2:
+            return false_s
+        prev_px = cl_obs.shift(1)
+        step = (cl_obs - prev_px).abs()
+        tick = min_price_tick(prev_px, exchange, price_ticks)
+        raw_one_tick = ((step - tick).abs() <= tick_tol).fillna(False).reindex(idx, fill_value=False)
+        raw_ret = cl_obs.pct_change().reindex(idx)
+        adj_ret = adj_obs.pct_change().reindex(idx)
+        same_move = ((raw_ret - adj_ret).abs() <= ca_div_tol).fillna(False)
+        return (raw_one_tick & same_move).astype(bool)
+
+    prev_adj = adj_obs.shift(1)
+    step = (adj_obs - prev_adj).abs()
+    tick = min_price_tick(prev_adj, exchange, price_ticks)
+    return ((step - tick).abs() <= tick_tol).fillna(False).reindex(idx, fill_value=False).astype(bool)
+
+
 def classify_band_moves(
     raw_ret: pd.Series,
     adj_ret: pd.Series,
@@ -125,6 +197,7 @@ def classify_band_moves(
     band_tol: float,
     breach_buffer: float,
     outlier_abs: float,
+    single_tick_exempt: Optional[pd.Series] = None,
 ) -> Tuple[pd.Series, pd.Series, pd.Series, pd.Series]:
     """Exchange-aware floor/ceiling detection on the RAW traded close, robust to corporate actions.
 
@@ -150,11 +223,16 @@ def classify_band_moves(
     ca_mask = (~in_band_raw) & diverged & in_band_adj & raw_ret.notna()
     band_ret = band_ret.where(~ca_mask, adj_ret)
 
+    exempt = (
+        single_tick_exempt.reindex(raw_ret.index).fillna(False).astype(bool)
+        if single_tick_exempt is not None
+        else pd.Series(False, index=raw_ret.index, dtype=bool)
+    )
     anomaly = pd.Series("", index=raw_ret.index, dtype=object)
     beyond = (~in_band_raw) & raw_ret.notna()
     anomaly = anomaly.mask(beyond & diverged, ANOMALY_CORPORATE_ACTION)
     anomaly = anomaly.mask(beyond & ~diverged, ANOMALY_VENUE_TRANSFER)
-    anomaly = anomaly.mask(adj_ret.abs() > outlier_abs, ANOMALY_UNADJUSTED)
+    anomaly = anomaly.mask((adj_ret.abs() > outlier_abs) & ~exempt, ANOMALY_UNADJUSTED)
 
     is_floor = (band_ret <= floor_thresh).fillna(False).astype(bool)
     is_ceil = (band_ret >= ceil_thresh).fillna(False).astype(bool)
@@ -183,6 +261,7 @@ def compute_ohlcv_live_metrics(
     meta_map = get_ticker_metadata_map(universe_cfg)
 
     price_bands: Dict[str, float] = {k: float(v) for k, v in risk_cfg["price_bands"].items()}
+    price_ticks: Dict[str, Any] = dict(risk_cfg.get("price_ticks") or {})
     band_tol = float(risk_cfg.get("band_detection_tolerance", 0.005))
     breach_buf = float(risk_cfg.get("dq_band_breach_buffer", 0.005))
     outlier_abs = float(risk_cfg.get("return_outlier_abs", 0.155))
@@ -239,11 +318,20 @@ def compute_ohlcv_live_metrics(
         adj_ret_raw = adj.dropna().pct_change().reindex(dates)
         raw_ret = close.dropna().pct_change().reindex(dates)
 
+        single_tick = is_single_tick_move(adj, exchange, price_ticks, close_series=close)
         band_ret, is_floor, is_ceil, anomaly = classify_band_moves(
-            raw_ret, adj_ret_raw, band, band_tol, breach_buf, outlier_abs
+            raw_ret,
+            adj_ret_raw,
+            band,
+            band_tol,
+            breach_buf,
+            outlier_abs,
+            single_tick_exempt=single_tick,
         )
-        # Clean adjusted return: drop sessions whose adjusted move is impossible under any VN band.
-        ret_1d = adj_ret_raw.where(adj_ret_raw.abs() <= outlier_abs)
+        # Clean adjusted return: drop sessions whose adjusted move is impossible under any VN band,
+        # exempting moves of exactly one minimum exchange price tick.
+        is_outlier = (adj_ret_raw.abs() > outlier_abs) & ~single_tick
+        ret_1d = adj_ret_raw.where(~is_outlier)
         # Causal clean level index (carries the previous level across excluded outlier sessions).
         level = (1.0 + ret_1d.fillna(0.0)).cumprod().where(observed)
         level_ff = level.ffill()
