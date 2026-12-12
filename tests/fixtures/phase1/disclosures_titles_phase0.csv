@@ -1,0 +1,79 @@
+event_date,ticker,exchange,event_type,detail,source_url
+2026-10-16,TTF,HOSE,audit_disclaimer,TTF: Giải trình biến động KQKD bán niên năm 2026 sau soát xét và phương án khắc phục ý kiến từ chối đưa ra kết luận của đơn vị kiểm toán,https://api.hsx.vn/n/api/v1/1/news/2504762
+2026-09-03,KLB,HOSE,audit_qualified,KLB: Giải trình BCTC ý kiến kiểm toán ngoại trừ,https://api.hsx.vn/n/api/v1/1/news/2494282
+2026-09-03,YBM,HOSE,audit_qualified,YBM: Giải trình ý kiến ngoại trừ của kiểm toán tại BCTC soát xét bán niên 2026,https://api.hsx.vn/n/api/v1/1/news/2493719
+2026-08-18,ABS,HOSE,audit_qualified,ABS: Giải trình chênh lệch lợi nhuận và ý kiến ngoại trừ của kiểm toán về BCTC bán niên 2026 soát xét,https://api.hsx.vn/n/api/v1/1/news/2490058
+2026-08-14,APG,HOSE,audit_qualified,APG: Giải trình kết luận kiểm toán ngoại trừ bán niên 2026,https://api.hsx.vn/n/api/v1/1/news/2488932
+2026-06-25,DGC,HOSE,audit_qualified,DGC: Giải trình biện pháp và lộ trình khắc phục cổ phiếu bị cảnh báo do ý kiến kiểm toán ngoại trừ,https://api.hsx.vn/n/api/v1/1/news/2473727
+2026-06-22,DGC,HOSE,audit_qualified,DGC: Giải trình về ý kiến ngoại trừ trong BCTC HN và Riêng kiểm toán năm 2025,https://api.hsx.vn/n/api/v1/1/news/2472636
+2026-04-17,VMD,HOSE,audit_qualified,VMD: Quyết định về việc đưa cổ phiếu vào diện cảnh báo do ý kiến ngoại trừ,https://api.hsx.vn/n/api/v1/1/news/2454227
+2026-04-16,DTA,HOSE,audit_qualified,DTA: Giải trình biến động lợi nhuận và ý kiến kiểm toán ngoại trừ trong BCTC năm 2025,https://api.hsx.vn/n/api/v1/1/news/2453504
+2026-04-02,ABS,HOSE,audit_qualified,ABS: Giải trình về ý kiến ngoại trừ trong báo cáo kiểm toán năm 2025,https://api.hsx.vn/n/api/v1/1/news/2449901
+2026-04-01,APG,HOSE,audit_qualified,APG: Giải trình ý kiến ngoại trừ của kiểm toán trên BCTC năm 2025,https://api.hsx.vn/n/api/v1/1/news/2449461
+2026-04-01,HID,HOSE,audit_qualified,HID: Giải trình ý kiến ngoại trừ của kiểm toán tại BCTC kiểm toán năm 2025,https://api.hsx.vn/n/api/v1/1/news/2449471
+2026-03-30,DQC,HOSE,audit_qualified,DQC: Giải trình ý kiến kiểm toán ngoại trừ BCTC năm 2025,https://api.hsx.vn/n/api/v1/1/news/2447729
+2026-03-23,VAF,HOSE,audit_qualified,VAF: Giải trình ý kiến kiểm toán ngoại trừ tại BCTC kiểm toán năm 2025 và biện pháp khắc phục tình trạng chứng khoán bị kiểm soát,https://api.hsx.vn/n/api/v1/1/news/2446123
+2025-09-03,SMC,HOSE,audit_qualified,SMC: Giải trình biến động LNST và ý kiến ngoại trừ kiểm toán trên BCTC bán niên 2025 đã soát xét,https://api.hsx.vn/n/api/v1/1/news/2401826
+2025-09-03,SRF,HOSE,audit_qualified,SRF: Giải trình biến động LNST và ý kiến ngoại trừ kiểm toán trên BCTC bán niên 2025 đã soát xét,https://api.hsx.vn/n/api/v1/1/news/2401692
+2025-08-28,DQC,HOSE,audit_qualified,DQC: Giải trình ý kiến kiểm toán ngoại trừ tại BCTC soát xét bán niên 2025,https://api.hsx.vn/n/api/v1/1/news/2400483
+2025-08-19,AAT,HOSE,audit_qualified,AAT: Giải trình ý kiến ngoại trừ tại BCTC soát xét bán niên 2025,https://api.hsx.vn/n/api/v1/1/news/2398389
+2025-08-15,ABS,HOSE,audit_qualified,ABS: Giải trình về ý kiến ngoại trừ trong báo cáo kiểm toán bán niên năm 2025,https://api.hsx.vn/n/api/v1/1/news/2397768
+2025-07-16,VCA,HOSE,audit_qualified,VCA: Giải trình ý kiến ngoại trừ BCTC giữa niên độ năm 2025,https://api.hsx.vn/n/api/v1/1/news/2388613
+2026-10-16,DRH,HOSE,control,DRH: Quyết định về việc chuyển cổ phiếu từ diện kiểm soát sang diện hạn chế giao dịch,https://api.hsx.vn/n/api/v1/1/news/2505025
+2026-10-16,PLP,HOSE,control,PLP: Quyết định về việc chuyển cổ phiếu từ diện kiểm soát sang diện hạn chế giao dịch,https://api.hsx.vn/n/api/v1/1/news/2505100
+2026-10-16,VPG,HOSE,control,VPG: Quyết định về việc chuyển cổ phiếu từ diện kiểm soát sang diện hạn chế giao dịch,https://api.hsx.vn/n/api/v1/1/news/2505072
+2026-10-15,VPG,HOSE,control,VPG: Giải trình cổ phiếu bị đưa vào diện kiểm soát và biện pháp khắc phục,https://api.hsx.vn/n/api/v1/1/news/2504479
+2026-10-14,SBV,HOSE,control,SBV: Giải trình nguyên nhân và biện pháp khắc phục tình trạng CK chuyển từ diện cảnh báo sang diện kiểm soát,https://api.hsx.vn/n/api/v1/1/news/2504209
+2026-10-12,VPG,HOSE,control,VPG: Thông báo nhận được Quyết định của HOSE về việc đưa cổ phiếu vào diện kiểm soát,https://api.hsx.vn/n/api/v1/1/news/2503689
+2026-10-02,DRH,HOSE,control,DRH: Quyết định về việc chuyển cổ phiếu từ diện cảnh báo sang diện kiểm soát,https://api.hsx.vn/n/api/v1/1/news/2501946
+2026-10-02,PLP,HOSE,control,PLP: Quyết định về việc chuyển cổ phiếu từ diện cảnh báo sang diện kiểm soát,https://api.hsx.vn/n/api/v1/1/news/2501949
+2026-10-02,VPG,HOSE,control,VPG: Quyết định về việc chuyển cổ phiếu từ diện cảnh báo sang diện kiểm soát,https://api.hsx.vn/n/api/v1/1/news/2501950
+2026-10-01,SBV,HOSE,control,SBV: Quyết định về việc chuyển cổ phiếu từ diện cảnh báo sang diện kiểm soát,https://api.hsx.vn/n/api/v1/1/news/2501386
+2026-10-01,TTF,HOSE,control,TTF: Quyết định về việc đưa cổ phiếu vào diện kiểm soát,https://api.hsx.vn/n/api/v1/1/news/2501383
+2026-09-10,VMD,HOSE,control,VMD: Quyết định về việc chuyển cổ phiếu từ diện kiểm soát sang diện hạn chế giao dịch,https://api.hsx.vn/n/api/v1/1/news/2496127
+2026-09-10,VMD,HOSE,control,"VMD: Giải trình, báo cáo tiến độ khắc phục tình trạng cổ phiếu bị đưa vào diện kiểm soát",https://api.hsx.vn/n/api/v1/1/news/2496147
+2026-08-12,VMD,HOSE,control,VMD: Thông báo về việc chuyển cổ phiếu từ diện cảnh báo sang diện kiểm soát,https://api.hsx.vn/n/api/v1/1/news/2488094
+2026-08-12,VMD,HOSE,control,VMD: Quyết định về việc chuyển cổ phiếu từ diện cảnh báo sang diện kiểm soát,https://api.hsx.vn/n/api/v1/1/news/2488095
+2026-12-11,LGC,HOSE,late_filing,LGC: Nhắc nhở công bố thông tin,https://api.hsx.vn/n/api/v1/1/news/2520537
+2026-12-08,HAP,HOSE,late_filing,HAP: Nhắc nhở chậm CBTT Nghị quyết Hội đồng quản trị,https://api.hsx.vn/n/api/v1/1/news/2519785
+2026-12-08,MCP,HOSE,late_filing,MCP: Nhắc nhở chậm CBTT Thông báo thay đổi nhân sự,https://api.hsx.vn/n/api/v1/1/news/2519640
+2026-11-17,HVN,HOSE,late_filing,HVN: Nhắc nhở chậm CBTT Nghị quyết Hội đồng quản trị,https://api.hsx.vn/n/api/v1/1/news/2514895
+2026-11-06,TNI,HOSE,late_filing,TNI: Nhắc nhở công bố thông tin,https://api.hsx.vn/n/api/v1/1/news/2512013
+2026-11-05,BRC,HOSE,late_filing,BRC: Nhắc nhở chậm công bố Nghị quyết HĐQT về việc thỏa thuận kéo dài thời hạn giữ chức danh Tổng Giám đốc,https://api.hsx.vn/n/api/v1/1/news/2511840
+2026-10-30,SGR,HOSE,late_filing,SGR: Nhắc nhở chậm công bố thông tin,https://api.hsx.vn/n/api/v1/1/news/2510290
+2026-10-14,MZG,HOSE,late_filing,MZG: Nhắc nhở chậm CBTT không đồng thời bằng tiếng Anh tại website,https://api.hsx.vn/n/api/v1/1/news/2504299
+2026-10-09,SVC,HOSE,late_filing,SVC: Nhắc nhở chậm công bố tài liệu lấy ý kiến cổ đông bằng văn bản,https://api.hsx.vn/n/api/v1/1/news/2503263
+2026-10-08,ANT,HOSE,late_filing,ANT: Nhắc nhở chậm CBTT thông báo thay đổi nhân sự,https://api.hsx.vn/n/api/v1/1/news/2503007
+2026-10-07,MSB,HOSE,late_filing,MSB: Nhắc nhở chậm CBTT thay đổi số lượng có quyền biểu quyết,https://api.hsx.vn/n/api/v1/1/news/2502625
+2026-09-30,HSL,HOSE,late_filing,HSL: Nhắc nhở công bố thông tin thay đổi mô hình công ty và loại BCTC,https://api.hsx.vn/n/api/v1/1/news/2501203
+2026-09-30,HTL,HOSE,late_filing,HTL: Nhắc nhở chậm CBTT giao dịch với bên liên quan,https://api.hsx.vn/n/api/v1/1/news/2501182
+2026-09-28,PHR,HOSE,late_filing,PHR: Nhắc nhở chậm công bố thông tin thông báo thay đổi số lượng cổ phiếu có quyền biểu quyết,https://api.hsx.vn/n/api/v1/1/news/2500439
+2026-09-25,ICT,HOSE,late_filing,ICT: Nhắc nhở chậm CBTT Nghị quyết Hội đồng quản trị,https://api.hsx.vn/n/api/v1/1/news/2500109
+2026-09-25,ITC,HOSE,late_filing,ITC: Nhắc nhở chậm CBTT giải trình LNST thay đổi trên 10%,https://api.hsx.vn/n/api/v1/1/news/2500110
+2026-09-24,SBV,HOSE,late_filing,SBV: Nhắc nhở chậm CBTT ký hợp đồng kiểm toán BCTC năm 2026,https://api.hsx.vn/n/api/v1/1/news/2499604
+2026-09-17,CSM,HOSE,late_filing,CSM: Nhắc nhở chậm CBTT thay đổi nội dung đăng ký doanh nghiệp,https://api.hsx.vn/n/api/v1/1/news/2497824
+2026-09-17,SBV,HOSE,late_filing,SBV: Nhắc nhở chậm CBTT thay đổi nội dung đăng ký doanh nghiệp,https://api.hsx.vn/n/api/v1/1/news/2497825
+2026-09-16,DTL,HOSE,late_filing,DTL: Nhắc nhở chậm công bố thông tin Báo cáo tài chính soát xét bán niên năm 2026,https://api.hsx.vn/n/api/v1/1/news/2497493
+2026-10-28,VPG,HOSE,restriction,VPG: Giải trình biện pháp và lộ trình khắc phục tình trạng chứng khoán bị hạn chế giao dịch,https://api.hsx.vn/n/api/v1/1/news/2508871
+2026-10-26,PLP,HOSE,restriction,PLP: Giải trình biện pháp và lộ trình khắc phục tình trạng chứng khoán bị hạn chế giao dịch,https://api.hsx.vn/n/api/v1/1/news/2508114
+2026-10-21,DRH,HOSE,restriction,DRH: Giải trình chứng khoán bị hạn chế giao dịch,https://api.hsx.vn/n/api/v1/1/news/2506619
+2026-10-19,TTF,HOSE,restriction,TTF: Biện pháp và lộ trình khắc phục tình trạng CK vào diện hạn chế giao dịch,https://api.hsx.vn/n/api/v1/1/news/2505347
+2026-10-16,DRH,HOSE,restriction,DRH: Quyết định về việc chuyển cổ phiếu từ diện kiểm soát sang diện hạn chế giao dịch,https://api.hsx.vn/n/api/v1/1/news/2505025
+2026-10-16,PLP,HOSE,restriction,PLP: Quyết định về việc chuyển cổ phiếu từ diện kiểm soát sang diện hạn chế giao dịch,https://api.hsx.vn/n/api/v1/1/news/2505100
+2026-10-16,VPG,HOSE,restriction,VPG: Quyết định về việc chuyển cổ phiếu từ diện kiểm soát sang diện hạn chế giao dịch,https://api.hsx.vn/n/api/v1/1/news/2505072
+2026-10-15,TTF,HOSE,restriction,TTF: Quyết định về việc đưa cổ phiếu vào diện hạn chế giao dịch,https://api.hsx.vn/n/api/v1/1/news/2504536
+2026-10-06,DRH,HOSE,restriction,DRH: Quyết định về việc chuyển cổ phiếu từ diện hạn chế giao dịch sang diện đình chỉ giao dịch,https://api.hsx.vn/n/api/v1/1/news/2502258
+2026-09-10,VMD,HOSE,restriction,VMD: Quyết định về việc chuyển cổ phiếu từ diện kiểm soát sang diện hạn chế giao dịch,https://api.hsx.vn/n/api/v1/1/news/2496127
+2026-06-03,DRH,HOSE,restriction,DRH: Giải trình chứng khoán bị hạn chế giao dịch,https://api.hsx.vn/n/api/v1/1/news/2467399
+2026-10-06,DRH,HOSE,suspension,DRH: Quyết định về việc chuyển cổ phiếu từ diện hạn chế giao dịch sang diện đình chỉ giao dịch,https://api.hsx.vn/n/api/v1/1/news/2502258
+2026-10-02,DRH,HOSE,suspension,DRH: Công văn gửi công ty về việc cổ phiếu DRH rơi vào diện đình chỉ giao dịch,https://api.hsx.vn/n/api/v1/1/news/2501945
+2025-11-06,VMD,HOSE,suspension,VMD: Báo cáo khắc phục tình trạng cổ phiếu vào diện đình chỉ giao dịch,https://api.hsx.vn/n/api/v1/1/news/2416593
+2025-10-24,VMD,HOSE,suspension,VMD: Thông báo về việc đưa cổ phiếu vào diện đình chỉ giao dịch,https://api.hsx.vn/n/api/v1/1/news/2413369
+2025-10-24,VMD,HOSE,suspension,VMD: Quyết định về việc đưa cổ phiếu vào diện đình chỉ giao dịch,https://api.hsx.vn/n/api/v1/1/news/2413370
+2025-10-23,VMD,HOSE,suspension,VMD: Cổ phiếu VMD rơi vào diện đình chỉ giao dịch,https://api.hsx.vn/n/api/v1/1/news/2413025
+2025-10-03,BCG,HOSE,suspension,BCG: Giải trình cổ phiếu bị chuyển từ hạn chế giao dịch sang diện đình chỉ giao dịch và biện pháp khắc phục,https://api.hsx.vn/n/api/v1/1/news/2408217
+2025-10-03,TCD,HOSE,suspension,TCD: Giải trình cổ phiếu bị đưa vào diện đình chỉ giao dịch và biện pháp khắc phục,https://api.hsx.vn/n/api/v1/1/news/2408222
+2025-10-02,BCG,HOSE,suspension,BCG: Quyết định về việc chuyển cổ phiếu từ diện hạn chế giao dịch sang diện đình chỉ giao dịch,https://api.hsx.vn/n/api/v1/1/news/2408041
+2025-10-02,TCD,HOSE,suspension,TCD: Quyết định về việc chuyển cổ phiếu từ diện hạn chế giao dịch sang diện đình chỉ giao dịch,https://api.hsx.vn/n/api/v1/1/news/2408042
+2025-10-01,BCG,HOSE,suspension,BCG: Cổ phiếu BCG rơi vào diện đình chỉ giao dịch,https://api.hsx.vn/n/api/v1/1/news/2407750
+2025-10-01,TCD,HOSE,suspension,TCD: Cổ phiếu TCD rơi vào diện đình chỉ giao dịch,https://api.hsx.vn/n/api/v1/1/news/2407751
