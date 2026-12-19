@@ -2111,3 +2111,33 @@ test('memo_conflict_resolution_keeps_others_changes_in_untouched_sections_and_su
   // Section 3 still holds the other person's newer text: never reverted to the old base.
   await expect(memoPanel.getByTestId('memo-section-early_warning_calls')).toContainText('người khác đã đối chiếu');
 });
+
+test('memo_conflict_resolution_rechecks_sections_edited_while_the_warning_is_open', async ({ page }) => {
+  const state = createInitialState();
+  await installDeskMocks(page, state);
+  await page.goto('/');
+  await page.locator('.sidebar button[title="Risk Memo [MEMO]"]').click();
+  const memoPanel = page.locator('[data-panel-id="memo"]');
+  await page.getByRole('button', { name: /Sign In as Maker/i }).click();
+  await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
+  const seed = state.memos[0];
+
+  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/).fill('- Bản của tôi cho mục 4.');
+  seed.sections = seed.sections.map((x: Record<string, any>) =>
+    x.id === 'early_warning_calls' ? { ...x, body: '- 1 tài khoản gọi ký quỹ (bản của người khác).' }
+      : x.id === 'disclosures_and_watch' ? { ...x, body: '- Bản của người khác cho mục 4.' } : x);
+  seed.revision += 1;
+  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click(); // 409 + reload
+  await expect(memoPanel).toContainText(/409/);
+  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await expect(memoPanel.getByTestId('memo-conflict-banner')).toContainText(/another edit changed the same section/);
+
+  // While the warning is open the maker also edits section 3, which the other person changed too.
+  const sec3 = memoPanel.getByLabel(/Edit 3\. Cảnh báo sớm/);
+  await sec3.fill('- 1 tài khoản gọi ký quỹ (bản của tôi).');
+  await memoPanel.getByRole('button', { name: /Dùng bản mới cho phần xung đột/ }).click();
+  await expect(memoPanel.getByTestId('memo-conflict-banner')).toContainText(/New conflict in early_warning_calls/);
+  await expect(sec3).toHaveValue('- 1 tài khoản gọi ký quỹ (bản của tôi).');
+  expect(seed.sections.find((x: Record<string, any>) => x.id === 'early_warning_calls').body).toBe('- 1 tài khoản gọi ký quỹ (bản của người khác).');
+});

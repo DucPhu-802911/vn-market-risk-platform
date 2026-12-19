@@ -303,6 +303,20 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
   /** Take the server's text for conflicting sections and rebase the edit on the current revision. */
   const acceptServerForConflicts = () => {
     if (!memo || !editBase) return;
+    // Recompute from the buffer as it is NOW: the maker may have edited more sections while the
+    // warning was open. A conflict the maker has not been shown is surfaced first, never discarded.
+    const current = (id: string) => editBuffer[`${memo.id}:${id}`] ?? editBase.bodies[id];
+    const conflictsNow = memo.sections
+      .filter((s) => current(s.id) !== editBase.bodies[s.id] && s.body !== editBase.bodies[s.id])
+      .map((s) => s.id);
+    const unseen = conflictsNow.filter((id) => !conflictSections.includes(id));
+    if (unseen.length) {
+      setConflictSections(conflictsNow);
+      setConflictBanner(
+        `New conflict in ${unseen.join(', ')}: another edit changed it too. Review it, then choose again.`
+      );
+      return;
+    }
     setEditBuffer((prev) => {
       const next = { ...prev };
       for (const s of memo.sections) {
@@ -310,7 +324,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         const mine = prev[key] ?? editBase.bodies[s.id];
         // Conflicting sections and sections I never touched both take the server's current text,
         // so rebasing never turns someone else's newer text back into "my change".
-        if (conflictSections.includes(s.id) || mine === editBase.bodies[s.id]) next[key] = s.body;
+        if (conflictsNow.includes(s.id) || mine === editBase.bodies[s.id]) next[key] = s.body;
       }
       return next;
     });

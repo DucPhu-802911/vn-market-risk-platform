@@ -433,27 +433,60 @@ def _compact_eval_summary(
 
 def _strict_iso_date(raw: Any) -> date | None:
     """A whole YYYY-MM-DD string (as train.py writes it) or None."""
-    if not isinstance(raw, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw.strip()):
+    if not isinstance(raw, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
         return None
     try:
-        return date.fromisoformat(raw.strip())
+        return date.fromisoformat(raw)
     except ValueError:
         return None
 
 
+_FINGERPRINT_KEYS = (
+    "config_hash",
+    "trained_on_rows",
+    "trained_on_positives",
+    "trained_as_of_max",
+    "trained_max_next_announce_date",
+)
+
+
 def _eval_point_in_time_gap(eval_payload: Mapping[str, Any] | None, bundle: Mapping[str, Any], as_of: date) -> str | None:
-    """Why the evaluation file cannot be shown for ``as_of`` (None when it can)."""
+    """Why the evaluation file cannot be shown for ``as_of`` (None when it can).
+
+    The file must describe THIS model (same training fingerprint) and every label it used (final
+    training, inner selection split, each primary/secondary walk-forward fold) must have been
+    announced by ``as_of``; anything missing or malformed withholds it.
+    """
     if not eval_payload:
         return None  # nothing to publish anyway
     art = eval_payload.get("model_artifact") or {}
-    cutoff = _strict_iso_date(art.get("trained_max_next_announce_date"))
-    if cutoff is None:
-        return "label cutoff unknown"
-    if cutoff > as_of:
-        return f"labels announced up to {cutoff.isoformat()}, after as_of"
-    model_hash, eval_hash = bundle.get("config_hash"), eval_payload.get("config_hash") or art.get("config_hash")
-    if model_hash and eval_hash and model_hash != eval_hash:
-        return "evaluation does not belong to this model"
+    for key in _FINGERPRINT_KEYS:
+        model_val = bundle.get(key)
+        eval_val = art.get(key) if key != "config_hash" else (art.get(key) or eval_payload.get(key))
+        if model_val is None or eval_val is None or model_val != eval_val:
+            return "evaluation does not belong to this model (training fingerprint mismatch)"
+    dates: list[Any] = [art.get("trained_max_next_announce_date")]
+    inner = ((eval_payload.get("model_selection") or {}).get("inner_split") or {})
+    if inner.get("available"):
+        dates.append(inner.get("inner_train_max_next_announce_date"))
+    for part in ("primary", "secondary"):
+        block = eval_payload.get(part)
+        if block is None:
+            continue
+        folds = block.get("folds") if isinstance(block, Mapping) else None
+        if not isinstance(folds, list) or not folds:
+            return f"{part} folds missing"
+        for fold in folds:
+            if not isinstance(fold, Mapping):
+                return f"{part} fold malformed"
+            dates.append(fold.get("next_list_announce_date"))
+            dates.append(fold.get("train_max_next_announce_date"))
+    parsed = [_strict_iso_date(d) for d in dates]
+    if any(d is None for d in parsed):
+        return "label announcement date unknown"
+    latest = max(parsed)
+    if latest > as_of:
+        return f"labels announced up to {latest.isoformat()}, after as_of"
     return None
 
 

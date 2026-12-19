@@ -270,7 +270,8 @@ def test_bundle_payload_schema_and_no_official_list_overlap(tmp_path: Path) -> N
     eval_stub = {
         "model_version": cfg["model_version"],
         "config_hash": bundle["config_hash"],
-        "model_artifact": {"trained_max_next_announce_date": bundle["trained_max_next_announce_date"]},
+        "model_artifact": {k: bundle[k] for k in ("config_hash", "trained_on_rows", "trained_on_positives",
+                                                   "trained_as_of_max", "trained_max_next_announce_date")},
         "primary": {
             "summary": {
                 "folds_evaluated": 10,
@@ -291,6 +292,9 @@ def test_bundle_payload_schema_and_no_official_list_overlap(tmp_path: Path) -> N
         },
     }
 
+    cutoff = bundle["trained_max_next_announce_date"]
+    eval_stub["primary"]["folds"] = [{"next_list_announce_date": cutoff, "train_max_next_announce_date": cutoff}]
+
     payload = build_marginability_bundle_payload(
         as_of=as_of,
         model_bundle=bundle,
@@ -309,7 +313,9 @@ def test_bundle_payload_schema_and_no_official_list_overlap(tmp_path: Path) -> N
     assert payload["eval_summary"]  # evaluation of this model, labels <= as_of: published
 
     # Same valid model, but an evaluation file whose labels post-date as_of: metrics withheld.
-    future_eval = {**eval_stub, "model_artifact": {"trained_max_next_announce_date": "2026-10-08"}}
+    # Same model fingerprint, but one walk-forward fold used a label announced after as_of.
+    future_eval = {**eval_stub, "primary": {**eval_stub["primary"], "folds": [
+        {"next_list_announce_date": "2026-10-08", "train_max_next_announce_date": "2026-07-09"}]}}
     later = build_marginability_bundle_payload(
         as_of=as_of, model_bundle=bundle, eval_payload=future_eval, ohlcv=ohlcv,
         delisted_ohlcv=pd.DataFrame(), benchmark_ohlcv=pd.DataFrame(), events=pd.DataFrame(),
@@ -317,6 +323,15 @@ def test_bundle_payload_schema_and_no_official_list_overlap(tmp_path: Path) -> N
     )
     assert later["eval_summary"] == {} and "after as_of" in later["unavailable_reason"]
     assert later["scores_top"] == payload["scores_top"]
+
+    # Another training run with the same config hash (different rows) is not this model's evaluation.
+    other_run = {**eval_stub, "model_artifact": {**eval_stub["model_artifact"], "trained_on_rows": -1}}
+    mism = build_marginability_bundle_payload(
+        as_of=as_of, model_bundle=bundle, eval_payload=other_run, ohlcv=ohlcv,
+        delisted_ohlcv=pd.DataFrame(), benchmark_ohlcv=pd.DataFrame(), events=pd.DataFrame(),
+        financials=pd.DataFrame(), lists=lists, universe_history=universe, cfg=cfg,
+    )
+    assert mism["eval_summary"] == {} and "fingerprint" in mism["unavailable_reason"]
     assert payload["as_of"] == "2025-01-10"
     assert payload["model_version"] == cfg["model_version"]
     assert payload["data_mode"] == cfg["scoring"]["data_mode"]
