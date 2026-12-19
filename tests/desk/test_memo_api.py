@@ -111,6 +111,15 @@ class _InMemoryMemoRepo(_InMemoryDeskRepo):
             return res
         if name == "desk_publish_memo":
             return self._publish_memo(str(params["p_workspace_id"]), params["p_payload"])
+        if name == "desk_publish_memo_checked":
+            # Mirrors 20261220_desk_memo_publish_checked.sql: current snapshot must be the expected one.
+            ws = self.workspaces[str(params["p_workspace_id"])]
+            current = next((s for s in self.call_snapshots if s["policy_id"] == ws["current_policy_id"]), None)
+            p = params["p_payload"]
+            if current is None or str(current["id"]) != str(params["p_expected_snapshot_id"]) \
+                    or str(current["run_id"]) != str(p["run_id"]) or str(current["as_of"]) != str(p["as_of"]):
+                raise DeskRepositoryError("[DESK_CONFLICT] session_changed", status_code=400, code="55000")
+            return self._publish_memo(str(params["p_workspace_id"]), p)
         if name == "desk_memo_transition":
             return self._memo_transition(params)
         return super().rpc(name, params)
@@ -244,7 +253,7 @@ def test_draft_without_key_creates_deterministic_memo_and_replays(memo_env) -> N
     memo = res.json()["memo"]
     assert memo["source_kind"] == "deterministic_template" and memo["as_of"] == "2026-12-11"
     assert [s["id"] for s in memo["sections"]][0] == "market_overview" and len(memo["sections"]) == 5
-    payload = next(p for n, p in repo.rpc_log if n == "desk_publish_memo")["p_payload"]
+    payload = next(p for n, p in repo.rpc_log if n.startswith("desk_publish_memo"))["p_payload"]
     assert "account_id" not in json.dumps(payload) and "ACC_" not in json.dumps(payload)
     assert payload["actor_role"] == "maker" and payload["run_id"] == str(repo.run_id)
     replay = _draft(client, repo, idem=idem)
@@ -358,6 +367,10 @@ def test_daily_memo_step_publishes_deterministic_memo_and_respects_edits() -> No
     assert protected["status"] == "skipped" and protected["skip_reason"] == "existing_demo_memo_protected"
 
 
+# The template's early-warning clause (as generated from the fixture book).
+_CALLS_ORIG = "1 tài khoản gọi ký quỹ (hiện tại hoặc dưới kịch bản căng thẳng), 0 tài khoản giải chấp"
+
+
 # -- dot review of PR #5: HIGH regressions -------------------------------------------------------------
 def _sections(memo: dict[str, Any]) -> list[dict[str, str]]:
     return [{"id": s["id"], "body": s["body"]} for s in memo["sections"]]
@@ -396,7 +409,7 @@ def test_edit_cannot_swap_figures_between_measures(memo_env) -> None:
     base = f"/api/desk/workspaces/{repo.demo_ws_id}/memos/{memo['id']}"
     sections = _sections(memo)
     calls = next(s for s in sections if s["id"] == "early_warning_calls")
-    original = "1 tài khoản gọi ký quỹ, 0 tài khoản giải chấp"
+    original = _CALLS_ORIG
     assert original in calls["body"]
     calls["body"] = calls["body"].replace(original, "0 tài khoản gọi ký quỹ, 1 tài khoản giải chấp")
     r = client.post(f"{base}/edit", json={"sections": sections, "expected_revision": 1}, headers=_h("maker-token"))
@@ -429,7 +442,7 @@ def test_draft_refuses_sessions_it_cannot_reconstruct(memo_env) -> None:
     repo.proposals[0] = {**repo.proposals[0], "run_id": str(uuid.uuid4())}  # carried over from another run
     r = _draft(client, repo)
     assert r.status_code == 409 and r.json()["detail"]["code"] == "proposal_set_incomplete"
-    assert not any(n == "desk_publish_memo" for n, _ in repo.rpc_log)
+    assert not any(n.startswith("desk_publish_memo") for n, _ in repo.rpc_log)
 
 
 @pytest.mark.parametrize("field,value", [("approved_at", "2026-12-12T01:00:00+00:00"), ("as_of", "2026-12-12")])
@@ -503,6 +516,23 @@ def test_edit_pii_check_uses_the_memos_own_snapshot(memo_env) -> None:
     assert r.status_code == 409 and r.json()["detail"]["code"] == "memo_snapshot_unverifiable"
 
 
+def test_publish_refuses_when_a_run_lands_between_build_and_write(memo_env, monkeypatch) -> None:
+    """The last window: a new snapshot appears after the API's re-check, before the memo is written."""
+    client, repo = memo_env
+    import risk.desk.memo as memo_mod
+    original = memo_mod.generate_daily_memo
+
+    def generate_then_new_run(ctx, **kw):
+        result = original(ctx, **kw)
+        _rotate_policy_with_new_snapshot(repo, "ACC-0001")  # EOD publishes a new snapshot right now
+        return result
+
+    monkeypatch.setattr(memo_mod, "generate_daily_memo", generate_then_new_run)
+    r = _draft(client, repo)
+    assert r.status_code == 409, r.text
+    assert repo.memos == []
+
+
 def test_draft_refuses_when_the_session_changes_while_reading(memo_env) -> None:
     client, repo = memo_env
     original_rpc = repo.rpc
@@ -516,7 +546,7 @@ def test_draft_refuses_when_the_session_changes_while_reading(memo_env) -> None:
     repo.rpc = rpc  # type: ignore[method-assign]
     r = _draft(client, repo)
     assert r.status_code == 409 and r.json()["detail"]["code"] == "session_changed"
-    assert not any(n == "desk_publish_memo" for n, _ in repo.rpc_log)
+    assert not any(n.startswith("desk_publish_memo") for n, _ in repo.rpc_log)
 
 
 @pytest.mark.parametrize("swapped", [
@@ -530,7 +560,7 @@ def test_edit_swap_is_caught_whatever_the_phrasing(memo_env, swapped: str) -> No
     base = f"/api/desk/workspaces/{repo.demo_ws_id}/memos/{memo['id']}"
     sections = _sections(memo)
     calls = next(s for s in sections if s["id"] == "early_warning_calls")
-    calls["body"] = calls["body"].replace("1 tài khoản gọi ký quỹ, 0 tài khoản giải chấp", swapped)
+    calls["body"] = calls["body"].replace(_CALLS_ORIG, swapped)
     r = client.post(f"{base}/edit", json={"sections": sections, "expected_revision": 1}, headers=_h("maker-token"))
     assert r.status_code == 422, r.text
 
@@ -613,3 +643,59 @@ def test_draft_validation_error_does_not_echo_the_offending_value(memo_env, monk
     monkeypatch.setattr(memo_mod, "build_memo_context", boom)
     r = _draft(client, repo)
     assert r.status_code == 422 and "ACC-0001" not in r.text
+
+
+# -- dot review of PR #5, round 4: HIGH regressions ----------------------------------------------------
+def _edit(client, repo, memo_id: str, sections, rev: int):
+    return client.post(f"/api/desk/workspaces/{repo.demo_ws_id}/memos/{memo_id}/edit",
+                       json={"sections": sections, "expected_revision": rev}, headers=_h("maker-token"))
+
+
+def test_edit_number_after_so_is_still_bound(memo_env) -> None:
+    client, repo = memo_env
+    memo = _draft(client, repo).json()["memo"]
+    sections = _sections(memo)
+    sections[2]["body"] += "\n- Có tổng số 1 tài khoản thuộc diện giải chấp."  # 1 is the margin-call count
+    assert _edit(client, repo, memo["id"], sections, 1).status_code == 422
+
+
+@pytest.mark.parametrize("amount", ["0.025 triệu đồng", "0.025 đồng", "25 tỷ VND"])
+def test_edit_amount_must_keep_its_unit(memo_env, amount: str) -> None:
+    client, repo = memo_env
+    memo = _draft(client, repo).json()["memo"]
+    sections = _sections(memo)
+    assert "0.025 tỷ VND" in sections[0]["body"]
+    sections[0]["body"] = sections[0]["body"].replace("0.025 tỷ VND", amount)
+    assert _edit(client, repo, memo["id"], sections, 1).status_code == 422
+
+
+def test_bindings_come_from_the_generated_revision_not_the_last_edit(memo_env) -> None:
+    client, repo = memo_env
+    memo = _draft(client, repo).json()["memo"]
+    sections = _sections(memo)
+    calls = next(s for s in sections if s["id"] == "early_warning_calls")
+    original_calls = calls["body"]
+    calls["body"] = "- Tổng hợp cảnh báo sớm: xem chi tiết danh sách tài khoản."  # drops every figure
+    r1 = _edit(client, repo, memo["id"], sections, 1)
+    assert r1.status_code == 200, r1.text
+    calls["body"] = original_calls  # restore the true figures in a later edit
+    r2 = _edit(client, repo, memo["id"], sections, 2)
+    assert r2.status_code == 200, r2.text
+    calls["body"] = original_calls.replace(_CALLS_ORIG, "0 tài khoản gọi ký quỹ, 1 tài khoản giải chấp")
+    assert _edit(client, repo, memo["id"], sections, 3).status_code == 422
+
+
+def test_demo_clone_counts_every_copied_row_but_the_memo_covers_the_session(memo_env) -> None:
+    client, repo = memo_env
+    repo.audit_log.clear()
+    older = {**repo.proposals[0], "id": str(uuid.uuid4()), "ticker": "OLD", "as_of": "2026-12-04"}
+    repo.proposals.append(older)  # copied by the clone with its older date and the new run id
+    repo.audit_log.append({
+        "workspace_id": str(repo.demo_ws_id), "event_id": 900002, "entity_type": "workspace",
+        "entity_id": str(repo.demo_ws_id), "action": "workspace_rotated_from_system",
+        "after_state": {"cloned_run_id": str(repo.run_id), "cloned_proposal_count": 3}, "created_at": _NOW,
+    })
+    r = _draft(client, repo)
+    assert r.status_code == 201, r.text
+    body = next(s["body"] for s in r.json()["memo"]["sections"] if s["id"] == "market_overview")
+    assert "tổng 2 đề xuất" in body and "OLD" not in json.dumps(r.json()["memo"])

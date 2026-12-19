@@ -1784,3 +1784,61 @@ def test_memo_two_maker_authorship_causal_dates_policy_rotation_and_guard_meta(d
                         (datetime(2026, 12, 13, 17, 17, 0, tzinfo=timezone.utc),),
                     )
         assert exc_rot.value.sqlstate == "55000"
+
+
+def test_checked_memo_publish_refuses_a_superseded_snapshot(desk_pg_db: str) -> None:
+    """20261220: desk_publish_memo_checked publishes only against the workspace's current snapshot."""
+    import psycopg
+    from psycopg import errors
+
+    ws_id = uuid.uuid4()
+    with psycopg.connect(desk_pg_db, autocommit=True) as conn:
+        ids = _seed_ws_for_memo(conn, ws_id, kind="demo", generation=1)
+        book_id, snap_old, snap_new = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO public.loan_books (workspace_id, id, as_of, source_kind, seed, accounts, content_hash) "
+                "VALUES (%s, %s, '2026-12-11', 'synthetic', 42, '[]'::jsonb, 'book-hash-1')", (ws_id, book_id))
+            cur.execute(
+                "INSERT INTO public.call_snapshots (workspace_id, id, as_of, policy_id, book_id, run_id, data_mode, rows, "
+                "content_hash, created_at) VALUES (%s, %s, '2026-12-11', %s, %s, %s, 'full_market_live', '[]'::jsonb, "
+                "'snap-1', '2026-12-11T10:00:00Z')", (ws_id, snap_old, ids["pol_id"], book_id, ids["run_id"]))
+        payload = _publish_memo_payload(run_id=ids["run_id"], policy_id=ids["pol_id"])
+
+        def checked(expected: uuid.UUID) -> dict[str, Any]:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute("SET LOCAL ROLE service_role")
+                    cur.execute("SELECT public.desk_publish_memo_checked(%s, %s::jsonb, %s)",
+                                (ws_id, json.dumps(payload), expected))
+                    return cur.fetchone()[0]
+
+        # A newer snapshot of the same policy lands (a later run): the old expectation is refused.
+        new_run = uuid.uuid4()
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO public.desk_runs (workspace_id, id, as_of, input_hash, evidence, data_mode, model_version, "
+                "config_hash) VALUES (%s, %s, '2026-12-12', 'hash-new', '{}'::jsonb, 'full_market_live', 'v1', 'cfg-1')",
+                (ws_id, new_run))
+            cur.execute(
+                "INSERT INTO public.call_snapshots (workspace_id, id, as_of, policy_id, book_id, run_id, data_mode, rows, "
+                "content_hash, created_at) VALUES (%s, %s, '2026-12-12', %s, %s, %s, 'full_market_live', '[]'::jsonb, "
+                "'snap-2', '2026-12-12T10:00:00Z')", (ws_id, snap_new, ids["pol_id"], book_id, new_run))
+        with pytest.raises(errors.ObjectNotInPrerequisiteState, match="session_changed"):
+            checked(snap_old)
+        with conn.cursor() as cur:
+            cur.execute("SELECT count(*) FROM public.memos WHERE workspace_id = %s", (ws_id,))
+            assert cur.fetchone()[0] == 0
+
+        # Against the current snapshot (payload rebuilt for its run) the memo is published.
+        payload = _publish_memo_payload(as_of="2026-12-12", run_id=new_run, policy_id=ids["pol_id"])
+        res = checked(snap_new)
+        assert res["created"] is True
+
+        # Not callable by anon/authenticated.
+        with pytest.raises(errors.InsufficientPrivilege):
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute("SET LOCAL ROLE authenticated")
+                    cur.execute("SELECT public.desk_publish_memo_checked(%s, %s::jsonb, %s)",
+                                (ws_id, json.dumps(payload), snap_new))
