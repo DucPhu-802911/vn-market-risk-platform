@@ -218,7 +218,7 @@ def test_llm_text_is_checked_strictly_for_numeric_account_ids_and_diagnostics_ar
     assert not any("908172" in x for x in s["rejected_numbers"] + s["citation_errors"])
 
 
-@pytest.mark.parametrize("cutoff", [None, "not-a-date"])
+@pytest.mark.parametrize("cutoff", [None, "not-a-date", "2020-01-01junk", "2020-01-01T00:00:00", 20200101])
 def test_eval_withholds_scores_when_the_label_cutoff_is_unknown(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cutoff) -> None:
     import risk.marginability.score as score_mod
     from risk.desk import memo_eval

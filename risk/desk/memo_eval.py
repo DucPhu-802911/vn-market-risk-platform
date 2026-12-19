@@ -208,6 +208,16 @@ class MemoInputs:
     events: pd.DataFrame | None
 
 
+def _strict_iso_date(raw: Any) -> date | None:
+    """A whole YYYY-MM-DD value (as train.py writes it) or None: no prefix tolerance."""
+    if not isinstance(raw, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw.strip()):
+        return None
+    try:
+        return date.fromisoformat(raw.strip())
+    except ValueError:
+        return None
+
+
 def _point_in_time_score_inputs(as_of: date, model_path: Path | None = None) -> dict[str, Any]:
     """Withhold the committed model's scores from a session its training labels post-date.
 
@@ -226,10 +236,7 @@ def _point_in_time_score_inputs(as_of: date, model_path: Path | None = None) -> 
     # Only the last label ANNOUNCEMENT date proves what the model saw; an observation date
     # (trained_as_of_max) does not. Missing or malformed -> no scores, with the reason recorded.
     raw = bundle.get("trained_max_next_announce_date")
-    try:
-        label_cutoff = date.fromisoformat(str(raw)[:10]) if raw else None
-    except ValueError:
-        label_cutoff = None
+    label_cutoff = _strict_iso_date(raw)
     if label_cutoff is None:
         return {"scores": pd.DataFrame(columns=SCORE_COLUMNS), "model_version": "withheld:label-cutoff-unknown"}
     if label_cutoff <= as_of:
