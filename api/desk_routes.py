@@ -1439,17 +1439,20 @@ def draft_memo(
     # The session's proposal set = active rows of the snapshot's run (a refresh re-dates every payload
     # row to its run; superseded revisions keep their old run). Its size must match what the refresh
     # (or the demo clone) recorded, otherwise the set cannot be proven complete.
-    proposals = [
-        p for p in _page_all(repo, "proposals", workspace_id, filters={"as_of": as_of, "run_id": meta["run_id"]},
+    run_rows = [
+        p for p in _page_all(repo, "proposals", workspace_id, filters={"run_id": meta["run_id"]},
                              max_pages=_MAX_MEMO_PROPOSAL_PAGES)
         if str(p.get("status") or "") != "superseded"
     ]
+    # Completeness is checked on everything the run holds (a refresh writes only session rows; a demo
+    # clone copies every active system row, some with older dates). The memo covers the session's rows.
     expected_count = _expected_proposal_count(repo, workspace_id, meta["run_id"])
     if expected_count is None:
         raise _memo_conflict("The run's proposal refresh record was not found; the proposal set cannot be "
                              "verified.", "proposal_completeness_unverifiable")
-    if len(proposals) != expected_count:
+    if len(run_rows) != expected_count:
         raise _memo_conflict("The proposal set is incomplete for the snapshot's run.", "proposal_set_incomplete")
+    proposals = [p for p in run_rows if str(p.get("as_of") or "")[:10] == as_of.isoformat()]
     decisions = _page_all(
         repo, "decisions", workspace_id, filters=None, max_pages=_MAX_MEMO_DECISION_PAGES,
         # newest first: once a page reaches decisions older than the memo date, stop reading
@@ -1557,7 +1560,14 @@ def edit_memo(
 
     # Figures stay bound to the measure (and exchange) the guarded stored memo stated them for,
     # whatever the phrasing (strict clause check).
-    stored_bindings = bound_measure_values_from_sections(memo.get("sections") or [], citations)
+    # Bindings come from the immutable revision 1 (the guarded generated memo), never from a later
+    # edit: an earlier edit that dropped a figure must not lose its true value for later edits.
+    base_revs = _page_all(repo, "memo_revisions", workspace_id, filters={"memo_id": memo_id, "revision": 1},
+                          max_pages=1)
+    if len(base_revs) != 1:
+        raise _memo_conflict("The memo's generated revision is unavailable; edits cannot be verified.",
+                             "memo_baseline_unavailable")
+    stored_bindings = bound_measure_values_from_sections(base_revs[0].get("sections") or [], citations)
     validation = validate_memo_output(sections, memo.get("allowed_numbers") or [], citations,
                                       bound_values=stored_bindings, strict_bindings=True)
     if not validation.passed:

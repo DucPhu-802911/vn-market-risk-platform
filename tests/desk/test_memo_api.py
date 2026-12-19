@@ -643,3 +643,59 @@ def test_draft_validation_error_does_not_echo_the_offending_value(memo_env, monk
     monkeypatch.setattr(memo_mod, "build_memo_context", boom)
     r = _draft(client, repo)
     assert r.status_code == 422 and "ACC-0001" not in r.text
+
+
+# -- dot review of PR #5, round 4: HIGH regressions ----------------------------------------------------
+def _edit(client, repo, memo_id: str, sections, rev: int):
+    return client.post(f"/api/desk/workspaces/{repo.demo_ws_id}/memos/{memo_id}/edit",
+                       json={"sections": sections, "expected_revision": rev}, headers=_h("maker-token"))
+
+
+def test_edit_number_after_so_is_still_bound(memo_env) -> None:
+    client, repo = memo_env
+    memo = _draft(client, repo).json()["memo"]
+    sections = _sections(memo)
+    sections[2]["body"] += "\n- Có tổng số 1 tài khoản thuộc diện giải chấp."  # 1 is the margin-call count
+    assert _edit(client, repo, memo["id"], sections, 1).status_code == 422
+
+
+@pytest.mark.parametrize("amount", ["0.025 triệu đồng", "0.025 đồng", "25 tỷ VND"])
+def test_edit_amount_must_keep_its_unit(memo_env, amount: str) -> None:
+    client, repo = memo_env
+    memo = _draft(client, repo).json()["memo"]
+    sections = _sections(memo)
+    assert "0.025 tỷ VND" in sections[0]["body"]
+    sections[0]["body"] = sections[0]["body"].replace("0.025 tỷ VND", amount)
+    assert _edit(client, repo, memo["id"], sections, 1).status_code == 422
+
+
+def test_bindings_come_from_the_generated_revision_not_the_last_edit(memo_env) -> None:
+    client, repo = memo_env
+    memo = _draft(client, repo).json()["memo"]
+    sections = _sections(memo)
+    calls = next(s for s in sections if s["id"] == "early_warning_calls")
+    original_calls = calls["body"]
+    calls["body"] = "- Tổng hợp cảnh báo sớm: xem chi tiết danh sách tài khoản."  # drops every figure
+    r1 = _edit(client, repo, memo["id"], sections, 1)
+    assert r1.status_code == 200, r1.text
+    calls["body"] = original_calls  # restore the true figures in a later edit
+    r2 = _edit(client, repo, memo["id"], sections, 2)
+    assert r2.status_code == 200, r2.text
+    calls["body"] = original_calls.replace(_CALLS_ORIG, "0 tài khoản gọi ký quỹ, 1 tài khoản giải chấp")
+    assert _edit(client, repo, memo["id"], sections, 3).status_code == 422
+
+
+def test_demo_clone_counts_every_copied_row_but_the_memo_covers_the_session(memo_env) -> None:
+    client, repo = memo_env
+    repo.audit_log.clear()
+    older = {**repo.proposals[0], "id": str(uuid.uuid4()), "ticker": "OLD", "as_of": "2026-12-04"}
+    repo.proposals.append(older)  # copied by the clone with its older date and the new run id
+    repo.audit_log.append({
+        "workspace_id": str(repo.demo_ws_id), "event_id": 900002, "entity_type": "workspace",
+        "entity_id": str(repo.demo_ws_id), "action": "workspace_rotated_from_system",
+        "after_state": {"cloned_run_id": str(repo.run_id), "cloned_proposal_count": 3}, "created_at": _NOW,
+    })
+    r = _draft(client, repo)
+    assert r.status_code == 201, r.text
+    body = next(s["body"] for s in r.json()["memo"]["sections"] if s["id"] == "market_overview")
+    assert "tổng 2 đề xuất" in body and "OLD" not in json.dumps(r.json()["memo"])

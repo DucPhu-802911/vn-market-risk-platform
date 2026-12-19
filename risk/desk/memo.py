@@ -1976,7 +1976,7 @@ _CLAUSE_NUM_RE = re.compile(r"(?<![\d.,\[])(\d+(?:[.,]\d+)*)(?![\d\]]|[.,]\d)(\s
 
 
 _LEGAL_REF_CUE_RE = re.compile(
-    r"(?:điều|khoản|điểm|mục|chương|phụ\s*lục|thông\s*tư|nghị\s*định|quyết\s*định|luật|số|ngày|tháng|năm)\s*$",
+    r"(?:điều|khoản|điểm|mục|chương|phụ\s*lục|thông\s*tư|nghị\s*định|quyết\s*định|luật|số\s*hiệu|ngày|tháng|năm)\s*$",
     re.IGNORECASE | re.UNICODE,
 )
 
@@ -1988,16 +1988,29 @@ def _is_reference_number(text: str, start: int, end: int) -> bool:
     return bool(_LEGAL_REF_CUE_RE.search(text[max(0, start - 20):start]))
 
 
-def _clause_binding_violations(unit: str, bound_values: Mapping[str, set[float]]) -> list[str]:
-    """Phrasing-independent swap check for human edits.
+_UNIT_TY_RE = re.compile(r"^\s*(?:tỷ|tỉ)\b", re.IGNORECASE | re.UNICODE)
+_UNIT_DONG_RE = re.compile(r"^\s*(?:đồng|vnđ|vnd|đ)\b", re.IGNORECASE | re.UNICODE)
+_UNIT_OTHER_RE = re.compile(r"^\s*(?:triệu|tr\b|nghìn|ngàn|ngan|k\b|usd|\$)", re.IGNORECASE | re.UNICODE)
+_AMOUNT_MEASURES = frozenset({"shortfall_bn_vnd"})
 
-    Within each clause that names a measure, every figure (except percentages, dates and legal
-    references) is assigned to the nearest measure keyword (the next one in the clause, else the
-    previous one) and must be a value of THAT measure. "1 tài khoản phải giải chấp" therefore fails
-    when 1 is the margin-call count, and "90 tài khoản phải gọi ký quỹ" fails even though 90 is a real
-    figure elsewhere (the disclosure window), however the sentence is worded.
+
+def _amount_unit(text: str, end: int) -> str | None:
+    tail = text[end:end + 14]
+    if _UNIT_TY_RE.match(tail):
+        return "tỷ"
+    if _UNIT_OTHER_RE.match(tail):
+        return "other"
+    if _UNIT_DONG_RE.match(tail):
+        return "đồng"
+    return None
+
+
+def _clause_number_assignments(unit: str) -> Iterator[tuple[str, float, str, str | None]]:
+    """(measure, value, raw, unit tag) for every figure in a clause that names a measure.
+
+    A figure belongs to the next measure keyword in its clause, else the previous one. Percentages,
+    dates, document numbers and article/clause references are skipped.
     """
-    errors: list[str] = []
     bounds = [0, *[m.end() for m in _CLAUSE_END_RE.finditer(unit)], len(unit)]
     for start, end in zip(bounds, bounds[1:]):
         clause = unit[start:end]
@@ -2015,9 +2028,32 @@ def _clause_binding_violations(unit: str, bound_values: Mapping[str, set[float]]
                 continue
             after = [k for k in kws if k[0] >= nm.end()]
             name = after[0][1] if after else max(kws)[1]
-            allowed = {v for key, vals in bound_values.items() if key == name or key.startswith(name + "@") for v in vals}
-            if num not in allowed:
-                errors.append(f"{name}~{nm.group(1)}")
+            yield name, num, nm.group(1), _amount_unit(clause, nm.end())
+
+
+def _clause_binding_violations(unit: str, bound_values: Mapping[str, set[float]]) -> list[str]:
+    """Phrasing-independent swap check for human edits.
+
+    Within each clause that names a measure, every figure (except percentages, dates and legal
+    references) is assigned to the nearest measure keyword (the next one in the clause, else the
+    previous one) and must be a value of THAT measure. "1 tài khoản phải giải chấp" therefore fails
+    when 1 is the margin-call count, and "90 tài khoản phải gọi ký quỹ" fails even though 90 is a real
+    figure elsewhere (the disclosure window), however the sentence is worded.
+    """
+    errors: list[str] = []
+    for name, num, raw, unit_tag in _clause_number_assignments(unit):
+        if unit_tag == "other":
+            errors.append(f"{name}~{raw}:unit")  # the memo states amounts in tỷ VND or đồng only
+            continue
+        if name in _AMOUNT_MEASURES:
+            # An amount must match a value stated with the SAME unit (0.025 tỷ is not 0.025 triệu/đồng).
+            allowed = {v for key, vals in bound_values.items()
+                       if key.startswith(name) and key.endswith(f"#{unit_tag}") for v in vals} if unit_tag else set()
+        else:
+            allowed = {v for key, vals in bound_values.items()
+                       if (key == name or key.startswith(name + "@")) for v in vals}
+        if num not in allowed:
+            errors.append(f"{name}~{raw}")
     return errors
 
 
@@ -2049,6 +2085,9 @@ def bound_measure_values_from_sections(
                         out.setdefault("delta:" + name, set()).add(num if direction.lower() == "tăng" else -num)
                     continue
                 out.setdefault(f"{name}@{scope}" if scope else name, set()).add(num)
+            for name, num, _raw, unit_tag in _clause_number_assignments(unit):
+                if name in _AMOUNT_MEASURES and unit_tag in ("tỷ", "đồng"):
+                    out.setdefault(f"{name}#{unit_tag}", set()).add(num)
     return out
 
 
