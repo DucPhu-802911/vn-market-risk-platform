@@ -111,6 +111,15 @@ class _InMemoryMemoRepo(_InMemoryDeskRepo):
             return res
         if name == "desk_publish_memo":
             return self._publish_memo(str(params["p_workspace_id"]), params["p_payload"])
+        if name == "desk_publish_memo_checked":
+            # Mirrors 20261220_desk_memo_publish_checked.sql: current snapshot must be the expected one.
+            ws = self.workspaces[str(params["p_workspace_id"])]
+            current = next((s for s in self.call_snapshots if s["policy_id"] == ws["current_policy_id"]), None)
+            p = params["p_payload"]
+            if current is None or str(current["id"]) != str(params["p_expected_snapshot_id"]) \
+                    or str(current["run_id"]) != str(p["run_id"]) or str(current["as_of"]) != str(p["as_of"]):
+                raise DeskRepositoryError("[DESK_CONFLICT] session_changed", status_code=400, code="55000")
+            return self._publish_memo(str(params["p_workspace_id"]), p)
         if name == "desk_memo_transition":
             return self._memo_transition(params)
         return super().rpc(name, params)
@@ -244,7 +253,7 @@ def test_draft_without_key_creates_deterministic_memo_and_replays(memo_env) -> N
     memo = res.json()["memo"]
     assert memo["source_kind"] == "deterministic_template" and memo["as_of"] == "2026-12-11"
     assert [s["id"] for s in memo["sections"]][0] == "market_overview" and len(memo["sections"]) == 5
-    payload = next(p for n, p in repo.rpc_log if n == "desk_publish_memo")["p_payload"]
+    payload = next(p for n, p in repo.rpc_log if n.startswith("desk_publish_memo"))["p_payload"]
     assert "account_id" not in json.dumps(payload) and "ACC_" not in json.dumps(payload)
     assert payload["actor_role"] == "maker" and payload["run_id"] == str(repo.run_id)
     replay = _draft(client, repo, idem=idem)
@@ -429,7 +438,7 @@ def test_draft_refuses_sessions_it_cannot_reconstruct(memo_env) -> None:
     repo.proposals[0] = {**repo.proposals[0], "run_id": str(uuid.uuid4())}  # carried over from another run
     r = _draft(client, repo)
     assert r.status_code == 409 and r.json()["detail"]["code"] == "proposal_set_incomplete"
-    assert not any(n == "desk_publish_memo" for n, _ in repo.rpc_log)
+    assert not any(n.startswith("desk_publish_memo") for n, _ in repo.rpc_log)
 
 
 @pytest.mark.parametrize("field,value", [("approved_at", "2026-12-12T01:00:00+00:00"), ("as_of", "2026-12-12")])
@@ -503,6 +512,23 @@ def test_edit_pii_check_uses_the_memos_own_snapshot(memo_env) -> None:
     assert r.status_code == 409 and r.json()["detail"]["code"] == "memo_snapshot_unverifiable"
 
 
+def test_publish_refuses_when_a_run_lands_between_build_and_write(memo_env, monkeypatch) -> None:
+    """The last window: a new snapshot appears after the API's re-check, before the memo is written."""
+    client, repo = memo_env
+    import risk.desk.memo as memo_mod
+    original = memo_mod.generate_daily_memo
+
+    def generate_then_new_run(ctx, **kw):
+        result = original(ctx, **kw)
+        _rotate_policy_with_new_snapshot(repo, "ACC-0001")  # EOD publishes a new snapshot right now
+        return result
+
+    monkeypatch.setattr(memo_mod, "generate_daily_memo", generate_then_new_run)
+    r = _draft(client, repo)
+    assert r.status_code == 409, r.text
+    assert repo.memos == []
+
+
 def test_draft_refuses_when_the_session_changes_while_reading(memo_env) -> None:
     client, repo = memo_env
     original_rpc = repo.rpc
@@ -516,7 +542,7 @@ def test_draft_refuses_when_the_session_changes_while_reading(memo_env) -> None:
     repo.rpc = rpc  # type: ignore[method-assign]
     r = _draft(client, repo)
     assert r.status_code == 409 and r.json()["detail"]["code"] == "session_changed"
-    assert not any(n == "desk_publish_memo" for n, _ in repo.rpc_log)
+    assert not any(n.startswith("desk_publish_memo") for n, _ in repo.rpc_log)
 
 
 @pytest.mark.parametrize("swapped", [

@@ -1497,7 +1497,9 @@ def draft_memo(
         idempotency_key=idem_uuid,
     )
     try:
-        published = repo.rpc("desk_publish_memo", {"p_workspace_id": workspace_id, "p_payload": payload})
+        # Atomic: the SQL re-checks the workspace's current snapshot under the workspace row lock.
+        published = repo.rpc("desk_publish_memo_checked", {"p_workspace_id": workspace_id, "p_payload": payload,
+                                                           "p_expected_snapshot_id": meta["snapshot_id"]})
     except DeskRepositoryError as exc:
         _raise_http(map_repository_error(exc))
     if not isinstance(published, dict):
