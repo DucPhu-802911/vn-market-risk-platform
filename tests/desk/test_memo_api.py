@@ -367,6 +367,10 @@ def test_daily_memo_step_publishes_deterministic_memo_and_respects_edits() -> No
     assert protected["status"] == "skipped" and protected["skip_reason"] == "existing_demo_memo_protected"
 
 
+# The template's early-warning clause (as generated from the fixture book).
+_CALLS_ORIG = "1 tài khoản gọi ký quỹ (hiện tại hoặc dưới kịch bản căng thẳng), 0 tài khoản giải chấp"
+
+
 # -- dot review of PR #5: HIGH regressions -------------------------------------------------------------
 def _sections(memo: dict[str, Any]) -> list[dict[str, str]]:
     return [{"id": s["id"], "body": s["body"]} for s in memo["sections"]]
@@ -405,7 +409,7 @@ def test_edit_cannot_swap_figures_between_measures(memo_env) -> None:
     base = f"/api/desk/workspaces/{repo.demo_ws_id}/memos/{memo['id']}"
     sections = _sections(memo)
     calls = next(s for s in sections if s["id"] == "early_warning_calls")
-    original = "1 tài khoản gọi ký quỹ, 0 tài khoản giải chấp"
+    original = _CALLS_ORIG
     assert original in calls["body"]
     calls["body"] = calls["body"].replace(original, "0 tài khoản gọi ký quỹ, 1 tài khoản giải chấp")
     r = client.post(f"{base}/edit", json={"sections": sections, "expected_revision": 1}, headers=_h("maker-token"))
@@ -556,7 +560,7 @@ def test_edit_swap_is_caught_whatever_the_phrasing(memo_env, swapped: str) -> No
     base = f"/api/desk/workspaces/{repo.demo_ws_id}/memos/{memo['id']}"
     sections = _sections(memo)
     calls = next(s for s in sections if s["id"] == "early_warning_calls")
-    calls["body"] = calls["body"].replace("1 tài khoản gọi ký quỹ, 0 tài khoản giải chấp", swapped)
+    calls["body"] = calls["body"].replace(_CALLS_ORIG, swapped)
     r = client.post(f"{base}/edit", json={"sections": sections, "expected_revision": 1}, headers=_h("maker-token"))
     assert r.status_code == 422, r.text
 
