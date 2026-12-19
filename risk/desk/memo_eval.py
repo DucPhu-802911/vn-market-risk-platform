@@ -210,10 +210,10 @@ class MemoInputs:
 
 def _strict_iso_date(raw: Any) -> date | None:
     """A whole YYYY-MM-DD value (as train.py writes it) or None: no prefix tolerance."""
-    if not isinstance(raw, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw.strip()):
-        return None
+    if not isinstance(raw, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+        return None  # exactly as train.py writes it: no whitespace, suffix or time part
     try:
-        return date.fromisoformat(raw.strip())
+        return date.fromisoformat(raw)
     except ValueError:
         return None
 

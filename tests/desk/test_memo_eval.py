@@ -218,7 +218,7 @@ def test_llm_text_is_checked_strictly_for_numeric_account_ids_and_diagnostics_ar
     assert not any("908172" in x for x in s["rejected_numbers"] + s["citation_errors"])
 
 
-@pytest.mark.parametrize("cutoff", [None, "not-a-date", "2020-01-01junk", "2020-01-01T00:00:00", 20200101])
+@pytest.mark.parametrize("cutoff", [None, "not-a-date", "2020-01-01junk", "2020-01-01T00:00:00", 20200101, "\t2020-01-01", " 2020-01-01 "])
 def test_eval_withholds_scores_when_the_label_cutoff_is_unknown(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cutoff) -> None:
     import risk.marginability.score as score_mod
     from risk.desk import memo_eval
@@ -230,3 +230,14 @@ def test_eval_withholds_scores_when_the_label_cutoff_is_unknown(monkeypatch: pyt
     inp = memo_eval._point_in_time_score_inputs(date(2026, 3, 31), model_path=model_file)
     assert "model_bundle" not in inp and inp["scores"].empty
     assert inp["model_version"] == "withheld:label-cutoff-unknown"
+
+
+def test_withheld_scores_reach_the_proposals_as_unscored(monkeypatch: pytest.MonkeyPatch) -> None:
+    """End to end on a real session: with scores withheld every proposal carries no model probability."""
+    from risk.desk.memo_eval import pipeline_memo_inputs
+
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    inputs = pipeline_memo_inputs(date(2024, 1, 5))
+    assert inputs.proposals
+    assert all(getattr(p, "p_ineligible_next", None) is None if not isinstance(p, dict) else p.get("p_ineligible_next") is None
+               for p in inputs.proposals)
