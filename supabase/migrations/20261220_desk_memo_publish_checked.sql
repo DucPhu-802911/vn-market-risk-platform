@@ -2,6 +2,8 @@
 -- snapshot is still the one the memo was built from. The workspace row lock is the same lock
 -- desk_publish_run takes (FOR UPDATE), so an EOD run cannot be published between this check and
 -- the memo insert: a stale draft raises [DESK_CONFLICT] instead of replacing a newer session's memo.
+-- Apply after 20261217_desk_memos.sql. Idempotent.
+begin;
 
 create or replace function public.desk_publish_memo_checked(
   p_workspace_id uuid,
@@ -51,3 +53,6 @@ $$;
 revoke all on function public.desk_publish_memo_checked(uuid, jsonb, uuid)
   from public, anon, authenticated, desk_maintenance;
 grant execute on function public.desk_publish_memo_checked(uuid, jsonb, uuid) to service_role;
+alter function public.desk_publish_memo_checked(uuid, jsonb, uuid) owner to desk_owner;
+
+commit;
