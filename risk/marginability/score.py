@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import date, datetime
 import json
+import re
 from pathlib import Path
 import sys
 from typing import Any
@@ -430,6 +431,32 @@ def _compact_eval_summary(
     return out
 
 
+def _strict_iso_date(raw: Any) -> date | None:
+    """A whole YYYY-MM-DD string (as train.py writes it) or None."""
+    if not isinstance(raw, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw.strip()):
+        return None
+    try:
+        return date.fromisoformat(raw.strip())
+    except ValueError:
+        return None
+
+
+def _eval_point_in_time_gap(eval_payload: Mapping[str, Any] | None, bundle: Mapping[str, Any], as_of: date) -> str | None:
+    """Why the evaluation file cannot be shown for ``as_of`` (None when it can)."""
+    if not eval_payload:
+        return None  # nothing to publish anyway
+    art = eval_payload.get("model_artifact") or {}
+    cutoff = _strict_iso_date(art.get("trained_max_next_announce_date"))
+    if cutoff is None:
+        return "label cutoff unknown"
+    if cutoff > as_of:
+        return f"labels announced up to {cutoff.isoformat()}, after as_of"
+    model_hash, eval_hash = bundle.get("config_hash"), eval_payload.get("config_hash") or art.get("config_hash")
+    if model_hash and eval_hash and model_hash != eval_hash:
+        return "evaluation does not belong to this model"
+    return None
+
+
 def build_marginability_bundle_payload(
     as_of: date | datetime | pd.Timestamp | str,
     *,
@@ -462,11 +489,7 @@ def build_marginability_bundle_payload(
 
     # Point-in-time: a model whose training labels were announced after as_of (or whose label
     # cutoff is unknown) must not score or describe that session; publish an explicit gap instead.
-    raw_cutoff = bundle.get("trained_max_next_announce_date")
-    try:
-        label_cutoff = date.fromisoformat(str(raw_cutoff)[:10]) if raw_cutoff else None
-    except ValueError:
-        label_cutoff = None
+    label_cutoff = _strict_iso_date(bundle.get("trained_max_next_announce_date"))
     if label_cutoff is None or label_cutoff > as_of_d:
         return {
             "as_of": as_of_d.isoformat(),
@@ -483,6 +506,11 @@ def build_marginability_bundle_payload(
     if eval_payload is None:
         ep = Path(eval_path)
         eval_payload = json.loads(ep.read_text(encoding="utf-8")) if ep.exists() else {}
+    # The evaluation file is a separate artifact: publish it only if it belongs to this model and its
+    # own labels were announced by as_of; otherwise the metrics would describe the future.
+    eval_unavailable_reason = _eval_point_in_time_gap(eval_payload, bundle, as_of_d)
+    if eval_unavailable_reason:
+        eval_payload = {}
 
     scores_df = score_today(
         as_of_d,
@@ -514,4 +542,5 @@ def build_marginability_bundle_payload(
         "eval_summary": _compact_eval_summary(eval_payload, model_bundle=bundle),
         "scores_top": scores_top,
         "data_mode": data_mode,
+        **({"unavailable_reason": f"evaluation withheld: {eval_unavailable_reason}"} if eval_unavailable_reason else {}),
     }

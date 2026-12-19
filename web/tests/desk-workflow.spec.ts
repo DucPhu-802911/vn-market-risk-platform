@@ -2072,3 +2072,42 @@ test('mlst_empty_evaluation_shows_a_gap_without_breaking_the_desk', async ({ pag
   await expect(page.locator('[data-panel-id="proposals"]')).toBeVisible();
   await expect(page.locator('[data-panel-id="memo"]')).toBeVisible();
 });
+
+test('memo_conflict_resolution_keeps_others_changes_in_untouched_sections_and_survives_switching', async ({ page }) => {
+  const state = createInitialState();
+  state.memos.unshift(seedMemo(WS_GEN2_ID, 'dddddddd-dddd-4ddd-8ddd-dddddddddd77', { as_of: '2026-12-10' }));
+  await installDeskMocks(page, state);
+  await page.goto('/');
+  await page.locator('.sidebar button[title="Risk Memo [MEMO]"]').click();
+  const memoPanel = page.locator('[data-panel-id="memo"]');
+  await page.getByRole('button', { name: /Sign In as Maker/i }).click();
+  const seed = state.memos.find((m) => m.id === MEMO_SEED_ID)!;
+  await memoPanel.getByLabel('Memo session').selectOption(MEMO_SEED_ID);
+  await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
+
+  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/).fill('- Bản của tôi cho mục 4.');
+  // In ONE revision someone else changes section 3 (I did not touch it) and section 4 (conflict).
+  seed.sections = seed.sections.map((x: Record<string, any>) =>
+    x.id === 'early_warning_calls' ? { ...x, body: '- 1 tài khoản gọi ký quỹ (người khác đã đối chiếu).' }
+      : x.id === 'disclosures_and_watch' ? { ...x, body: '- Bản của người khác cho mục 4.' } : x);
+  seed.revision += 1;
+  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await expect(memoPanel).toContainText(/409/);
+
+  // Switch to another session and back: the pending edit must still be checked against its base.
+  await memoPanel.getByLabel('Memo session').selectOption('dddddddd-dddd-4ddd-8ddd-dddddddddd77');
+  await memoPanel.getByLabel('Memo session').selectOption(MEMO_SEED_ID);
+  await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
+  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await expect(memoPanel.getByTestId('memo-conflict-banner')).toContainText(/another edit changed the same section/);
+  expect(seed.sections.find((x: Record<string, any>) => x.id === 'disclosures_and_watch').body).toBe('- Bản của người khác cho mục 4.');
+
+  await memoPanel.getByRole('button', { name: /Dùng bản mới cho phần xung đột/ }).click();
+  await memoPanel.getByLabel(/Edit 1\. Bối cảnh/).fill('- Phiên ngày 2026-12-11 ghi nhận tổng 2 đề xuất (đã rà soát).');
+  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await expect(memoPanel.getByTestId('memo-section-market_overview')).toContainText('đã rà soát');
+  // Section 3 still holds the other person's newer text: never reverted to the old base.
+  await expect(memoPanel.getByTestId('memo-section-early_warning_calls')).toContainText('người khác đã đối chiếu');
+});

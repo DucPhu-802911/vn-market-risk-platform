@@ -92,9 +92,9 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
   const [notice, setNotice] = useState<string | null>(null);
   // The revision the maker started editing from: a save on a newer revision must not overwrite
   // sections someone else changed meanwhile.
-  const [editBase, setEditBase] = useState<{ memoId: string; revision: number; bodies: Record<string, string> } | null>(
-    null
-  );
+  // Kept per memo (with its buffer) so switching sessions and coming back still detects conflicts.
+  const [editBases, setEditBases] = useState<Record<string, { revision: number; bodies: Record<string, string> }>>({});
+  const editBase = memo && editBases[memo.id] ? { memoId: memo.id, ...editBases[memo.id] } : null;
   const [conflictSections, setConflictSections] = useState<string[]>([]);
 
   const idemKeys = useRef<Map<string, string>>(new Map());
@@ -194,7 +194,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
       setRevisions([]);
       setEditing(false);
       setEditBuffer({});
-      setEditBase(null);
+      setEditBases({});
       setConflictSections([]);
       setEditNote('');
       setRejectReason('');
@@ -214,7 +214,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
     idemKeys.current.clear();
     setEditing(false);
     setEditBuffer({});
-    setEditBase(null);
+    setEditBases({});
     setConflictSections([]);
     setEditNote('');
     setRejectReason('');
@@ -291,10 +291,10 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
       for (const s of memo.sections) keyed[`${memo.id}:${s.id}`] = prev[`${memo.id}:${s.id}`] ?? s.body;
       return keyed;
     });
-    setEditBase((prev) =>
-      prev && prev.memoId === memo.id
+    setEditBases((prev) =>
+      prev[memo.id]
         ? prev
-        : { memoId: memo.id, revision: memo.revision, bodies: Object.fromEntries(memo.sections.map((s) => [s.id, s.body])) }
+        : { ...prev, [memo.id]: { revision: memo.revision, bodies: Object.fromEntries(memo.sections.map((s) => [s.id, s.body])) } }
     );
     setConflictSections([]);
     setEditing(true);
@@ -302,16 +302,22 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
 
   /** Take the server's text for conflicting sections and rebase the edit on the current revision. */
   const acceptServerForConflicts = () => {
-    if (!memo) return;
+    if (!memo || !editBase) return;
     setEditBuffer((prev) => {
       const next = { ...prev };
-      for (const id of conflictSections) {
-        const s = memo.sections.find((x) => x.id === id);
-        if (s) next[`${memo.id}:${id}`] = s.body;
+      for (const s of memo.sections) {
+        const key = `${memo.id}:${s.id}`;
+        const mine = prev[key] ?? editBase.bodies[s.id];
+        // Conflicting sections and sections I never touched both take the server's current text,
+        // so rebasing never turns someone else's newer text back into "my change".
+        if (conflictSections.includes(s.id) || mine === editBase.bodies[s.id]) next[key] = s.body;
       }
       return next;
     });
-    setEditBase({ memoId: memo.id, revision: memo.revision, bodies: Object.fromEntries(memo.sections.map((s) => [s.id, s.body])) });
+    setEditBases((prev) => ({
+      ...prev,
+      [memo.id]: { revision: memo.revision, bodies: Object.fromEntries(memo.sections.map((s) => [s.id, s.body])) },
+    }));
     setConflictSections([]);
     setConflictBanner(null);
   };
@@ -368,7 +374,11 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         for (const s of memo.sections) delete next[`${memo.id}:${s.id}`];
         return next;
       });
-      setEditBase(null);
+      setEditBases((prev) => {
+        const next = { ...prev };
+        delete next[memo.id];
+        return next;
+      });
       setConflictSections([]);
       return memo.id;
     });
@@ -421,7 +431,6 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
               setMemo(null);
               setRevisions([]);
               setEditing(false);
-              setEditBase(null);
               setConflictSections([]);
               setEditNote('');
               setRejectReason('');
