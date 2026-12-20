@@ -1295,8 +1295,9 @@ def _memo_account_ids(repo: Any, workspace_id: UUID, memo: dict[str, Any]) -> li
                    if isinstance(r, dict) and str(r.get("account_id") or "").strip()})
 
 
-def _expected_proposal_count(repo: Any, workspace_id: UUID, run_id: Any) -> int | None:
-    """Rows the run's proposal refresh wrote (or a demo clone copied), from the audit trail."""
+def _expected_proposal_count(repo: Any, workspace_id: UUID, run_id: Any) -> tuple[int, int] | None:
+    """(rows the run holds, rows of its own session) as the audit trail records them: what the run's
+    proposal refresh wrote, or what a demo clone copied from a verified source run."""
     def _audit(filters: dict[str, Any]) -> list[dict[str, Any]]:
         try:
             return repo.page("audit_log", workspace_id, cursor=None, limit=20, filters=filters).get("items") or []
@@ -1307,12 +1308,35 @@ def _expected_proposal_count(repo: Any, workspace_id: UUID, run_id: Any) -> int 
     for ev in _audit({"entity_type": "desk_run", "entity_id": run_id, "action": "proposal_refresh_completed"}):
         count = (ev.get("after_state") or {}).get("row_count")
         if isinstance(count, int) and not isinstance(count, bool):
-            return count
+            return count, count  # a refresh writes only rows of its own session
+    def _count(v: Any) -> int | None:
+        return v if isinstance(v, int) and not isinstance(v, bool) else None
+
     for ev in _audit({"entity_type": "workspace", "action": "workspace_rotated_from_system"}):
         after = ev.get("after_state") or {}
-        if str(after.get("cloned_run_id")) == str(run_id) and isinstance(after.get("cloned_proposal_count"), int):
-            return int(after["cloned_proposal_count"])
+        if str(after.get("cloned_run_id")) != str(run_id):
+            continue
+        # A clone is only as complete as its source: the source run's refresh must have recorded a
+        # row count, and the source run must still hold exactly that many rows. A snapshot published
+        # without a proposal refresh (no record) never yields a "verified" empty set.
+        recorded, held = _count(after.get("source_refresh_row_count")), _count(after.get("source_session_row_count"))
+        total, session = _count(after.get("cloned_proposal_count")), _count(after.get("cloned_session_count"))
+        # Source refresh record, source session rows and cloned session rows must all agree: a clone that
+        # could not copy every recorded session row (e.g. already decided in the source) is not complete.
+        if None in (recorded, held, total, session) or not recorded == held == session:
+            return None
+        return total, session
     return None
+
+
+def _decision_vn_date(row: dict[str, Any]) -> date:
+    from risk.desk.memo import _to_vn_business_date
+
+    try:
+        d = _to_vn_business_date(row.get("created_at"))
+    except (TypeError, ValueError):
+        d = None
+    return d or date.max  # an unreadable timestamp never stops the read early
 
 
 def _latest_call_meta(repo: Any, workspace_id: UUID) -> dict[str, Any]:
@@ -1446,17 +1470,20 @@ def draft_memo(
     ]
     # Completeness is checked on everything the run holds (a refresh writes only session rows; a demo
     # clone copies every active system row, some with older dates). The memo covers the session's rows.
-    expected_count = _expected_proposal_count(repo, workspace_id, meta["run_id"])
-    if expected_count is None:
+    expected = _expected_proposal_count(repo, workspace_id, meta["run_id"])
+    if expected is None:
         raise _memo_conflict("The run's proposal refresh record was not found; the proposal set cannot be "
                              "verified.", "proposal_completeness_unverifiable")
-    if len(run_rows) != expected_count:
-        raise _memo_conflict("The proposal set is incomplete for the snapshot's run.", "proposal_set_incomplete")
     proposals = [p for p in run_rows if str(p.get("as_of") or "")[:10] == as_of.isoformat()]
+    # Both the run's whole set and the session's own rows must match the record: a row of another
+    # date can never stand in for a missing session proposal.
+    if len(run_rows) != expected[0] or len(proposals) != expected[1]:
+        raise _memo_conflict("The proposal set is incomplete for the snapshot's run.", "proposal_set_incomplete")
     decisions = _page_all(
         repo, "decisions", workspace_id, filters=None, max_pages=_MAX_MEMO_DECISION_PAGES,
         # newest first: once a page reaches decisions older than the memo date, stop reading
-        stop=lambda row: str(row.get("created_at") or "")[:10] < as_of.isoformat(),
+        # Sessions are Vietnam business days: 00:00-07:00 ICT decisions carry the previous UTC date.
+        stop=lambda row: _decision_vn_date(row) < as_of,
     )
     # A run published while we read (EOD re-dates carried-over proposals in the same transaction as the
     # new snapshot) would leave a partial proposal set: re-check the session before building anything.
@@ -1528,6 +1555,7 @@ def edit_memo(
         _scrub_diagnostics,
         _strip_valid_citation_markers,
         bound_measure_values_from_sections,
+        figure_statement_changes,
         validate_memo_output,
     )
 
@@ -1567,6 +1595,15 @@ def edit_memo(
     if len(base_revs) != 1:
         raise _memo_conflict("The memo's generated revision is unavailable; edits cannot be verified.",
                              "memo_baseline_unavailable")
+    # Figures are system-generated: a statement carrying a figure must stay exactly as the guarded
+    # generated revision states it (it may be removed or moved, never rewritten); makers edit prose.
+    changed = figure_statement_changes(sections, base_revs[0].get("sections") or [])
+    if changed:
+        raise HTTPException(status_code=422, detail={
+            "message": "Statements with figures must be kept verbatim from the generated memo (they may be "
+                       "removed or reordered); add commentary without figures instead.",
+            "changed_figure_statements": changed,
+        }, headers=_NO_STORE_HEADERS)
     stored_bindings = bound_measure_values_from_sections(base_revs[0].get("sections") or [], citations)
     validation = validate_memo_output(sections, memo.get("allowed_numbers") or [], citations,
                                       bound_values=stored_bindings, strict_bindings=True)

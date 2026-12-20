@@ -18,6 +18,7 @@ as $$
 declare
   v_ws   public.workspaces%rowtype;
   v_snap public.call_snapshots%rowtype;
+  v_run_as_of date;
 begin
   if p_workspace_id is null or p_expected_snapshot_id is null
      or p_payload is null or jsonb_typeof(p_payload) <> 'object' then
@@ -37,8 +38,18 @@ begin
   order by as_of desc, created_at desc, id asc
   limit 1;
 
-  if not found
+  if found then
+    select r.as_of into v_run_as_of
+    from public.desk_runs r
+    where r.workspace_id = p_workspace_id and r.id = v_snap.run_id;
+  end if;
+
+  if v_snap.id is null
      or v_snap.id <> p_expected_snapshot_id
+     -- The snapshot's run must be the workspace's current run, for the same session: a later run
+     -- that moved the pointer (with or without its own snapshot) makes this memo stale.
+     or v_ws.source_run_id is distinct from v_snap.run_id
+     or v_run_as_of is distinct from v_snap.as_of
      or v_snap.run_id::text is distinct from (p_payload->>'run_id')
      or v_snap.policy_id::text is distinct from (p_payload->>'policy_id')
      or v_snap.as_of::text is distinct from (p_payload->>'as_of') then

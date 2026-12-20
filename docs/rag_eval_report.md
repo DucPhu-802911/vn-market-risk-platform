@@ -53,7 +53,7 @@ Latency excludes the query-embedding API call (cached vectors); it measures loca
 
 ## Daily Risk Memo Evaluation
 
-6 real trading days (`data/rag/eval/memo_eval_days.jsonl`), mode **offline** (`scripts/eval_memo.py`, run 2026-12-19 22:47). Inputs come from the EOD pipeline dry run (committed full-market data, official lists, disclosures, synthetic 5,000-account book); expected facts are computed independently from the committed CSVs at each date.
+6 real trading days (`data/rag/eval/memo_eval_days.jsonl`), mode **offline** (`scripts/eval_memo.py`, run 2026-12-20 20:50). Inputs come from the EOD pipeline dry run (committed full-market data, official lists, disclosures, synthetic 5,000-account book); expected facts are computed independently from the committed CSVs at each date.
 
 | Metric | Value |
 |---|---:|
@@ -64,7 +64,7 @@ Latency excludes the query-embedding API call (cached vectors); it measures loca
 | Fact recall (fact in memo facts and stated in text) | 100% |
 | Fallback rate | 0% |
 | PII leaks | 0 |
-| Memo build latency median / max | 125.0 ms / 219.0 ms |
+| Memo build latency median / max | 125.0 ms / 235.0 ms |
 
 | Day | Source | Grounding | Citation precision | Regulation recall | Fact recall | Cited documents |
 |---|---|---|---:|---:|---:|---|

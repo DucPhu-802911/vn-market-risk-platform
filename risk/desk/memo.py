@@ -1329,15 +1329,27 @@ def _summarize_official_lists(
             for code in parts:
                 trigger_reasons.add(code)
 
-    newly_added = sorted(cur_tickers - prev_tickers)[:max_items]
-    newly_removed = sorted(prev_tickers - cur_tickers)[:max_items]
+    # A change is only verified where both sessions have a sourced full list for that exchange: the
+    # first session with a full list must not report its whole list as "newly added".
+    prev_covered = {
+        _norm_exchange(x)
+        for x in _official_list_coverage_at(official_lists, prev_day or _previous_weekday(as_of))
+    }
+    comparable = covered & prev_covered
+    unconfirmed = sorted(({_norm_exchange(x) for x in required_exchanges} | covered | prev_covered) - comparable)
+    cur_cmp = {tk for ex, tk in cur_details if _norm_exchange(ex) in comparable}
+    prev_cmp = {tk for ex, tk in prev_details if _norm_exchange(ex) in comparable}
+    newly_added = sorted(cur_cmp - prev_cmp)[:max_items]
+    newly_removed = sorted(prev_cmp - cur_cmp)[:max_items]
     return {
         "available": True,
         "data_status": "available" if not missing_coverage else "partial",
         **coverage_facts,
         "official_ineligible_count": len(cur_tickers),
         "by_exchange": {k: by_exchange[k] for k in sorted(by_exchange)},
-        "delta_official_ineligible_count": len(cur_tickers) - len(prev_tickers),
+        "delta_official_ineligible_count": (len(cur_tickers) - len(prev_tickers)) if not unconfirmed else None,
+        "delta_comparable_exchanges": sorted(comparable),
+        "delta_unconfirmed_exchanges": unconfirmed,
         "newly_added_tickers": newly_added,
         "newly_removed_tickers": newly_removed,
         "reason_code_counts": {k: reason_counts[k] for k in sorted(reason_counts)},
@@ -1976,28 +1988,65 @@ _CLAUSE_NUM_RE = re.compile(r"(?<![\d.,\[])(\d+(?:[.,]\d+)*)(?![\d\]]|[.,]\d)(\s
 
 
 _LEGAL_REF_CUE_RE = re.compile(
-    r"(?:điều|khoản|điểm|mục|chương|phụ\s*lục|thông\s*tư|nghị\s*định|quyết\s*định|luật|số\s*hiệu|ngày|tháng|năm)\s*$",
+    r"(?:điều|khoản|điểm|mục|chương|phụ\s*lục|thông\s*tư|nghị\s*định|quyết\s*định|luật|số\s*hiệu)\s*$",
     re.IGNORECASE | re.UNICODE,
 )
+_DATE_DAY_AFTER_RE = re.compile(r"\s*tháng\s*\d", re.IGNORECASE | re.UNICODE)
+_DATE_MONTH_BEFORE_RE = re.compile(r"tháng\s*$", re.IGNORECASE | re.UNICODE)
+_DATE_FULL_MONTH_BEFORE_RE = re.compile(r"ngày\s*\d{1,2}\s*tháng\s*$", re.IGNORECASE | re.UNICODE)
+_DATE_MONTH_AFTER_RE = re.compile(r"\s*(?:năm(?!\w)|[/-])", re.IGNORECASE | re.UNICODE)
+_DATE_YEAR_BEFORE_RE = re.compile(r"năm\s*$", re.IGNORECASE | re.UNICODE)
+
+
+def _is_date_part(text: str, start: int, end: int) -> bool:
+    """Only a figure inside a complete written date ("ngày 11 tháng 12 năm 2026") is a date part.
+
+    A bare "ngày"/"tháng"/"năm" in front of a figure ("Trong ngày 90 tài khoản ...") is not.
+    """
+    raw = text[start:end]
+    if not raw.isdigit():
+        return False
+    n, before, after = int(raw), text[max(0, start - 24):start], text[end:end + 12]
+    if 1 <= n <= 31 and _DATE_DAY_AFTER_RE.match(after):
+        return True
+    if 1 <= n <= 12 and _DATE_MONTH_BEFORE_RE.search(before) and (
+        _DATE_FULL_MONTH_BEFORE_RE.search(before) or _DATE_MONTH_AFTER_RE.match(after)
+    ):
+        return True
+    return len(raw) == 4 and 1900 <= n <= 2100 and bool(_DATE_YEAR_BEFORE_RE.search(before))
 
 
 def _is_reference_number(text: str, start: int, end: int) -> bool:
     """Dates, document numbers ("87/QĐ", "2026-12-11") and article/clause references are not counts."""
     if (start > 0 and text[start - 1] in "/-") or (end < len(text) and text[end] in "/-"):
         return True
+    if _is_date_part(text, start, end):
+        return True
     return bool(_LEGAL_REF_CUE_RE.search(text[max(0, start - 20):start]))
 
 
-_UNIT_TY_RE = re.compile(r"^\s*(?:tỷ|tỉ)\b", re.IGNORECASE | re.UNICODE)
-_UNIT_DONG_RE = re.compile(r"^\s*(?:đồng|vnđ|vnd|đ)\b", re.IGNORECASE | re.UNICODE)
-_UNIT_OTHER_RE = re.compile(r"^\s*(?:triệu|tr\b|nghìn|ngàn|ngan|k\b|usd|\$)", re.IGNORECASE | re.UNICODE)
+# Currencies other than VND: an amount in any of them is never a memo figure (amounts are in VND).
+_FOREIGN_CCY = (
+    r"(?:usd|us\$|\$|eur|euro|€|£|gbp|jpy|yên|yen|đô(?:\s*-?\s*la)?|cny|rmb|nhân\s*dân\s*tệ|tệ|krw|won"
+    r"|sgd|thb|baht|chf|aud|cad|hkd)(?!\w)"
+)
+_UNIT_TY_RE = re.compile(rf"^\s*(?:tỷ|tỉ)(?!\w)(\s*{_FOREIGN_CCY})?", re.IGNORECASE | re.UNICODE)
+_UNIT_DONG_RE = re.compile(r"^\s*(?:đồng|vnđ|vnd|đ)(?!\w)", re.IGNORECASE | re.UNICODE)
+_UNIT_OTHER_RE = re.compile(rf"^\s*(?:triệu|tr(?!\w)|nghìn|ngàn|ngan|k(?!\w)|{_FOREIGN_CCY})",
+                            re.IGNORECASE | re.UNICODE)
+_CCY_PREFIX_RE = re.compile(rf"{_FOREIGN_CCY.replace('(?!\\w)', '')}\s*$", re.IGNORECASE | re.UNICODE)
 _AMOUNT_MEASURES = frozenset({"shortfall_bn_vnd"})
 
 
-def _amount_unit(text: str, end: int) -> str | None:
-    tail = text[end:end + 14]
-    if _UNIT_TY_RE.match(tail):
-        return "tỷ"
+def _amount_unit(text: str, end: int, start: int | None = None) -> str | None:
+    """Unit tag of the amount ending at ``end``: "tỷ" / "đồng" (VND), "other" (any other scale or
+    currency, e.g. "0.025 tỷ USD" or "$0.025"), else None."""
+    if start is not None and _CCY_PREFIX_RE.search(text[max(0, start - 12):start]):
+        return "other"
+    tail = text[end:end + 24]
+    ty = _UNIT_TY_RE.match(tail)
+    if ty:
+        return "other" if ty.group(1) else "tỷ"
     if _UNIT_OTHER_RE.match(tail):
         return "other"
     if _UNIT_DONG_RE.match(tail):
@@ -2005,30 +2054,46 @@ def _amount_unit(text: str, end: int) -> str | None:
     return None
 
 
-def _clause_number_assignments(unit: str) -> Iterator[tuple[str, float, str, str | None]]:
-    """(measure, value, raw, unit tag) for every figure in a clause that names a measure.
+_PAREN_RE = re.compile(r"\(([^()\n]*)\)")
 
-    A figure belongs to the next measure keyword in its clause, else the previous one. Percentages,
-    dates, document numbers and article/clause references are skipped.
+
+def _keyword_scope(text: str, pos: int) -> str | None:
+    """Exchange a measure keyword at ``pos`` is scoped to: the last one named earlier in its ";" clause."""
+    start = max(text.rfind(";", 0, pos), text.rfind("\n", 0, pos)) + 1
+    hits = list(_EXCHANGE_MENTION_RE.finditer(text, start, pos))
+    return _norm_exchange(hits[-1].group(1)) if hits else None
+
+
+def _clause_number_assignments(unit: str) -> Iterator[tuple[str, float, str, str | None, str | None]]:
+    """(measure, value, raw, unit tag, exchange scope) for every figure in a clause naming a measure.
+
+    A figure belongs to the next measure keyword in its clause, else the previous one. A parenthetical
+    is its own clause and is transparent to the clause around it ("thiếu hụt (chỉ gồm ...): 0.025 tỷ"
+    keeps the amount with its keyword). Percentages, dates, document numbers and article/clause
+    references are skipped. The scope is the exchange named earlier in the keyword's ";" clause.
     """
-    bounds = [0, *[m.end() for m in _CLAUSE_END_RE.finditer(unit)], len(unit)]
-    for start, end in zip(bounds, bounds[1:]):
-        clause = unit[start:end]
-        kws: list[tuple[int, str]] = []
-        for name, kw_re, _, _ in _BOUND_MEASURES:
-            kws.extend((m.start(), name) for m in kw_re.finditer(clause))
-        if not kws:
-            continue
-        kws.sort()
-        for nm in _CLAUSE_NUM_RE.finditer(clause):
-            if nm.group(2):
+    masked = _PAREN_RE.sub(lambda m: " " * len(m.group(0)), unit)
+    regions: list[tuple[str, int, int]] = [(masked, 0, len(unit))]
+    regions += [(unit, m.start(1), m.end(1)) for m in _PAREN_RE.finditer(unit)]
+    for text, lo, hi in regions:
+        bounds = [lo, *[m.end() for m in _CLAUSE_END_RE.finditer(text, lo, hi)], hi]
+        for start, end in zip(bounds, bounds[1:]):
+            kws: list[tuple[int, str]] = []
+            for name, kw_re, _, _ in _BOUND_MEASURES:
+                kws.extend((m.start(), name) for m in kw_re.finditer(text, start, end))
+            if not kws:
                 continue
-            num = _to_float_or_none(nm.group(1).replace(",", ""))
-            if num is None or _is_reference_number(clause, nm.start(), nm.end()):
-                continue
-            after = [k for k in kws if k[0] >= nm.end()]
-            name = after[0][1] if after else max(kws)[1]
-            yield name, num, nm.group(1), _amount_unit(clause, nm.end())
+            kws.sort()
+            for nm in _CLAUSE_NUM_RE.finditer(text, start, end):
+                if nm.group(2):
+                    continue
+                num = _to_float_or_none(nm.group(1).replace(",", ""))
+                if num is None or _is_reference_number(text, nm.start(), nm.end()):
+                    continue
+                after = [k for k in kws if k[0] >= nm.end()]
+                kw_pos, name = after[0] if after else max(kws)
+                yield (name, num, nm.group(1), _amount_unit(text, nm.end(), nm.start()),
+                       _keyword_scope(text, kw_pos))
 
 
 def _clause_binding_violations(unit: str, bound_values: Mapping[str, set[float]]) -> list[str]:
@@ -2041,19 +2106,20 @@ def _clause_binding_violations(unit: str, bound_values: Mapping[str, set[float]]
     figure elsewhere (the disclosure window), however the sentence is worded.
     """
     errors: list[str] = []
-    for name, num, raw, unit_tag in _clause_number_assignments(unit):
+    for name, num, raw, unit_tag, scope in _clause_number_assignments(unit):
         if unit_tag == "other":
             errors.append(f"{name}~{raw}:unit")  # the memo states amounts in tỷ VND or đồng only
             continue
+        # Exactly this measure in exactly this scope: a portfolio-wide figure never becomes an
+        # exchange's figure (or the reverse), and an exchange the basis never stated has no values.
+        key = f"{name}@{scope}" if scope else name
         if name in _AMOUNT_MEASURES:
             # An amount must match a value stated with the SAME unit (0.025 tỷ is not 0.025 triệu/đồng).
-            allowed = {v for key, vals in bound_values.items()
-                       if key.startswith(name) and key.endswith(f"#{unit_tag}") for v in vals} if unit_tag else set()
+            allowed = bound_values.get(f"{key}#{unit_tag}", set()) if unit_tag else set()
         else:
-            allowed = {v for key, vals in bound_values.items()
-                       if (key == name or key.startswith(name + "@")) for v in vals}
-        if num not in allowed:
-            errors.append(f"{name}~{raw}")
+            allowed = bound_values.get(key, set())
+        if not any(abs(num - a) < 1e-9 for a in allowed):
+            errors.append(f"{key}~{raw}")
     return errors
 
 
@@ -2085,10 +2151,153 @@ def bound_measure_values_from_sections(
                         out.setdefault("delta:" + name, set()).add(num if direction.lower() == "tăng" else -num)
                     continue
                 out.setdefault(f"{name}@{scope}" if scope else name, set()).add(num)
-            for name, num, _raw, unit_tag in _clause_number_assignments(unit):
-                if name in _AMOUNT_MEASURES and unit_tag in ("tỷ", "đồng"):
-                    out.setdefault(f"{name}#{unit_tag}", set()).add(num)
+            for name, num, _raw, unit_tag, scope in _clause_number_assignments(unit):
+                key = f"{name}@{scope}" if scope else name
+                if name in _AMOUNT_MEASURES:
+                    if unit_tag in ("tỷ", "đồng"):
+                        out.setdefault(f"{key}#{unit_tag}", set()).add(num)
+                elif unit_tag != "other":
+                    # The stored memo already passed the guard: its clause pairings are true.
+                    out.setdefault(key, set()).add(num)
     return out
+
+
+_FIGURE_RE = re.compile(r"\d")
+# Units the memo counts in. A quantity word right before one ("hai tài khoản", "toàn bộ mã"), or a
+# negated count ("không tài khoản nào", "không có đề xuất"), is a figure written in words.
+_COUNT_UNIT = (
+    r"(?:tài\s*khoản|mã(?:\s*chứng\s*khoán)?|đề\s*xuất|lượt(?:\s*xử\s*lý)?|sự\s*kiện|cổ\s*phiếu|khách\s*hàng|"
+    r"hợp\s*đồng|khoản\s*vay|trường\s*hợp|danh\s*mục|sàn|phiên|"
+    r"tỷ|tỉ|triệu|nghìn|ngàn|đồng|vnd|vnđ|usd|đô(?:\s*la)?|phần\s*trăm)"
+)
+_QUANTITY = (
+    r"(?:một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín|mười|mươi|chục|trăm|nghìn|ngàn|vạn|triệu|tỷ|tỉ|lăm|mốt|"
+    r"nửa|vài|dăm|đôi|tất\s+cả(?:\s+các)?|toàn\s+bộ(?:\s+các)?|mọi|mỗi|số|nhiều|ít)"
+)
+_WORD_FIGURE_RE = re.compile(
+    rf"(?<!\w)(?:{_QUANTITY}(?:\s+{_QUANTITY})*\s+{_COUNT_UNIT}"
+    rf"|(?:không|chưa|chẳng)\s+(?:hề\s+)?(?:còn\s+)?(?:có\s+)?(?:còn\s+)?(?:một\s+|bất\s+kỳ\s+)?{_COUNT_UNIT}(?:\s+nào)?"
+    rf"|{_COUNT_UNIT}\s+(?:nào|gì)\s+(?:cũng\s+)?(?:không|chưa))(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+# A qualifier that scopes the statements around it (an exchange, an introducing colon) is part of
+# those statements, not free commentary.
+_SCOPE_QUALIFIER_RE = re.compile(
+    r"(?<![A-Za-z])(?:HOSE|HSX|HNX|UPCOM)(?![A-Za-z])|:\s*$"
+    r"|(?<!\w)(?:sàn|sở\s+giao\s+dịch|hà\s+nội|hồ\s+chí\s+minh|tp\.?\s*hcm|riêng)(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+# Everyday phrases whose words double as quantity words ("nhà đầu tư", "tỷ lệ") are masked before
+# the measure + quantity check.
+_NON_QUANTITY_PHRASE_RE = re.compile(
+    r"(?<!\w)(?:nhà\s+đầu\s+tư|đầu\s+tư|tỷ\s+lệ|tỉ\s+lệ|năm\s+nay|hằng\s+năm|thứ\s+(?:hai|ba|tư|năm|sáu|bảy))(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_MEASURE_QUANTITY_RE = re.compile(
+    r"(?<!\w)(?:một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín|mười|mươi|chục|trăm|nghìn|ngàn|vạn|triệu|tỷ|tỉ|lăm|"
+    r"nửa|vài|dăm|tất\s+cả|toàn\s+bộ|mọi|không\s+có|không\s+còn|chưa\s+có|chẳng\s+có|không\s+(?:\w+\s+){1,3}nào)(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_BULLET_RE = re.compile(r"^[-*•\u2013\u2014]\s*")
+
+
+def _figure_key(unit: str) -> str:
+    """A claim unit as compared for figure statements: NFC, citation markers and bullets dropped,
+    whitespace collapsed."""
+    text = _CITATION_REF_RE.sub(" ", _nfc(unit))
+    return " ".join(_BULLET_RE.sub("", text.strip()).split())
+
+
+def _memo_items(body: str) -> list[tuple[str, bool]]:
+    """Markdown items of a section as (key, nested): a line that does not start a new bullet
+    continues the previous item of its paragraph; a nested (indented) item's key carries its parent
+    items ("parent › child"), so a statement placed under a new parent never equals a baseline item."""
+    raw_items: list[tuple[int, str]] = []
+    current: tuple[int, str] | None = None
+    for raw_line in _nfc(body).splitlines():
+        line = raw_line.strip()
+        if not line:
+            if current is not None:
+                raw_items.append(current)
+            current = None
+            continue
+        indent = len(raw_line.expandtabs(4)) - len(raw_line.expandtabs(4).lstrip())
+        if current is None or _BULLET_RE.match(line):
+            if current is not None:
+                raw_items.append(current)
+            current = (indent, line)
+        else:
+            current = (current[0], f"{current[1]} {line}")
+    if current is not None:
+        raw_items.append(current)
+    out: list[tuple[str, bool]] = []
+    parents: list[tuple[int, str]] = []
+    for indent, text in raw_items:
+        while parents and parents[-1][0] >= indent:
+            parents.pop()
+        key = " › ".join([*(_figure_key(p) for _, p in parents), _figure_key(text)])
+        out.append((key, bool(parents)))
+        parents.append((indent, text))
+    return out
+
+
+# A maker's own words go in labelled notes after the generated items, and say nothing about figures.
+_NOTE_PREFIX_RE = re.compile(r"^ghi\s*chú(?:\s+của\s+bàn\s+rủi\s+ro)?\s*:\s*(?=\S)", re.IGNORECASE | re.UNICODE)
+_NOTE_FORBIDDEN_RE = re.compile(
+    r"(?<!\w)(?:tổng|đều|bằng|toàn\s+bộ|tất\s+cả|không\s+còn|vượt\s+ngưỡng|định\s+giá|đề\s+xuất|danh\s+sách|"
+    r"số\s+lượng|số\s+tiền|giá\s+trị|tỷ|tỉ|triệu|nghìn|ngàn|vnd|vnđ|usd|phần\s+trăm|tăng|giảm|ít\s+nhất|nhiều\s+nhất|"
+    r"duy\s+nhất|chỉ\s+(?:có|còn|xét|gồm|tính)|nhóm|loại\s+trừ|ngoại\s+trừ|trừ\s+(?:các|những)|"
+    r"cả|mọi|toàn|hết|danh\s+mục|thuộc\s+diện|không\s+có|chưa\s+có|giải\s+chấp|bán\s+(?:bắt\s+buộc|xử\s+lý)|"
+    r"gọi\s+ký\s+quỹ|thiếu\s+hụt|ký\s+quỹ|tỷ\s+lệ|dư\s+nợ|cho\s+vay)(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def _note_is_figure_free(key: str) -> bool:
+    body = _NOTE_PREFIX_RE.sub("", key, count=1)
+    masked = _NON_QUANTITY_PHRASE_RE.sub(lambda m: " " * len(m.group(0)), body)
+    return not (
+        _FIGURE_RE.search(body)
+        or _ANY_BOUND_KW_RE.search(body)
+        or _WORD_FIGURE_RE.search(masked)
+        or _MEASURE_QUANTITY_RE.search(masked)
+        or _SCOPE_QUALIFIER_RE.search(body)
+        or _NOTE_FORBIDDEN_RE.search(masked)
+        or _NORMATIVE_CLAIM_RE.search(body)
+        or any(claim_re.search(body) for _, claim_re, _ in _CLAIM_SUPPORT_TOPICS)
+    )
+
+
+def figure_statement_changes(
+    sections: Sequence[MemoSection | Mapping[str, Any]],
+    baseline_sections: Sequence[MemoSection | Mapping[str, Any]],
+) -> list[str]:
+    """Items of a maker edit that are neither generated items kept verbatim nor allowed notes.
+
+    The generated memo's items may be removed or reordered, never rewritten, split or nested under
+    new parents. The maker's own words must be top-level notes ("Ghi chú: ...") placed after every
+    generated item of the section, and a note states nothing about figures: no digits, measures,
+    quantities (in words too), totals, scopes or groups. Returns "section#item" labels only.
+    """
+    def _get(sec: Any, key: str) -> Any:
+        return sec.get(key) if isinstance(sec, Mapping) else getattr(sec, key, None)
+
+    allowed: dict[str, set[str]] = {}
+    for sec in baseline_sections:
+        sid = str(_get(sec, "id") or "")
+        allowed.setdefault(sid, set()).update(k for k, _ in _memo_items(str(_get(sec, "body") or "")))
+    changed: list[str] = []
+    for sec in sections:
+        sid = str(_get(sec, "id") or "")
+        seen_note = False
+        for idx, (key, nested) in enumerate(_memo_items(str(_get(sec, "body") or "")), start=1):
+            if not seen_note and key in allowed.get(sid, set()):
+                continue
+            if not nested and _NOTE_PREFIX_RE.match(key) and _note_is_figure_free(key):
+                seen_note = True
+                continue
+            changed.append(f"{sid}#{idx}")
+    return changed
 
 
 def render_memo_markdown(sections: Sequence[MemoSection]) -> str:
@@ -2458,7 +2667,24 @@ def build_deterministic_memo(ctx: MemoContext) -> MemoGenerationResult:
             "- Thiếu dữ liệu danh sách đầy đủ của Sở (chưa có danh sách gốc có nguồn) cho sàn: "
             f"{', '.join(official['missing_coverage_exchanges'])}; số mã hạn chế của các sàn này chưa xác định."
         )
-    if official.get("available", True) and (official.get("official_ineligible_count") or 0) > 0:
+    missing_ex = set(official.get("missing_coverage_exchanges") or [])
+    if official.get("available", True) and missing_ex and (official.get("official_ineligible_count") or 0) > 0:
+        # Partial coverage: never state a complete total. Exchanges with a sourced full list give their
+        # verified count; the others only what supplementary announcements showed (total unknown).
+        covered = [f"{ex}: {cnt}" for ex, cnt in official["by_exchange"].items() if ex not in missing_ex]
+        observed = [f"{ex}: {cnt}" for ex, cnt in official["by_exchange"].items() if ex in missing_ex]
+        if covered:
+            label = (
+                "không đủ điều kiện giao dịch ký quỹ theo danh sách gốc của Sở" if elig_ref is not None
+                else "trong danh sách hạn chế giao dịch ký quỹ công bố bởi Sở"
+            )
+            s1_lines.append(f"- Số mã {label}, theo sàn có danh sách gốc: {', '.join(covered)}{elig_tag}.")
+        if observed:
+            s1_lines.append(
+                "- Sàn thiếu danh sách gốc, số mã đang ghi nhận trong dữ liệu hiện có (chưa đầy đủ, tổng chưa xác định): "
+                f"{', '.join(observed)}."
+            )
+    elif official.get("available", True) and (official.get("official_ineligible_count") or 0) > 0:
         ex_parts = [f"{ex}: {cnt}" for ex, cnt in official["by_exchange"].items()]
         ex_note = f" ({', '.join(ex_parts)})" if ex_parts else ""
         if elig_ref is not None:
@@ -2602,10 +2828,11 @@ def build_deterministic_memo(ctx: MemoContext) -> MemoGenerationResult:
             f"- Dữ liệu danh sách hạn chế ký quỹ của Sở chưa được cung cấp cho phiên {ctx.as_of.isoformat()}."
         )
     else:
-        if official.get("missing_coverage_exchanges"):
+        unconfirmed_ex = official.get("delta_unconfirmed_exchanges", official.get("missing_coverage_exchanges")) or []
+        if unconfirmed_ex:
             s4_lines.append(
                 "- Lưu ý giám sát: chưa thể xác nhận thay đổi danh sách hạn chế ký quỹ của sàn "
-                f"{', '.join(official['missing_coverage_exchanges'])} do thiếu dữ liệu danh sách gốc."
+                f"{', '.join(unconfirmed_ex)} do thiếu danh sách gốc ở phiên này hoặc phiên trước."
             )
         if official.get("newly_added_tickers"):
             tickers_str = ", ".join(official["newly_added_tickers"][:10])

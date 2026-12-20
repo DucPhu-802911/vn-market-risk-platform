@@ -2861,6 +2861,15 @@ class _PgServiceRepo:
                             "SELECT public.desk_publish_memo(%s::uuid, %s::jsonb)",
                             (_s(params["p_workspace_id"]), json.dumps(params["p_payload"])),
                         )
+                    elif name == "desk_publish_memo_checked":
+                        cur.execute(
+                            "SELECT public.desk_publish_memo_checked(%s::uuid, %s::jsonb, %s::uuid)",
+                            (
+                                _s(params["p_workspace_id"]),
+                                json.dumps(params["p_payload"]),
+                                _s(params["p_expected_snapshot_id"]),
+                            ),
+                        )
                     else:
                         raise AssertionError(f"Unsupported RPC in _PgServiceRepo: {name}")
                     res = cur.fetchone()[0]
