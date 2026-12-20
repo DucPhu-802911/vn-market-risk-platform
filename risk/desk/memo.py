@@ -2150,6 +2150,61 @@ def bound_measure_values_from_sections(
     return out
 
 
+_FIGURE_RE = re.compile(r"\d")
+# Quantities written in words ("hai tài khoản", "không có tài khoản nào ...", "toàn bộ") next to a
+# measure are figure statements too.
+_QUANTITY_WORD_RE = re.compile(
+    r"(?<!\w)(?:một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín|mười|mươi|chục|trăm|nghìn|ngàn|vạn|triệu|tỷ|tỉ|lăm|"
+    r"nửa|vài|đôi|tất\s+cả|toàn\s+bộ|mọi|không\s+có|không\s+còn|chẳng\s+có|zero|none)(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_BULLET_RE = re.compile(r"^[-*•\u2013\u2014]\s*")
+
+
+def _figure_key(unit: str) -> str:
+    """A claim unit as compared for figure statements: NFC, citation markers and bullets dropped,
+    whitespace collapsed."""
+    text = _CITATION_REF_RE.sub(" ", _nfc(unit))
+    return " ".join(_BULLET_RE.sub("", text.strip()).split())
+
+
+def _states_figure(key: str) -> bool:
+    if _FIGURE_RE.search(key):
+        return True
+    if not _ANY_BOUND_KW_RE.search(key):
+        return False
+    # Measure keywords themselves can contain quantity words ("hạ tỷ lệ"): mask them first.
+    masked = _ANY_BOUND_KW_RE.sub(lambda m: " " * len(m.group(0)), key)
+    return bool(_QUANTITY_WORD_RE.search(masked))
+
+
+def figure_statement_changes(
+    sections: Sequence[MemoSection | Mapping[str, Any]],
+    baseline_sections: Sequence[MemoSection | Mapping[str, Any]],
+) -> list[str]:
+    """Edited claim units that state a figure but are not verbatim statements of the baseline section.
+
+    Human edits may remove or reorder the generated memo's figure statements and add prose without
+    figures; any statement carrying a digit (outside ``[n]`` markers) must equal one the guarded
+    baseline made in the same section. Returns "section#unit" labels, never the text itself.
+    """
+    def _get(sec: Any, key: str) -> Any:
+        return sec.get(key) if isinstance(sec, Mapping) else getattr(sec, key, None)
+
+    allowed: dict[str, set[str]] = {}
+    for sec in baseline_sections:
+        sid = str(_get(sec, "id") or "")
+        allowed.setdefault(sid, set()).update(_figure_key(u) for u in _split_claim_units(str(_get(sec, "body") or "")))
+    changed: list[str] = []
+    for sec in sections:
+        sid = str(_get(sec, "id") or "")
+        for idx, unit in enumerate(_split_claim_units(str(_get(sec, "body") or "")), start=1):
+            key = _figure_key(unit)
+            if _states_figure(key) and key not in allowed.get(sid, set()):
+                changed.append(f"{sid}#{idx}")
+    return changed
+
+
 def render_memo_markdown(sections: Sequence[MemoSection]) -> str:
     """Render memo sections into canonical Vietnamese Markdown."""
     return "\n\n".join(f"## {sec.title}\n\n{sec.body}" for sec in sections)

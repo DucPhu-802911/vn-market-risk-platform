@@ -2,6 +2,9 @@
 -- A same-day re-run with a narrower ticker set leaves the dropped tickers active under the older run;
 -- the previous clone copied them under the new demo run, so the demo memo (which proves completeness
 -- against the cloned count) would include tickers the latest run no longer proposes.
+-- The cloned call snapshot must be the source run's own snapshot (same run and session), and the
+-- rotation audit records the source run's proposal_refresh_completed row_count next to the source
+-- run's live row count, so the API can prove the cloned session set complete (or refuse).
 -- Apply after 20261220_desk_memo_publish_checked.sql. Idempotent.
 begin;
 
@@ -40,6 +43,8 @@ declare
   v_new_memo_id        uuid := null;
   v_cloned_memo_source text := null;
   v_cloned_props       integer := 0;
+  v_src_refresh_rows   integer := null;
+  v_src_session_rows   integer := 0;
 begin
   -- Serialize concurrent demo rotations and retention purges across transactions.
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('desk_demo_lifecycle'));
@@ -198,6 +203,24 @@ begin
   where pi.workspace_id = v_sys_ws.id
     and pi.policy_id = v_sys_policy.id;
 
+  -- Completeness evidence of the source run: what its proposal refresh recorded vs. what it holds now.
+  select case when jsonb_typeof(a.after_state->'row_count') = 'number'
+              then (a.after_state->>'row_count')::integer end
+  into v_src_refresh_rows
+  from public.audit_log a
+  where a.workspace_id = v_sys_ws.id
+    and a.entity_type = 'desk_run'
+    and a.entity_id = v_sys_run.id
+    and a.action = 'proposal_refresh_completed'
+  order by a.created_at desc, a.event_id asc
+  limit 1;
+  select count(*)::integer
+  into v_src_session_rows
+  from public.proposals p
+  where p.workspace_id = v_sys_ws.id
+    and p.run_id = v_sys_run.id
+    and p.status <> 'superseded';
+
   -- Clone active system proposals as fresh 'proposed' revision 1 rows (no falsified demo decisions).
   insert into public.proposals (
     workspace_id,
@@ -248,6 +271,9 @@ begin
   from public.call_snapshots
   where workspace_id = v_sys_ws.id
     and policy_id = v_sys_policy.id
+    -- Only the source run's own snapshot: never pair one run's proposals with another run's calls.
+    and run_id = v_sys_run.id
+    and as_of = v_sys_run.as_of
   order by as_of desc, created_at desc, id asc
   limit 1;
   v_has_sys_snap := found;
@@ -521,6 +547,8 @@ begin
         'cloned_call_snapshot_hash', v_new_snap_hash,
         'cloned_memo_id', case when v_new_memo_id is not null then v_new_memo_id::text else null end,
         'cloned_proposal_count', v_cloned_props,
+        'source_refresh_row_count', v_src_refresh_rows,
+        'source_session_row_count', v_src_session_rows,
         'previous_demo_workspace_id', case when v_has_old_demo then v_old_demo.id::text else null end
       ),
       'reason', 'nightly demo sandbox rotation from system state',

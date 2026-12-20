@@ -1308,10 +1308,20 @@ def _expected_proposal_count(repo: Any, workspace_id: UUID, run_id: Any) -> int 
         count = (ev.get("after_state") or {}).get("row_count")
         if isinstance(count, int) and not isinstance(count, bool):
             return count
+    def _count(v: Any) -> int | None:
+        return v if isinstance(v, int) and not isinstance(v, bool) else None
+
     for ev in _audit({"entity_type": "workspace", "action": "workspace_rotated_from_system"}):
         after = ev.get("after_state") or {}
-        if str(after.get("cloned_run_id")) == str(run_id) and isinstance(after.get("cloned_proposal_count"), int):
-            return int(after["cloned_proposal_count"])
+        if str(after.get("cloned_run_id")) != str(run_id):
+            continue
+        # A clone is only as complete as its source: the source run's refresh must have recorded a
+        # row count, and the source run must still hold exactly that many rows. A snapshot published
+        # without a proposal refresh (no record) never yields a "verified" empty set.
+        recorded, held = _count(after.get("source_refresh_row_count")), _count(after.get("source_session_row_count"))
+        if recorded is None or held is None or recorded != held:
+            return None
+        return _count(after.get("cloned_proposal_count"))
     return None
 
 
@@ -1528,6 +1538,7 @@ def edit_memo(
         _scrub_diagnostics,
         _strip_valid_citation_markers,
         bound_measure_values_from_sections,
+        figure_statement_changes,
         validate_memo_output,
     )
 
@@ -1567,6 +1578,15 @@ def edit_memo(
     if len(base_revs) != 1:
         raise _memo_conflict("The memo's generated revision is unavailable; edits cannot be verified.",
                              "memo_baseline_unavailable")
+    # Figures are system-generated: a statement carrying a figure must stay exactly as the guarded
+    # generated revision states it (it may be removed or moved, never rewritten); makers edit prose.
+    changed = figure_statement_changes(sections, base_revs[0].get("sections") or [])
+    if changed:
+        raise HTTPException(status_code=422, detail={
+            "message": "Statements with figures must be kept verbatim from the generated memo (they may be "
+                       "removed or reordered); add commentary without figures instead.",
+            "changed_figure_statements": changed,
+        }, headers=_NO_STORE_HEADERS)
     stored_bindings = bound_measure_values_from_sections(base_revs[0].get("sections") or [], citations)
     validation = validate_memo_output(sections, memo.get("allowed_numbers") or [], citations,
                                       bound_values=stored_bindings, strict_bindings=True)

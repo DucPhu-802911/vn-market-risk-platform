@@ -320,7 +320,7 @@ def test_edit_is_regrounded_against_stored_facts(memo_env) -> None:
     ungrounded = [dict(s) for s in sections]
     ungrounded[0]["body"] += "\n- Dự kiến 987654 tài khoản bị gọi ký quỹ."
     bad = client.post(f"{base}/edit", json={"sections": ungrounded, "expected_revision": 1}, headers=_h("maker-token"))
-    assert bad.status_code == 422 and bad.json()["detail"]["rejected_numbers"]
+    assert bad.status_code == 422 and bad.json()["detail"]["changed_figure_statements"] == ["market_overview#4"]
 
     bad_cite = [dict(s) for s in sections]
     bad_cite[4]["body"] = "Căn cứ quy định tại [99]."
@@ -416,12 +416,12 @@ def test_edit_cannot_swap_figures_between_measures(memo_env) -> None:
     assert original in calls["body"]
     calls["body"] = calls["body"].replace(original, "0 tài khoản gọi ký quỹ, 1 tài khoản giải chấp")
     r = client.post(f"{base}/edit", json={"sections": sections, "expected_revision": 1}, headers=_h("maker-token"))
-    assert r.status_code == 422, r.text
-    assert any("margin_call_count" in x or "force_sell_count" in x for x in r.json()["detail"]["rejected_numbers"])
+    assert r.status_code == 422
+    assert r.json()["detail"]["changed_figure_statements"] == ["early_warning_calls#1"]
 
-    # Rewording while keeping each figure on its own measure is still allowed.
-    calls["body"] = calls["body"].replace("0 tài khoản gọi ký quỹ, 1 tài khoản giải chấp",
-                                          "có 1 tài khoản gọi ký quỹ và 0 tài khoản giải chấp")
+    # Figure statements are kept verbatim; commentary without figures is free.
+    calls["body"] = calls["body"].replace("0 tài khoản gọi ký quỹ, 1 tài khoản giải chấp", original)
+    calls["body"] += "\n- Bàn rủi ro đề nghị theo dõi sát tài khoản này trong phiên tới."
     ok = client.post(f"{base}/edit", json={"sections": sections, "expected_revision": 1}, headers=_h("maker-token"))
     assert ok.status_code == 200, ok.text
 
@@ -591,9 +591,9 @@ def test_edit_swap_is_caught_whatever_the_phrasing(memo_env, swapped: str) -> No
     calls = next(s for s in sections if s["id"] == "early_warning_calls")
     calls["body"] = calls["body"].replace(_CALLS_ORIG, swapped)
     r = client.post(f"{base}/edit", json={"sections": sections, "expected_revision": 1}, headers=_h("maker-token"))
-    assert r.status_code == 422, r.text
+    assert r.status_code == 422
 
-    calls["body"] = calls["body"].replace(swapped, "1 tài khoản phải gọi ký quỹ, 0 tài khoản thuộc diện giải chấp")
+    calls["body"] = calls["body"].replace(swapped, _CALLS_ORIG)
     ok = client.post(f"{base}/edit", json={"sections": sections, "expected_revision": 1}, headers=_h("maker-token"))
     assert ok.status_code == 200, ok.text
 
@@ -722,12 +722,32 @@ def test_demo_clone_counts_every_copied_row_but_the_memo_covers_the_session(memo
     repo.audit_log.append({
         "workspace_id": str(repo.demo_ws_id), "event_id": 900002, "entity_type": "workspace",
         "entity_id": str(repo.demo_ws_id), "action": "workspace_rotated_from_system",
-        "after_state": {"cloned_run_id": str(repo.run_id), "cloned_proposal_count": 3}, "created_at": _NOW,
+        "after_state": {"cloned_run_id": str(repo.run_id), "cloned_proposal_count": 3,
+                        "source_refresh_row_count": 2, "source_session_row_count": 2}, "created_at": _NOW,
     })
     r = _draft(client, repo)
     assert r.status_code == 201, r.text
     body = next(s["body"] for s in r.json()["memo"]["sections"] if s["id"] == "market_overview")
     assert "tổng 2 đề xuất" in body and "OLD" not in json.dumps(r.json()["memo"])
+
+
+@pytest.mark.parametrize("evidence", [
+    {},  # rotated from a source run whose snapshot was published without a proposal refresh
+    {"source_refresh_row_count": None, "source_session_row_count": 0},
+    {"source_refresh_row_count": 3, "source_session_row_count": 2},  # source lost a row since
+])
+def test_demo_clone_without_source_refresh_evidence_is_unverifiable(memo_env, evidence) -> None:
+    """Round 6 HIGH: the clone's own count is never the only basis of completeness."""
+    client, repo = memo_env
+    repo.audit_log.clear()
+    repo.audit_log.append({
+        "workspace_id": str(repo.demo_ws_id), "event_id": 900003, "entity_type": "workspace",
+        "entity_id": str(repo.demo_ws_id), "action": "workspace_rotated_from_system",
+        "after_state": {"cloned_run_id": str(repo.run_id), "cloned_proposal_count": 2, **evidence},
+        "created_at": _NOW,
+    })
+    r = _draft(client, repo)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "proposal_completeness_unverifiable"
 
 
 # -- dot review of PR #5, round 5: HIGH regressions ----------------------------------------------------
@@ -738,7 +758,7 @@ def _calls_section(sections: list[dict[str, str]]) -> dict[str, str]:
 @pytest.mark.parametrize("line, ok", [
     ("- Trong ngày 90 tài khoản thuộc diện gọi ký quỹ.", False),  # "ngày" alone no longer exempts 90
     ("- Tháng 12 có 90 tài khoản thuộc diện gọi ký quỹ.", False),
-    ("- Ngày 11 tháng 12 năm 2026 ghi nhận 1 tài khoản gọi ký quỹ.", True),  # a complete date stays exempt
+    ("- Ngày 11 tháng 12 năm 2026 ghi nhận 1 tài khoản gọi ký quỹ.", False),  # new figure statement
 ])
 def test_edit_number_after_a_bare_date_word_is_still_bound(memo_env, line: str, ok: bool) -> None:
     client, repo = memo_env
@@ -788,3 +808,40 @@ def test_edit_amount_after_a_parenthetical_keeps_its_unit(memo_env) -> None:
     assert unchanged.status_code == 200, unchanged.text
     calls["body"] = calls["body"].replace("có định giá): 0.025 tỷ VND", "có định giá): 0.025 triệu đồng")
     assert _edit(client, repo, memo["id"], sections, 2).status_code == 422
+
+
+# -- dot review of PR #5, round 6: figure statements are verbatim in maker edits --------------------
+@pytest.mark.parametrize("mutate", [
+    # every variant the clause-level binding could miss: ticker digits, "danh mục", exchange after the
+    # measure, an unlisted currency, an amount inside parentheses
+    lambda b: b + "\n- D11 (HNX): hạ tỷ lệ ký quỹ từ 40% về 20%, có 11 mã hạ tỷ lệ.",
+    lambda b: b + "\n- Ghi nhận trong danh mục 90 tài khoản thuộc diện gọi ký quỹ.",
+    lambda b: b + "\n- Có 1 tài khoản thuộc diện gọi ký quỹ trên sàn HNX.",
+    lambda b: b.replace("0.025 tỷ VND", "0.025 tỷ INR"),
+    lambda b: b + "\n- HNX: 1 gọi ký quỹ, 0 giải chấp (30000 triệu đồng).",
+    lambda b: b.replace("1 tài khoản gọi ký quỹ", "một tài khoản gọi ký quỹ, 1 tài khoản mới"),
+    lambda b: b + "\n- Có hai tài khoản thuộc diện gọi ký quỹ.",  # quantity in words
+    lambda b: b + "\n- Không có tài khoản nào phải giải chấp.",
+])
+def test_edit_cannot_rewrite_or_add_figure_statements(memo_env, mutate) -> None:
+    client, repo = memo_env
+    memo = _draft(client, repo).json()["memo"]
+    sections = _sections(memo)
+    calls = _calls_section(sections)
+    calls["body"] = mutate(calls["body"])
+    r = _edit(client, repo, memo["id"], sections, 1)
+    assert r.status_code == 422
+    assert r.json()["detail"]["changed_figure_statements"]
+    assert repo.memos[0]["revision"] == 1
+
+
+def test_edit_may_remove_reorder_and_annotate_figure_statements(memo_env) -> None:
+    client, repo = memo_env
+    memo = _draft(client, repo).json()["memo"]
+    sections = _sections(memo)
+    calls = _calls_section(sections)
+    lines = calls["body"].splitlines()
+    calls["body"] = "\n".join([*reversed(lines), "- Bàn rủi ro sẽ liên hệ khách hàng trong phiên tới."])
+    sections[0]["body"] = sections[0]["body"].splitlines()[0]  # drop the other overview statements
+    r = _edit(client, repo, memo["id"], sections, 1)
+    assert r.status_code == 200, r.text

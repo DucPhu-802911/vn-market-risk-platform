@@ -1390,6 +1390,22 @@ def test_pg_rotation_never_clones_tickers_a_same_day_rerun_dropped(desk_pg_db: s
                     "run_id, action, current_ratio_pct, proposed_ratio_pct, reasons, status) VALUES (%s, %s, %s, 'HOSE', "
                     "%s, 1, %s, %s, 'cut_ratio', 40.00, 20.00, '[{\"code\":\"model_cut_cap\"}]'::jsonb, 'proposed')",
                     (sys_ws, uuid.uuid4(), ticker, as_of, pol_id, rid))
+            # Round 6: the late run's refresh recorded 1 row; only the EARLY run published calls.
+            cur.execute(
+                "SELECT public.desk_append_audit(%s, %s::jsonb)",
+                (sys_ws, json.dumps({
+                    "entity_type": "desk_run", "entity_id": str(run_late), "action": "proposal_refresh_completed",
+                    "actor_id": "00000000-0000-0000-0000-000000000002", "actor_role": "system",
+                    "after_state": {"payload_hash": "h", "row_count": 1}, "request_id": str(uuid.uuid4()),
+                })))
+            book_id = uuid.uuid4()
+            cur.execute(
+                "INSERT INTO public.loan_books (workspace_id, id, as_of, source_kind, seed, accounts, content_hash) "
+                "VALUES (%s, %s, '2026-12-11', 'synthetic', 42, '[]'::jsonb, 'book-h')", (sys_ws, book_id))
+            cur.execute(
+                "INSERT INTO public.call_snapshots (workspace_id, id, as_of, policy_id, book_id, run_id, data_mode, "
+                "rows, content_hash) VALUES (%s, %s, '2026-12-11', %s, %s, %s, 'full_market_live', '[]'::jsonb, "
+                "'snap-early')", (sys_ws, uuid.uuid4(), pol_id, book_id, run_early))
         conn.commit()
         with conn.cursor() as cur:
             cur.execute("SELECT public.desk_rotate_demo(%s)", (datetime(2026, 12, 13, 17, 17, 0, tzinfo=timezone.utc),))
@@ -1399,4 +1415,12 @@ def test_pg_rotation_never_clones_tickers_a_same_day_rerun_dropped(desk_pg_db: s
             cur.execute("SELECT after_state->>'cloned_proposal_count' FROM public.audit_log "
                         "WHERE workspace_id = %s AND action = 'workspace_rotated_from_system'", (demo_ws,))
             assert cur.fetchone()[0] == "2"
+            cur.execute("SELECT after_state FROM public.audit_log "
+                        "WHERE workspace_id = %s AND action = 'workspace_rotated_from_system'", (demo_ws,))
+            after = cur.fetchone()[0]
+            assert after["source_refresh_row_count"] == 1 and after["source_session_row_count"] == 1
+            # The early run's snapshot is never paired with the late run's proposals.
+            assert after["source_call_snapshot_id"] is None
+            cur.execute("SELECT count(*) FROM public.call_snapshots WHERE workspace_id = %s", (demo_ws,))
+            assert cur.fetchone()[0] == 0
         conn.rollback()
