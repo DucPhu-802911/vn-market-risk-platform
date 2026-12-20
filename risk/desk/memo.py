@@ -1329,15 +1329,27 @@ def _summarize_official_lists(
             for code in parts:
                 trigger_reasons.add(code)
 
-    newly_added = sorted(cur_tickers - prev_tickers)[:max_items]
-    newly_removed = sorted(prev_tickers - cur_tickers)[:max_items]
+    # A change is only verified where both sessions have a sourced full list for that exchange: the
+    # first session with a full list must not report its whole list as "newly added".
+    prev_covered = {
+        _norm_exchange(x)
+        for x in _official_list_coverage_at(official_lists, prev_day or _previous_weekday(as_of))
+    }
+    comparable = covered & prev_covered
+    unconfirmed = sorted(({_norm_exchange(x) for x in required_exchanges} | covered | prev_covered) - comparable)
+    cur_cmp = {tk for ex, tk in cur_details if _norm_exchange(ex) in comparable}
+    prev_cmp = {tk for ex, tk in prev_details if _norm_exchange(ex) in comparable}
+    newly_added = sorted(cur_cmp - prev_cmp)[:max_items]
+    newly_removed = sorted(prev_cmp - cur_cmp)[:max_items]
     return {
         "available": True,
         "data_status": "available" if not missing_coverage else "partial",
         **coverage_facts,
         "official_ineligible_count": len(cur_tickers),
         "by_exchange": {k: by_exchange[k] for k in sorted(by_exchange)},
-        "delta_official_ineligible_count": len(cur_tickers) - len(prev_tickers),
+        "delta_official_ineligible_count": (len(cur_tickers) - len(prev_tickers)) if not unconfirmed else None,
+        "delta_comparable_exchanges": sorted(comparable),
+        "delta_unconfirmed_exchanges": unconfirmed,
         "newly_added_tickers": newly_added,
         "newly_removed_tickers": newly_removed,
         "reason_code_counts": {k: reason_counts[k] for k in sorted(reason_counts)},
@@ -2230,11 +2242,13 @@ def _memo_items(body: str) -> list[tuple[str, bool]]:
 
 
 # A maker's own words go in labelled notes after the generated items, and say nothing about figures.
-_NOTE_PREFIX_RE = re.compile(r"^ghi\s*chú(?:\s+của\s+bàn\s+rủi\s+ro)?\s*:\s*\S", re.IGNORECASE | re.UNICODE)
+_NOTE_PREFIX_RE = re.compile(r"^ghi\s*chú(?:\s+của\s+bàn\s+rủi\s+ro)?\s*:\s*(?=\S)", re.IGNORECASE | re.UNICODE)
 _NOTE_FORBIDDEN_RE = re.compile(
     r"(?<!\w)(?:tổng|đều|bằng|toàn\s+bộ|tất\s+cả|không\s+còn|vượt\s+ngưỡng|định\s+giá|đề\s+xuất|danh\s+sách|"
     r"số\s+lượng|số\s+tiền|giá\s+trị|tỷ|tỉ|triệu|nghìn|ngàn|vnd|vnđ|usd|phần\s+trăm|tăng|giảm|ít\s+nhất|nhiều\s+nhất|"
-    r"duy\s+nhất|chỉ\s+(?:có|còn|xét|gồm|tính)|nhóm|loại\s+trừ|ngoại\s+trừ|trừ\s+(?:các|những))(?!\w)",
+    r"duy\s+nhất|chỉ\s+(?:có|còn|xét|gồm|tính)|nhóm|loại\s+trừ|ngoại\s+trừ|trừ\s+(?:các|những)|"
+    r"cả|mọi|toàn|hết|danh\s+mục|thuộc\s+diện|không\s+có|chưa\s+có|giải\s+chấp|bán\s+(?:bắt\s+buộc|xử\s+lý)|"
+    r"gọi\s+ký\s+quỹ|thiếu\s+hụt|ký\s+quỹ|tỷ\s+lệ|dư\s+nợ|cho\s+vay)(?!\w)",
     re.IGNORECASE | re.UNICODE,
 )
 
@@ -2249,6 +2263,8 @@ def _note_is_figure_free(key: str) -> bool:
         or _MEASURE_QUANTITY_RE.search(masked)
         or _SCOPE_QUALIFIER_RE.search(body)
         or _NOTE_FORBIDDEN_RE.search(masked)
+        or _NORMATIVE_CLAIM_RE.search(body)
+        or any(claim_re.search(body) for _, claim_re, _ in _CLAIM_SUPPORT_TOPICS)
     )
 
 
@@ -2665,7 +2681,7 @@ def build_deterministic_memo(ctx: MemoContext) -> MemoGenerationResult:
             s1_lines.append(f"- Số mã {label}, theo sàn có danh sách gốc: {', '.join(covered)}{elig_tag}.")
         if observed:
             s1_lines.append(
-                "- Sàn thiếu danh sách gốc, số mã mới ghi nhận từ thông báo bổ sung (tổng chưa xác định): "
+                "- Sàn thiếu danh sách gốc, số mã đang ghi nhận trong dữ liệu hiện có (chưa đầy đủ, tổng chưa xác định): "
                 f"{', '.join(observed)}."
             )
     elif official.get("available", True) and (official.get("official_ineligible_count") or 0) > 0:
@@ -2812,10 +2828,11 @@ def build_deterministic_memo(ctx: MemoContext) -> MemoGenerationResult:
             f"- Dữ liệu danh sách hạn chế ký quỹ của Sở chưa được cung cấp cho phiên {ctx.as_of.isoformat()}."
         )
     else:
-        if official.get("missing_coverage_exchanges"):
+        unconfirmed_ex = official.get("delta_unconfirmed_exchanges", official.get("missing_coverage_exchanges")) or []
+        if unconfirmed_ex:
             s4_lines.append(
                 "- Lưu ý giám sát: chưa thể xác nhận thay đổi danh sách hạn chế ký quỹ của sàn "
-                f"{', '.join(official['missing_coverage_exchanges'])} do thiếu dữ liệu danh sách gốc."
+                f"{', '.join(unconfirmed_ex)} do thiếu danh sách gốc ở phiên này hoặc phiên trước."
             )
         if official.get("newly_added_tickers"):
             tickers_str = ", ".join(official["newly_added_tickers"][:10])

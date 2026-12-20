@@ -846,6 +846,11 @@ def test_edit_amount_after_a_parenthetical_keeps_its_unit(memo_env) -> None:
     lambda b: "- Ghi chú: Chỉ xét nhóm khách hàng tổ chức.\n" + b,
     lambda b: "- Ghi chú: Bàn rủi ro sẽ liên hệ khách hàng.\n" + b,  # a note never precedes generated items
     lambda b: b + "\n- Cần liên hệ khách hàng trong phiên tới.",  # commentary must be a labelled note
+    # Round 10: the label must not swallow the first letter of the note; whole-book claims
+    lambda b: b + "\n- Ghi chú: Hai tài khoản cần theo dõi thêm.",
+    lambda b: b + "\n- Ghi chú: 2 khách hàng cần theo dõi thêm.",
+    lambda b: b + "\n- Ghi chú: Hiện cả danh mục thuộc diện bán bắt buộc.",
+    lambda b: b + "\n- Ghi chú: Khách hàng phải bán bắt buộc trong phiên tới.",
 ])
 def test_edit_cannot_rewrite_or_add_figure_statements(memo_env, mutate) -> None:
     client, repo = memo_env

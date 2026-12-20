@@ -2299,7 +2299,7 @@ def test_official_list_coverage_gaps_are_reported() -> None:
     off = ctx.prompt_facts["official_ineligible"]
     assert off["missing_coverage_exchanges"] == ["HNX"] and off["data_status"] == "partial"
     md = build_deterministic_memo(ctx).rendered_markdown
-    assert "Thiếu dữ liệu danh sách đầy đủ của Sở" in md and "sàn HNX do thiếu dữ liệu danh sách gốc" in md
+    assert "Thiếu dữ liệu danh sách đầy đủ của Sở" in md and "sàn HNX do thiếu danh sách gốc ở phiên này hoặc phiên trước" in md
     old = build_memo_context(date(2020, 1, 6), proposals=[], decisions=[], call_rows=[],
                              official_lists=_sample_official_lists(), retriever=_offline_retriever())
     assert old.prompt_facts["official_ineligible"]["missing_coverage_exchanges"] == ["HNX", "HOSE"]
@@ -2386,3 +2386,36 @@ def test_partial_official_coverage_never_states_a_complete_total() -> None:
     assert "hiện có 2 mã" not in overview and "(HNX: 1, HOSE: 1)" not in overview
     assert "theo sàn có danh sách gốc: HOSE: 1" in overview
     assert "tổng chưa xác định): HNX: 1" in overview
+    # Round 10: the uncovered exchange's count is what is currently recorded, not "new additions".
+    assert "thông báo bổ sung" not in overview and "mới ghi nhận" not in overview
+
+
+def test_first_session_with_a_full_list_reports_no_verified_changes() -> None:
+    """Round 10 HIGH: the previous session had no HOSE full list, so its whole list is not "new"."""
+    lists = _sample_official_lists()
+    first = lists.iloc[[0]].copy()
+    first["announce_date"] = first["effective_date"] = "2026-12-11"
+    first_list = pd.concat([first, first.assign(ticker="NEW2")], ignore_index=True)
+    ctx = build_memo_context(date(2026, 12, 11), proposals=[], decisions=[], call_rows=[],
+                             official_lists=first_list, retriever=_offline_retriever())
+    off = ctx.prompt_facts["official_ineligible"]
+    assert off["newly_added_tickers"] == [] and off["delta_official_ineligible_count"] is None
+    assert "HOSE" in off["delta_unconfirmed_exchanges"]
+    draft = generate_daily_memo(ctx, use_llm=False)
+    body = "\n".join(s.body for s in draft.sections)
+    assert "OLD1" not in body and "NEW2" not in body
+    assert "phiên này hoặc phiên trước" in body
+
+
+def test_changes_are_reported_where_both_sessions_have_a_full_list() -> None:
+    lists = _sample_official_lists()
+    added = lists.iloc[[0]].copy()
+    added["announce_date"] = added["effective_date"] = "2026-12-11"
+    added["ticker"] = "ADD1"
+    added["list_type"] = "addition"
+    ctx = build_memo_context(date(2026, 12, 11), proposals=[], decisions=[], call_rows=[],
+                             official_lists=pd.concat([lists, added], ignore_index=True),
+                             retriever=_offline_retriever())
+    off = ctx.prompt_facts["official_ineligible"]
+    assert off["newly_added_tickers"] == ["ADD1"]  # HOSE is comparable; HNX's HBS is not verified
+    assert off["delta_comparable_exchanges"] == ["HOSE"]
