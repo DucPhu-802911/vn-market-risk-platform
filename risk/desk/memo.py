@@ -1249,6 +1249,34 @@ def _summarize_early_warning(
     return cur, raw_ids
 
 
+def _unsourced_effective_exchanges(lists: pd.DataFrame, at: date) -> set[str]:
+    """Exchanges whose membership at ``at`` depends on a record without a source URL.
+
+    A record counts if it is visible at ``at`` and not superseded: announced on or after that exchange's
+    latest full list visible at ``at`` (any record when the exchange has no full list yet).
+    """
+    if lists.empty:
+        return set()
+    ann = pd.to_datetime(lists["announce_date"], errors="coerce").dt.date
+    ex = lists["exchange"].map(_norm_exchange)
+    src = (
+        lists["source_url"].fillna("").astype(str).str.strip().ne("")
+        if "source_url" in lists.columns
+        else pd.Series(False, index=lists.index)
+    )
+    full = lists["list_type"].astype(str).str.strip().str.lower().eq("full_list")
+    visible = ann.notna() & (ann <= at)
+    out: set[str] = set()
+    for exchange in set(ex.loc[visible & ~src]):
+        on_ex = visible & (ex == exchange)
+        full_dates = ann.loc[on_ex & full]
+        since = full_dates.max() if not full_dates.empty else None
+        effective = on_ex & ~src & ((ann >= since) if since is not None else True)
+        if bool(effective.any()):
+            out.add(exchange)
+    return out
+
+
 def _summarize_official_lists(
     official_lists: pd.DataFrame | None,
     as_of: date,
@@ -1277,7 +1305,11 @@ def _summarize_official_lists(
 
     # A count is only meaningful for exchanges with a cited full-list baseline at as_of; additions
     # alone (or no rows) are a data gap, reported as such rather than as "0 names".
+    # An exchange whose current membership rests on an unsourced record is not covered either: its
+    # count and its changes are then reported as undetermined, never as verified figures.
+    prev_d = prev_day or _previous_weekday(as_of)
     covered = {_norm_exchange(x) for x in _official_list_coverage_at(official_lists, as_of)}
+    covered -= _unsourced_effective_exchanges(official_lists, as_of)
     missing_coverage = sorted({_norm_exchange(x) for x in required_exchanges} - covered)
     coverage_facts = {
         "covered_exchanges": sorted(covered),
@@ -1290,7 +1322,9 @@ def _summarize_official_lists(
             "data_status": "available" if not missing_coverage else "partial",
             "official_ineligible_count": 0,
             "by_exchange": {},
-            "delta_official_ineligible_count": 0,
+            "delta_official_ineligible_count": 0 if not missing_coverage else None,
+            "delta_comparable_exchanges": sorted(covered),
+            "delta_unconfirmed_exchanges": missing_coverage,
             "newly_added_tickers": [],
             "newly_removed_tickers": [],
             "reason_code_counts": {},
@@ -1331,36 +1365,11 @@ def _summarize_official_lists(
 
     # A change is only verified where both sessions have a sourced full list for that exchange: the
     # first session with a full list must not report its whole list as "newly added".
-    prev_d = prev_day or _previous_weekday(as_of)
     prev_covered = {_norm_exchange(x) for x in _official_list_coverage_at(official_lists, prev_d)}
+    prev_covered -= _unsourced_effective_exchanges(official_lists, prev_d)
     comparable = covered & prev_covered
-    # Every record that changed a ticker's state between the two sessions must carry its source too
-    # (additions and removals are applied even without a URL): otherwise that exchange's changes are
-    # not verified and its delta is left undetermined.
     cur_pairs = {(_norm_exchange(ex), str(tk)) for ex, tk in cur_details}
     prev_pairs = {(_norm_exchange(ex), str(tk)) for ex, tk in prev_details}
-    _ann = pd.to_datetime(official_lists["announce_date"], errors="coerce").dt.date
-    _window = official_lists.loc[_ann.notna() & (_ann > prev_d) & (_ann <= as_of)]
-    _w_ex = _window["exchange"].map(_norm_exchange)
-    _w_tk = _window["ticker"].fillna("").astype(str).str.strip().str.upper()
-    _w_src = (
-        _window["source_url"].fillna("").astype(str).str.strip().ne("")
-        if "source_url" in _window.columns
-        else pd.Series(False, index=_window.index)
-    )
-    # A sourced full list announced in the window is itself the record for tickers it leaves out.
-    _w_full = _window["list_type"].astype(str).str.strip().str.lower().eq("full_list")
-    full_in_window = {
-        ex for ex in set(_w_ex.loc[_w_full]) if bool(_w_src.loc[_w_full & (_w_ex == ex)].all())
-    }
-    unverified_ex: set[str] = set()
-    for ex, tk in cur_pairs ^ prev_pairs:
-        if ex not in comparable:
-            continue
-        rec = _w_src.loc[(_w_ex == ex) & (_w_tk == tk.upper())]
-        if (rec.empty and ex not in full_in_window) or not bool(rec.all()):
-            unverified_ex.add(ex)
-    comparable -= unverified_ex
     unconfirmed = sorted(({_norm_exchange(x) for x in required_exchanges} | covered | prev_covered) - comparable)
     cur_cmp = {p for p in cur_pairs if p[0] in comparable}
     prev_cmp = {p for p in prev_pairs if p[0] in comparable}

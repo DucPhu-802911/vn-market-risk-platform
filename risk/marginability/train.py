@@ -831,6 +831,13 @@ def _merge_features_and_labels(
         valid_mask = (excl == "") & (~elig) & merged[target_col].notna()
     else:
         valid_mask = (excl == "") & merged[target_col].notna()
+    # Every panel row (train AND test) must be a real forecast: its label list is announced strictly after
+    # the observation date. A missing or mis-ordered label date is dropped here, before any fold uses it.
+    if "next_list_announce_date" in merged.columns:
+        nxt = merged["next_list_announce_date"]
+        valid_mask &= nxt.notna() & (merged["as_of"] < nxt.where(nxt.notna(), merged["as_of"]))
+    else:
+        valid_mask &= False
 
     out = merged.loc[valid_mask].copy()
     out[target_col] = pd.to_numeric(out[target_col], errors="coerce").astype(int)
