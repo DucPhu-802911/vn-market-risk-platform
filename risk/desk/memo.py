@@ -1976,28 +1976,65 @@ _CLAUSE_NUM_RE = re.compile(r"(?<![\d.,\[])(\d+(?:[.,]\d+)*)(?![\d\]]|[.,]\d)(\s
 
 
 _LEGAL_REF_CUE_RE = re.compile(
-    r"(?:điều|khoản|điểm|mục|chương|phụ\s*lục|thông\s*tư|nghị\s*định|quyết\s*định|luật|số\s*hiệu|ngày|tháng|năm)\s*$",
+    r"(?:điều|khoản|điểm|mục|chương|phụ\s*lục|thông\s*tư|nghị\s*định|quyết\s*định|luật|số\s*hiệu)\s*$",
     re.IGNORECASE | re.UNICODE,
 )
+_DATE_DAY_AFTER_RE = re.compile(r"\s*tháng\s*\d", re.IGNORECASE | re.UNICODE)
+_DATE_MONTH_BEFORE_RE = re.compile(r"tháng\s*$", re.IGNORECASE | re.UNICODE)
+_DATE_FULL_MONTH_BEFORE_RE = re.compile(r"ngày\s*\d{1,2}\s*tháng\s*$", re.IGNORECASE | re.UNICODE)
+_DATE_MONTH_AFTER_RE = re.compile(r"\s*(?:năm(?!\w)|[/-])", re.IGNORECASE | re.UNICODE)
+_DATE_YEAR_BEFORE_RE = re.compile(r"năm\s*$", re.IGNORECASE | re.UNICODE)
+
+
+def _is_date_part(text: str, start: int, end: int) -> bool:
+    """Only a figure inside a complete written date ("ngày 11 tháng 12 năm 2026") is a date part.
+
+    A bare "ngày"/"tháng"/"năm" in front of a figure ("Trong ngày 90 tài khoản ...") is not.
+    """
+    raw = text[start:end]
+    if not raw.isdigit():
+        return False
+    n, before, after = int(raw), text[max(0, start - 24):start], text[end:end + 12]
+    if 1 <= n <= 31 and _DATE_DAY_AFTER_RE.match(after):
+        return True
+    if 1 <= n <= 12 and _DATE_MONTH_BEFORE_RE.search(before) and (
+        _DATE_FULL_MONTH_BEFORE_RE.search(before) or _DATE_MONTH_AFTER_RE.match(after)
+    ):
+        return True
+    return len(raw) == 4 and 1900 <= n <= 2100 and bool(_DATE_YEAR_BEFORE_RE.search(before))
 
 
 def _is_reference_number(text: str, start: int, end: int) -> bool:
     """Dates, document numbers ("87/QĐ", "2026-12-11") and article/clause references are not counts."""
     if (start > 0 and text[start - 1] in "/-") or (end < len(text) and text[end] in "/-"):
         return True
+    if _is_date_part(text, start, end):
+        return True
     return bool(_LEGAL_REF_CUE_RE.search(text[max(0, start - 20):start]))
 
 
-_UNIT_TY_RE = re.compile(r"^\s*(?:tỷ|tỉ)\b", re.IGNORECASE | re.UNICODE)
-_UNIT_DONG_RE = re.compile(r"^\s*(?:đồng|vnđ|vnd|đ)\b", re.IGNORECASE | re.UNICODE)
-_UNIT_OTHER_RE = re.compile(r"^\s*(?:triệu|tr\b|nghìn|ngàn|ngan|k\b|usd|\$)", re.IGNORECASE | re.UNICODE)
+# Currencies other than VND: an amount in any of them is never a memo figure (amounts are in VND).
+_FOREIGN_CCY = (
+    r"(?:usd|us\$|\$|eur|euro|€|£|gbp|jpy|yên|yen|đô(?:\s*-?\s*la)?|cny|rmb|nhân\s*dân\s*tệ|tệ|krw|won"
+    r"|sgd|thb|baht|chf|aud|cad|hkd)(?!\w)"
+)
+_UNIT_TY_RE = re.compile(rf"^\s*(?:tỷ|tỉ)(?!\w)(\s*{_FOREIGN_CCY})?", re.IGNORECASE | re.UNICODE)
+_UNIT_DONG_RE = re.compile(r"^\s*(?:đồng|vnđ|vnd|đ)(?!\w)", re.IGNORECASE | re.UNICODE)
+_UNIT_OTHER_RE = re.compile(rf"^\s*(?:triệu|tr(?!\w)|nghìn|ngàn|ngan|k(?!\w)|{_FOREIGN_CCY})",
+                            re.IGNORECASE | re.UNICODE)
+_CCY_PREFIX_RE = re.compile(rf"{_FOREIGN_CCY.replace('(?!\\w)', '')}\s*$", re.IGNORECASE | re.UNICODE)
 _AMOUNT_MEASURES = frozenset({"shortfall_bn_vnd"})
 
 
-def _amount_unit(text: str, end: int) -> str | None:
-    tail = text[end:end + 14]
-    if _UNIT_TY_RE.match(tail):
-        return "tỷ"
+def _amount_unit(text: str, end: int, start: int | None = None) -> str | None:
+    """Unit tag of the amount ending at ``end``: "tỷ" / "đồng" (VND), "other" (any other scale or
+    currency, e.g. "0.025 tỷ USD" or "$0.025"), else None."""
+    if start is not None and _CCY_PREFIX_RE.search(text[max(0, start - 12):start]):
+        return "other"
+    tail = text[end:end + 24]
+    ty = _UNIT_TY_RE.match(tail)
+    if ty:
+        return "other" if ty.group(1) else "tỷ"
     if _UNIT_OTHER_RE.match(tail):
         return "other"
     if _UNIT_DONG_RE.match(tail):
@@ -2005,30 +2042,46 @@ def _amount_unit(text: str, end: int) -> str | None:
     return None
 
 
-def _clause_number_assignments(unit: str) -> Iterator[tuple[str, float, str, str | None]]:
-    """(measure, value, raw, unit tag) for every figure in a clause that names a measure.
+_PAREN_RE = re.compile(r"\(([^()\n]*)\)")
 
-    A figure belongs to the next measure keyword in its clause, else the previous one. Percentages,
-    dates, document numbers and article/clause references are skipped.
+
+def _keyword_scope(text: str, pos: int) -> str | None:
+    """Exchange a measure keyword at ``pos`` is scoped to: the last one named earlier in its ";" clause."""
+    start = max(text.rfind(";", 0, pos), text.rfind("\n", 0, pos)) + 1
+    hits = list(_EXCHANGE_MENTION_RE.finditer(text, start, pos))
+    return _norm_exchange(hits[-1].group(1)) if hits else None
+
+
+def _clause_number_assignments(unit: str) -> Iterator[tuple[str, float, str, str | None, str | None]]:
+    """(measure, value, raw, unit tag, exchange scope) for every figure in a clause naming a measure.
+
+    A figure belongs to the next measure keyword in its clause, else the previous one. A parenthetical
+    is its own clause and is transparent to the clause around it ("thiếu hụt (chỉ gồm ...): 0.025 tỷ"
+    keeps the amount with its keyword). Percentages, dates, document numbers and article/clause
+    references are skipped. The scope is the exchange named earlier in the keyword's ";" clause.
     """
-    bounds = [0, *[m.end() for m in _CLAUSE_END_RE.finditer(unit)], len(unit)]
-    for start, end in zip(bounds, bounds[1:]):
-        clause = unit[start:end]
-        kws: list[tuple[int, str]] = []
-        for name, kw_re, _, _ in _BOUND_MEASURES:
-            kws.extend((m.start(), name) for m in kw_re.finditer(clause))
-        if not kws:
-            continue
-        kws.sort()
-        for nm in _CLAUSE_NUM_RE.finditer(clause):
-            if nm.group(2):
+    masked = _PAREN_RE.sub(lambda m: " " * len(m.group(0)), unit)
+    regions: list[tuple[str, int, int]] = [(masked, 0, len(unit))]
+    regions += [(unit, m.start(1), m.end(1)) for m in _PAREN_RE.finditer(unit)]
+    for text, lo, hi in regions:
+        bounds = [lo, *[m.end() for m in _CLAUSE_END_RE.finditer(text, lo, hi)], hi]
+        for start, end in zip(bounds, bounds[1:]):
+            kws: list[tuple[int, str]] = []
+            for name, kw_re, _, _ in _BOUND_MEASURES:
+                kws.extend((m.start(), name) for m in kw_re.finditer(text, start, end))
+            if not kws:
                 continue
-            num = _to_float_or_none(nm.group(1).replace(",", ""))
-            if num is None or _is_reference_number(clause, nm.start(), nm.end()):
-                continue
-            after = [k for k in kws if k[0] >= nm.end()]
-            name = after[0][1] if after else max(kws)[1]
-            yield name, num, nm.group(1), _amount_unit(clause, nm.end())
+            kws.sort()
+            for nm in _CLAUSE_NUM_RE.finditer(text, start, end):
+                if nm.group(2):
+                    continue
+                num = _to_float_or_none(nm.group(1).replace(",", ""))
+                if num is None or _is_reference_number(text, nm.start(), nm.end()):
+                    continue
+                after = [k for k in kws if k[0] >= nm.end()]
+                kw_pos, name = after[0] if after else max(kws)
+                yield (name, num, nm.group(1), _amount_unit(text, nm.end(), nm.start()),
+                       _keyword_scope(text, kw_pos))
 
 
 def _clause_binding_violations(unit: str, bound_values: Mapping[str, set[float]]) -> list[str]:
@@ -2041,19 +2094,20 @@ def _clause_binding_violations(unit: str, bound_values: Mapping[str, set[float]]
     figure elsewhere (the disclosure window), however the sentence is worded.
     """
     errors: list[str] = []
-    for name, num, raw, unit_tag in _clause_number_assignments(unit):
+    for name, num, raw, unit_tag, scope in _clause_number_assignments(unit):
         if unit_tag == "other":
             errors.append(f"{name}~{raw}:unit")  # the memo states amounts in tỷ VND or đồng only
             continue
+        # Exactly this measure in exactly this scope: a portfolio-wide figure never becomes an
+        # exchange's figure (or the reverse), and an exchange the basis never stated has no values.
+        key = f"{name}@{scope}" if scope else name
         if name in _AMOUNT_MEASURES:
             # An amount must match a value stated with the SAME unit (0.025 tỷ is not 0.025 triệu/đồng).
-            allowed = {v for key, vals in bound_values.items()
-                       if key.startswith(name) and key.endswith(f"#{unit_tag}") for v in vals} if unit_tag else set()
+            allowed = bound_values.get(f"{key}#{unit_tag}", set()) if unit_tag else set()
         else:
-            allowed = {v for key, vals in bound_values.items()
-                       if (key == name or key.startswith(name + "@")) for v in vals}
-        if num not in allowed:
-            errors.append(f"{name}~{raw}")
+            allowed = bound_values.get(key, set())
+        if not any(abs(num - a) < 1e-9 for a in allowed):
+            errors.append(f"{key}~{raw}")
     return errors
 
 
@@ -2085,9 +2139,14 @@ def bound_measure_values_from_sections(
                         out.setdefault("delta:" + name, set()).add(num if direction.lower() == "tăng" else -num)
                     continue
                 out.setdefault(f"{name}@{scope}" if scope else name, set()).add(num)
-            for name, num, _raw, unit_tag in _clause_number_assignments(unit):
-                if name in _AMOUNT_MEASURES and unit_tag in ("tỷ", "đồng"):
-                    out.setdefault(f"{name}#{unit_tag}", set()).add(num)
+            for name, num, _raw, unit_tag, scope in _clause_number_assignments(unit):
+                key = f"{name}@{scope}" if scope else name
+                if name in _AMOUNT_MEASURES:
+                    if unit_tag in ("tỷ", "đồng"):
+                        out.setdefault(f"{key}#{unit_tag}", set()).add(num)
+                elif unit_tag != "other":
+                    # The stored memo already passed the guard: its clause pairings are true.
+                    out.setdefault(key, set()).add(num)
     return out
 
 

@@ -352,7 +352,7 @@ def test_daily_memo_step_publishes_deterministic_memo_and_respects_edits() -> No
     kwargs = dict(
         workspace_id=repo.demo_ws_id, as_of=date(2026, 12, 11), run_id=repo.run_id, policy_id=repo.pol_v1_id,
         proposals=repo.proposals, call_rows=snap["rows"], lists=None, events=None,
-        retriever=HybridRetriever(load_index(), embed_query=None),
+        retriever=HybridRetriever(load_index(), embed_query=None), expected_snapshot_id=snap["id"],
     )
     dry = publish_daily_memo(repo=None, dry_run=True, **kwargs)
     assert dry["status"] == "dry_run" and dry["sections"] == 5 and dry["citations"] > 0
@@ -362,7 +362,10 @@ def test_daily_memo_step_publishes_deterministic_memo_and_respects_edits() -> No
     assert again["status"] == "replayed" and again["memo_id"] == first["memo_id"]
     memo = repo.memos[0]
     memo["source_kind"] = "maker_edit"  # a maker edited today's draft
-    other_run = dict(kwargs, run_id=uuid.uuid4())
+    rerun_id = str(uuid.uuid4())  # a same-day re-run published its own (now current) snapshot
+    rerun_snap = {**snap, "id": str(uuid.uuid4()), "run_id": rerun_id}
+    repo.call_snapshots.insert(0, rerun_snap)
+    other_run = dict(kwargs, run_id=rerun_id, expected_snapshot_id=rerun_snap["id"])
     protected = publish_daily_memo(repo=repo, **other_run)
     assert protected["status"] == "skipped" and protected["skip_reason"] == "existing_demo_memo_protected"
 
@@ -466,7 +469,7 @@ def test_eod_memo_reports_decisions_as_unverified_not_zero() -> None:
     res = publish_daily_memo(
         repo=repo, workspace_id=repo.demo_ws_id, as_of=date(2026, 12, 11), run_id=repo.run_id,
         policy_id=repo.pol_v1_id, proposals=repo.proposals, call_rows=snap["rows"], lists=None, events=None,
-        retriever=HybridRetriever(load_index(), embed_query=None),
+        retriever=HybridRetriever(load_index(), embed_query=None), expected_snapshot_id=snap["id"],
     )
     assert res["status"] == "published"
     body = next(s["body"] for s in repo.memos[0]["sections"] if s["id"] == "proposals_and_decisions")
@@ -486,6 +489,32 @@ def test_eod_memo_skips_policy_approved_after_session() -> None:
         policy_as_of=date(2026, 12, 11), policy_approved_at="2026-12-11T18:30:00+00:00",  # 01:30 ICT on the 12th
     )
     assert res == {"status": "skipped", "skip_reason": "policy_after_as_of"} and repo.memos == []
+
+
+def test_eod_memo_of_a_superseded_run_never_replaces_the_newer_runs_memo() -> None:
+    """Round 5 HIGH: two same-day EOD runs finishing their memo steps in reverse order."""
+    from scripts.build_desk_state import publish_daily_memo
+
+    repo = _InMemoryMemoRepo()
+    old_snap = repo.call_snapshots[0]
+    base = dict(
+        workspace_id=repo.demo_ws_id, as_of=date(2026, 12, 11), policy_id=repo.pol_v1_id,
+        proposals=repo.proposals, call_rows=old_snap["rows"], lists=None, events=None,
+        retriever=HybridRetriever(load_index(), embed_query=None),
+    )
+    # Run B (newer) publishes its snapshot and its memo first.
+    new_run = str(uuid.uuid4())
+    new_snap = {**old_snap, "id": str(uuid.uuid4()), "run_id": new_run}
+    repo.call_snapshots.insert(0, new_snap)
+    newer = publish_daily_memo(repo=repo, run_id=new_run, expected_snapshot_id=new_snap["id"], **base)
+    assert newer["status"] == "published"
+    # Run A (older) finishes building its memo afterwards: refused, the newer memo stays.
+    stale = publish_daily_memo(repo=repo, run_id=repo.run_id, expected_snapshot_id=old_snap["id"], **base)
+    assert stale["status"] == "superseded" and stale["skip_reason"] == "session_changed"
+    assert [m["id"] for m in repo.memos] == [newer["memo_id"]] and repo.memos[0]["run_id"] == new_run
+    # Without the run's snapshot id the EOD step never publishes blind.
+    blind = publish_daily_memo(repo=repo, run_id=new_run, **base)
+    assert blind["status"] == "failed" and blind["error"] == "call_snapshot_unknown"
 
 
 
@@ -699,3 +728,63 @@ def test_demo_clone_counts_every_copied_row_but_the_memo_covers_the_session(memo
     assert r.status_code == 201, r.text
     body = next(s["body"] for s in r.json()["memo"]["sections"] if s["id"] == "market_overview")
     assert "tổng 2 đề xuất" in body and "OLD" not in json.dumps(r.json()["memo"])
+
+
+# -- dot review of PR #5, round 5: HIGH regressions ----------------------------------------------------
+def _calls_section(sections: list[dict[str, str]]) -> dict[str, str]:
+    return next(s for s in sections if s["id"] == "early_warning_calls")
+
+
+@pytest.mark.parametrize("line, ok", [
+    ("- Trong ngày 90 tài khoản thuộc diện gọi ký quỹ.", False),  # "ngày" alone no longer exempts 90
+    ("- Tháng 12 có 90 tài khoản thuộc diện gọi ký quỹ.", False),
+    ("- Ngày 11 tháng 12 năm 2026 ghi nhận 1 tài khoản gọi ký quỹ.", True),  # a complete date stays exempt
+])
+def test_edit_number_after_a_bare_date_word_is_still_bound(memo_env, line: str, ok: bool) -> None:
+    client, repo = memo_env
+    memo = _draft(client, repo).json()["memo"]
+    sections = _sections(memo)
+    _calls_section(sections)["body"] += "\n" + line
+    r = _edit(client, repo, memo["id"], sections, 1)
+    assert (r.status_code == 200) is ok, r.text
+
+
+@pytest.mark.parametrize("line", [
+    "- HNX có 1 tài khoản thuộc diện gọi ký quỹ.",  # the basis never stated an HNX figure
+    "- Riêng sàn HOSE ghi nhận 1 tài khoản gọi ký quỹ.",
+])
+def test_edit_cannot_rescope_a_portfolio_figure_to_an_exchange(memo_env, line: str) -> None:
+    client, repo = memo_env
+    memo = _draft(client, repo).json()["memo"]
+    sections = _sections(memo)
+    _calls_section(sections)["body"] += "\n" + line
+    assert _edit(client, repo, memo["id"], sections, 1).status_code == 422
+
+
+@pytest.mark.parametrize("amount", ["0.025 tỷ USD", "0.025 tỷ đô la", "$0.025 tỷ", "0.025 tỷ EUR"])
+def test_edit_amount_cannot_change_currency(memo_env, amount: str) -> None:
+    client, repo = memo_env
+    memo = _draft(client, repo).json()["memo"]
+    sections = _sections(memo)
+    sections[0]["body"] = sections[0]["body"].replace("0.025 tỷ VND", amount)
+    assert _edit(client, repo, memo["id"], sections, 1).status_code == 422
+
+
+def test_edit_amount_after_a_parenthetical_keeps_its_unit(memo_env) -> None:
+    client, repo = memo_env
+    snap = repo.call_snapshots[0]
+    snap["rows"] = [*snap["rows"], {
+        **snap["rows"][0], "account_id": "ACC-0002", "data_quality": "DATA_MISSING", "missing_tickers": ["ZZZ"],
+        "status_now": "DATA_MISSING", "status_stress": "DATA_MISSING", "ltv_now": None, "ltv_stress": None,
+        "market_ltv_now": None, "market_ltv_stress": None, "newly_crossing": False, "shortfall_vnd": None,
+    }]
+    r = _draft(client, repo)
+    assert r.status_code == 201
+    memo = r.json()["memo"]
+    sections = _sections(memo)
+    calls = _calls_section(sections)
+    assert "(chỉ gồm các tài khoản có định giá): 0.025 tỷ VND" in calls["body"]
+    unchanged = _edit(client, repo, memo["id"], sections, 1)
+    assert unchanged.status_code == 200, unchanged.text
+    calls["body"] = calls["body"].replace("có định giá): 0.025 tỷ VND", "có định giá): 0.025 triệu đồng")
+    assert _edit(client, repo, memo["id"], sections, 2).status_code == 422

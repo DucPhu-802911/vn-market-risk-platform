@@ -1355,3 +1355,48 @@ def test_pg_rotation_cloned_snapshot_hash_verifies_against_recomputed_call_list(
     assert rot_audit["source_call_snapshot_hash"] == sys_snap.content_hash
     assert rot_audit["cloned_call_snapshot_id"] == str(cloned_snap.id)
     assert rot_audit["cloned_call_snapshot_hash"] == cloned_snap.content_hash
+
+
+def test_pg_rotation_never_clones_tickers_a_same_day_rerun_dropped(desk_pg_db: str) -> None:
+    """Round 5 HIGH: a narrower same-day re-run leaves dropped tickers active under the older run;
+    the demo clone must take only the source run's session rows (plus earlier sessions' open rows)."""
+    import psycopg
+
+    sys_ws, pol_id = uuid.uuid4(), uuid.uuid4()
+    run_early, run_late = uuid.uuid4(), uuid.uuid4()
+    with psycopg.connect(desk_pg_db, autocommit=False) as conn:
+        with conn.cursor() as cur:
+            cur.execute("INSERT INTO public.workspaces (id, kind, generation) VALUES (%s, 'system', 1)", (sys_ws,))
+            for rid, created in ((run_early, "2026-12-11T09:00:00Z"), (run_late, "2026-12-11T11:00:00Z")):
+                cur.execute(
+                    "INSERT INTO public.desk_runs (workspace_id, id, as_of, input_hash, evidence, data_mode, "
+                    "model_version, config_hash, created_at) VALUES (%s, %s, '2026-12-11', %s, '{}'::jsonb, "
+                    "'full_market_live', 'v1', 'cfg-1', %s)", (sys_ws, rid, f"h-{rid.hex[:6]}", created))
+            cur.execute(
+                "INSERT INTO public.policy_versions (workspace_id, id, version, as_of, approved_at, source_kind) "
+                "VALUES (%s, %s, 1, '2026-12-11', '2026-12-11T00:00:00Z', 'bootstrap')", (sys_ws, pol_id))
+            cur.execute(
+                "INSERT INTO public.policy_items (workspace_id, policy_id, exchange, ticker, ratio_pct) VALUES "
+                "(%s, %s, 'HOSE', 'AAA', 40.00), (%s, %s, 'HOSE', 'BBB', 40.00), (%s, %s, 'HOSE', 'CCC', 40.00)",
+                (sys_ws, pol_id, sys_ws, pol_id, sys_ws, pol_id))
+            cur.execute("UPDATE public.workspaces SET current_policy_id = %s, source_run_id = %s WHERE id = %s",
+                        (pol_id, run_late, sys_ws))
+            # AAA: re-issued by the late run. BBB: same session, only the early run proposed it (dropped).
+            # CCC: an earlier session's still-open proposal.
+            for ticker, as_of, rid in (("AAA", "2026-12-11", run_late), ("BBB", "2026-12-11", run_early),
+                                       ("CCC", "2026-12-10", run_early)):
+                cur.execute(
+                    "INSERT INTO public.proposals (workspace_id, id, ticker, exchange, as_of, revision, base_policy_id, "
+                    "run_id, action, current_ratio_pct, proposed_ratio_pct, reasons, status) VALUES (%s, %s, %s, 'HOSE', "
+                    "%s, 1, %s, %s, 'cut_ratio', 40.00, 20.00, '[{\"code\":\"model_cut_cap\"}]'::jsonb, 'proposed')",
+                    (sys_ws, uuid.uuid4(), ticker, as_of, pol_id, rid))
+        conn.commit()
+        with conn.cursor() as cur:
+            cur.execute("SELECT public.desk_rotate_demo(%s)", (datetime(2026, 12, 13, 17, 17, 0, tzinfo=timezone.utc),))
+            demo_ws = cur.fetchone()[0]
+            cur.execute("SELECT ticker FROM public.proposals WHERE workspace_id = %s ORDER BY ticker", (demo_ws,))
+            assert [r[0] for r in cur.fetchall()] == ["AAA", "CCC"]
+            cur.execute("SELECT after_state->>'cloned_proposal_count' FROM public.audit_log "
+                        "WHERE workspace_id = %s AND action = 'workspace_rotated_from_system'", (demo_ws,))
+            assert cur.fetchone()[0] == "2"
+        conn.rollback()
