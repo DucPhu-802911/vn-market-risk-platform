@@ -34,7 +34,7 @@ from risk.marginability.score import (  # noqa: E402
     build_marginability_bundle_payload,
     score_today,
 )
-from risk.marginability.train import train_final  # noqa: E402
+from risk.marginability.train import MODEL_DISPLAY_NAMES, train_final  # noqa: E402
 
 
 def _synthetic_ohlcv(
@@ -301,7 +301,7 @@ def test_bundle_payload_schema_and_no_official_list_overlap(tmp_path: Path) -> N
     eval_stub["primary"]["folds"] = [
         # training labels <= decision date < its label announcement <= as_of (2025-01-10)
         {"exchange": ex, "as_of": f"2024-{m:02d}-28", "next_list_announce_date": f"2024-{m + 1:02d}-20",
-         "train_max_next_announce_date": cutoff}
+         "train_max_next_announce_date": cutoff, "train_max_as_of": f"2024-{m:02d}-01"}
         for ex in ("HOSE", "HNX") for m in range(1, 6)
     ]  # 10 folds, as the summary states
 
@@ -321,6 +321,16 @@ def test_bundle_payload_schema_and_no_official_list_overlap(tmp_path: Path) -> N
 
     assert set(payload.keys()) == {"as_of", "model_version", "eval_summary", "scores_top", "data_mode"}
     assert payload["eval_summary"]  # evaluation of this model, labels <= as_of: published
+    # The displayed name comes from the scoring model, never from the evaluation file.
+    named = build_marginability_bundle_payload(
+        as_of=as_of, model_bundle=bundle, ohlcv=ohlcv, delisted_ohlcv=pd.DataFrame(),
+        benchmark_ohlcv=pd.DataFrame(), events=pd.DataFrame(), financials=pd.DataFrame(), lists=lists,
+        universe_history=universe, cfg=cfg,
+        eval_payload={**eval_stub, "model_selection": {"selected_model": bundle["model_type"],
+                                                        "selected_display_name": "Some Other Model"}},
+    )
+    shown = named["eval_summary"]["model_selection"]["selected_display_name"]
+    assert shown != "Some Other Model" and shown == MODEL_DISPLAY_NAMES[bundle["model_type"]]
 
     # Same valid model, but an evaluation file whose labels post-date as_of: metrics withheld.
     # Same model fingerprint, but one walk-forward fold used a label announced after as_of.
@@ -373,6 +383,19 @@ def test_bundle_payload_schema_and_no_official_list_overlap(tmp_path: Path) -> N
                    {**f0, "train_max_next_announce_date": "2024-12-31"}, {**f0, "as_of": ["2024-01-28"]}):
         folds = [broken, *eval_stub["primary"]["folds"][1:]]
         assert _gap({**eval_stub, "primary": {**eval_stub["primary"], "folds": folds}}) is not None
+    # Round 7: training rows after the decision date, a nil run id on both sides, inner split order.
+    assert _gap({**eval_stub, "primary": {**eval_stub["primary"], "folds": [
+        {**f0, "train_max_as_of": f0["as_of"]}, *eval_stub["primary"]["folds"][1:]]}}) is not None
+    nil = {**bundle, "training_run_id": "0" * 32}
+    assert "fingerprint" in _eval_point_in_time_gap(
+        {**eval_stub, "model_artifact": {**art, "training_run_id": "0" * 32}}, nil, as_of)
+    ta = bundle["trained_as_of_max"]
+    inner_ok = {"available": True, "inner_cutoff": ta, "inner_train_max_as_of": "2000-01-03",
+                "inner_train_max_next_announce_date": ta, "inner_val_dates": [ta], "outer_train_as_of_max": ta}
+    assert _gap({**eval_stub, "model_selection": {"inner_split": inner_ok}}) is None
+    for bad_inner in ({**inner_ok, "inner_val_dates": ["2026-12-31"]}, {**inner_ok, "inner_train_max_as_of": ta},
+                      {**inner_ok, "inner_cutoff": "bad"}, {**inner_ok, "outer_train_as_of_max": "2099-01-01"}):
+        assert "inner split" in _gap({**eval_stub, "model_selection": {"inner_split": bad_inner}})
     # Per-exchange statistics are required.
     assert "per-exchange" in _gap({**eval_stub, "primary": {**eval_stub["primary"], "by_exchange": {}}})
     # A conflicting top-level config hash is not masked by a matching model_artifact one.

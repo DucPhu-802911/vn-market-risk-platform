@@ -92,10 +92,14 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
   const editing = editingId !== null && memo !== null && memo.id === editingId;
   // A draft replaced while it was being edited: its unsaved text stays viewable (read-only) to copy.
   const [orphanIds, setOrphanIds] = useState<string[]>([]);
+  const orphanIdsRef = useRef<string[]>(orphanIds);
+  orphanIdsRef.current = orphanIds;
   const [editBuffer, setEditBuffer] = useState<Record<string, string>>({});
   // Edit notes belong to one memo: a replaced draft's note never travels to the next draft.
   const [editNotes, setEditNotes] = useState<Record<string, string>>({});
   const editNote = memo ? editNotes[memo.id] ?? '' : '';
+  const editNotesRef = useRef(editNotes);
+  editNotesRef.current = editNotes;
   const setEditNote = (value: string) => {
     if (memo) setEditNotes((prev) => ({ ...prev, [memo.id]: value }));
   };
@@ -106,6 +110,10 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
   // Kept per memo (with its buffer) so switching sessions and coming back still detects conflicts.
   const [editBases, setEditBases] = useState<Record<string, { revision: number; bodies: Record<string, string> }>>({});
   const editBase = memo && editBases[memo.id] ? { memoId: memo.id, ...editBases[memo.id] } : null;
+  const editBasesRef = useRef(editBases);
+  editBasesRef.current = editBases;
+  const editBufferRef = useRef(editBuffer);
+  editBufferRef.current = editBuffer;
   const [conflictSections, setConflictSections] = useState<string[]>([]);
 
   const idemKeys = useRef<Map<string, string>>(new Map());
@@ -170,17 +178,36 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         setMemos(live);
         setIsStaleOffline(false);
         setErrorBanner(null);
-        const editId = editingIdRef.current;
-        if (editId && !live.some((m) => m.id === editId)) {
-          // The draft being edited left the live list (replaced, or no longer loadable): end that edit
-          // session and keep its unsaved text and note on screen, whatever the reason, instead of
-          // attaching them to another memo or losing them.
-          setOrphanIds((prev) => (prev.includes(editId) ? prev : [...prev, editId]));
-          setEditingId(null);
-          setConflictSections([]);
+        // Every memo with an unsaved edit session (the open one or one left for another memo) whose
+        // memo is no longer an editable live draft (replaced, submitted, approved, or not loadable):
+        // end that session and keep its unsaved text and note on screen to copy.
+        const ended = Object.keys(editBasesRef.current).filter((id) => {
+          if (orphanIdsRef.current.includes(id)) return false;
+          const row = live.find((m) => m.id === id);
+          return !row || (row.status !== 'draft' && row.status !== 'rejected');
+        });
+        // Sessions with nothing unsaved simply end; only real unsaved text or notes are kept.
+        const unsaved = (id: string) =>
+          Boolean(editNotesRef.current[id]) ||
+          Object.entries(editBasesRef.current[id].bodies).some(([sid, body]) => {
+            const mine = editBufferRef.current[`${id}:${sid}`];
+            return mine !== undefined && mine !== body;
+          });
+        const lost = ended.filter(unsaved);
+        const quiet = ended.filter((id) => !unsaved(id));
+        if (quiet.length) {
+          setEditBases((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !quiet.includes(id))));
+          if (editingIdRef.current && quiet.includes(editingIdRef.current)) setEditingId(null);
+        }
+        if (lost.length) {
+          setOrphanIds((prev) => [...prev, ...lost.filter((id) => !prev.includes(id))]);
+          if (editingIdRef.current && lost.includes(editingIdRef.current)) {
+            setEditingId(null);
+            setConflictSections([]);
+          }
           setNotice(
-            'The draft you were editing is no longer the live draft (it was replaced or could not be loaded). ' +
-              'Your unsaved text is kept below (read-only) to copy; press "Chỉnh sửa" to edit the current draft.'
+            'A draft you were editing is no longer an editable live draft (replaced, submitted, approved or not ' +
+              'loadable). Your unsaved text is kept below (read-only) to copy; press "Chỉnh sửa" to edit the current draft.'
           );
         }
         const pick = (preferId && live.find((m) => m.id === preferId)) || live[0] || null;

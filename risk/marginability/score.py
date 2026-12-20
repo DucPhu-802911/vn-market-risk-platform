@@ -46,6 +46,7 @@ from risk.marginability.labels import (  # noqa: E402
     _prepare_delisted_map,
     _prepare_universe_records,
 )
+from risk.marginability.train import MODEL_DISPLAY_NAMES  # noqa: E402
 from risk.marginability.train import (  # noqa: E402
     DEFAULT_EVAL_PATH,
     DEFAULT_MODEL_PATH,
@@ -399,7 +400,8 @@ def _compact_eval_summary(
     if isinstance(sel, Mapping):
         sel_out: dict[str, Any] = {
             "selected_model": sel.get("selected_model"),
-            "selected_display_name": sel.get("selected_display_name"),
+            # Named from the verified scoring model, never copied from the evaluation file.
+            "selected_display_name": MODEL_DISPLAY_NAMES.get(str(selected_model), str(selected_model)),
             "decided_by": sel.get("decided_by"),
             "primary_metric": sel.get("primary_metric"),
             "tie_band": sel.get("tie_band"),
@@ -462,7 +464,7 @@ _FINGERPRINT_KEYS = (
 )
 # train.py writes one id per training run to both artifacts; an evaluation without it (older
 # artifacts) or with another run's id is never shown for this model.
-_RUN_ID_RE = re.compile(r"[0-9a-f]{32}")
+_RUN_ID_RE = re.compile(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}")  # uuid4().hex, as train.py writes
 
 
 def _fingerprint_gap(eval_payload: Mapping[str, Any], art: Mapping[str, Any], bundle: Mapping[str, Any]) -> str | None:
@@ -490,6 +492,23 @@ def _fingerprint_gap(eval_payload: Mapping[str, Any], art: Mapping[str, Any], bu
     return None
 
 
+def _inner_split_gap(inner: Mapping[str, Any], art: Mapping[str, Any]) -> str | None:
+    """The inner selection split shown on MLST: valid dates, in order, inside the verified training window."""
+    cutoff = _strict_iso_date(inner.get("inner_cutoff"))
+    train_max = _strict_iso_date(inner.get("inner_train_max_as_of"))
+    train_labels = _strict_iso_date(inner.get("inner_train_max_next_announce_date"))
+    outer_max = _strict_iso_date(inner.get("outer_train_as_of_max"))
+    window_max = _strict_iso_date(art.get("trained_as_of_max"))
+    raw_val = inner.get("inner_val_dates")
+    val = [_strict_iso_date(d) for d in raw_val] if isinstance(raw_val, list) and raw_val else [None]
+    if None in (cutoff, train_max, train_labels, outer_max, window_max) or None in val:
+        return "inner split dates invalid"
+    if not (train_max < cutoff and train_labels <= cutoff and outer_max <= window_max
+            and all(cutoff <= d <= outer_max for d in val)):
+        return "inner split dates out of order"
+    return None
+
+
 def _fold_set_gap(part: str, block: Mapping[str, Any], folds: list[Any]) -> str | None:
     """Every fold behind the published statistics must be present exactly once, with its dates in order
     (training labels <= decision date < its label announcement)."""
@@ -500,7 +519,9 @@ def _fold_set_gap(part: str, block: Mapping[str, Any], folds: list[Any]) -> str 
             return f"{part} folds duplicated or unidentified"
         decided, announced = _strict_iso_date(ao), _strict_iso_date(f.get("next_list_announce_date"))
         trained = _strict_iso_date(f.get("train_max_next_announce_date"))
-        if decided is None or announced is None or trained is None or not (trained <= decided < announced):
+        train_rows_max = _strict_iso_date(f.get("train_max_as_of"))
+        if (decided is None or announced is None or trained is None or train_rows_max is None
+                or not (trained <= decided < announced) or not train_rows_max < decided):
             return f"{part} fold dates invalid or out of order"
         keys.append((ex, ao))
     if len(set(keys)) != len(keys):
@@ -546,6 +567,9 @@ def _eval_point_in_time_gap(eval_payload: Mapping[str, Any] | None, bundle: Mapp
     if inner is not None and not isinstance(inner, Mapping):
         return "inner split malformed"
     if inner and inner.get("available"):
+        gap = _inner_split_gap(inner, art)
+        if gap:
+            return gap
         dates.append(inner.get("inner_train_max_next_announce_date"))
     for part in ("primary", "secondary"):
         block = eval_payload.get(part)
