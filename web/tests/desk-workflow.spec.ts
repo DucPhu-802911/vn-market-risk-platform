@@ -2303,6 +2303,42 @@ test('memo_rejected_again_without_seeing_submitted_ends_the_old_session', async 
   await expect(memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/)).toHaveValue('- Bản của người khác.');
 });
 
+test('memo_rejected_then_edited_back_to_draft_ends_the_old_session', async ({ page }) => {
+  // dot post-merge HIGH: between two loads the memo is submitted, rejected by the checker and edited by
+  // another maker, so it is a draft again with reviewed_at cleared. Only the revision history shows the review.
+  const state = createInitialState();
+  const seed = state.memos[0];
+  await installDeskMocks(page, state);
+  await page.goto('/');
+  await page.locator('.sidebar button[title="Risk Memo [MEMO]"]').click();
+  const memoPanel = page.locator('[data-panel-id="memo"]');
+  await page.getByRole('button', { name: /Sign In as Maker/i }).click();
+  await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
+  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByLabel(/Edit 1\. Bối cảnh/).fill('- Bản vòng trước chưa lưu.');
+  const base = seed.revision;
+  const push = (revision: number, role: string) => state.memoRevisions.push({
+    workspace_id: seed.workspace_id, id: `rev-${seed.id}-${revision}`, memo_id: seed.id, revision,
+    editor_id: `${role}-x`, editor_role: role, source_kind: seed.source_kind, sections: seed.sections,
+    rendered_markdown: seed.rendered_markdown, citations: seed.citations, guard_meta: seed.guard_meta,
+    edit_note: null, created_at: '2026-12-11T11:00:00Z' });
+  push(base + 1, 'maker');    // submitted
+  push(base + 2, 'checker');  // rejected
+  seed.sections = seed.sections.map((x: Record<string, any>) =>
+    x.id === 'disclosures_and_watch' ? { ...x, body: '- Bản của người khác.' } : x);
+  push(base + 3, 'maker');    // edited by another maker: draft again
+  seed.revision = base + 3;
+  seed.status = 'draft';
+  seed.source_kind = 'maker_edit';
+  seed.reviewed_at = null;
+  await memoPanel.getByRole('button', { name: /^Refresh$/ }).click();
+  await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
+  await expect(memoPanel.getByTestId('memo-orphan-market_overview')).toHaveValue('- Bản vòng trước chưa lưu.');
+  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await expect(memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/)).toHaveValue('- Bản của người khác.');
+  await expect(memoPanel.getByLabel(/Edit 1\. Bối cảnh/)).not.toHaveValue('- Bản vòng trước chưa lưu.');
+});
+
 test('memo_kept_copy_is_independent_of_a_new_session_on_the_same_memo', async ({ page }) => {
   const state = createInitialState();
   await installDeskMocks(page, state);

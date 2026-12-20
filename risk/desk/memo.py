@@ -1249,6 +1249,34 @@ def _summarize_early_warning(
     return cur, raw_ids
 
 
+def _unsourced_effective_exchanges(lists: pd.DataFrame, at: date) -> set[str]:
+    """Exchanges whose membership at ``at`` depends on a record without a source URL.
+
+    A record counts if it is visible at ``at`` and not superseded: announced on or after that exchange's
+    latest full list visible at ``at`` (any record when the exchange has no full list yet).
+    """
+    if lists.empty:
+        return set()
+    ann = pd.to_datetime(lists["announce_date"], errors="coerce").dt.date
+    ex = lists["exchange"].map(_norm_exchange)
+    src = (
+        lists["source_url"].fillna("").astype(str).str.strip().ne("")
+        if "source_url" in lists.columns
+        else pd.Series(False, index=lists.index)
+    )
+    full = lists["list_type"].astype(str).str.strip().str.lower().eq("full_list")
+    visible = ann.notna() & (ann <= at)
+    out: set[str] = set()
+    for exchange in set(ex.loc[visible & ~src]):
+        on_ex = visible & (ex == exchange)
+        full_dates = ann.loc[on_ex & full]
+        since = full_dates.max() if not full_dates.empty else None
+        effective = on_ex & ~src & ((ann >= since) if since is not None else True)
+        if bool(effective.any()):
+            out.add(exchange)
+    return out
+
+
 def _summarize_official_lists(
     official_lists: pd.DataFrame | None,
     as_of: date,
@@ -1263,6 +1291,10 @@ def _summarize_official_lists(
         # Duplicate index labels (concatenated frames) make label-based reselection in
         # official_ineligibility_details_at expand rows and misalign; use a fresh positional index.
         official_lists = official_lists.reset_index(drop=True)
+        # One venue name per exchange (HSX -> HOSE, ...) before any baseline, state or source check, so
+        # an alias can never keep a record out of the checks while it still counts in the state.
+        if "exchange" in official_lists.columns:
+            official_lists = official_lists.assign(exchange=official_lists["exchange"].map(_norm_exchange))
     if official_lists is None:
         return {
             "available": False,
@@ -1277,7 +1309,11 @@ def _summarize_official_lists(
 
     # A count is only meaningful for exchanges with a cited full-list baseline at as_of; additions
     # alone (or no rows) are a data gap, reported as such rather than as "0 names".
+    # An exchange whose current membership rests on an unsourced record is not covered either: its
+    # count and its changes are then reported as undetermined, never as verified figures.
+    prev_d = prev_day or _previous_weekday(as_of)
     covered = {_norm_exchange(x) for x in _official_list_coverage_at(official_lists, as_of)}
+    covered -= _unsourced_effective_exchanges(official_lists, as_of)
     missing_coverage = sorted({_norm_exchange(x) for x in required_exchanges} - covered)
     coverage_facts = {
         "covered_exchanges": sorted(covered),
@@ -1290,7 +1326,9 @@ def _summarize_official_lists(
             "data_status": "available" if not missing_coverage else "partial",
             "official_ineligible_count": 0,
             "by_exchange": {},
-            "delta_official_ineligible_count": 0,
+            "delta_official_ineligible_count": 0 if not missing_coverage else None,
+            "delta_comparable_exchanges": sorted(covered),
+            "delta_unconfirmed_exchanges": missing_coverage,
             "newly_added_tickers": [],
             "newly_removed_tickers": [],
             "reason_code_counts": {},
@@ -1303,6 +1341,17 @@ def _summarize_official_lists(
 
     cur_tickers = {tk for _, tk in cur_details}
     prev_tickers = {tk for _, tk in prev_details}
+
+    # Every exchange that contributes to the count or the change (not only the required ones) must be
+    # covered: an unverified extra venue (e.g. UPCOM) keeps the total and the delta undetermined.
+    present_cur = {_norm_exchange(ex) for ex, _ in cur_details}
+    present_prev = {_norm_exchange(ex) for ex, _ in prev_details}
+    missing_coverage = sorted(({_norm_exchange(x) for x in required_exchanges} | present_cur) - covered)
+    coverage_facts = {
+        "covered_exchanges": sorted(covered),
+        "missing_coverage_exchanges": missing_coverage,
+        "coverage_complete": not missing_coverage,
+    }
 
     by_exchange: dict[str, int] = {}
     for ex, _ in cur_details:
@@ -1331,16 +1380,18 @@ def _summarize_official_lists(
 
     # A change is only verified where both sessions have a sourced full list for that exchange: the
     # first session with a full list must not report its whole list as "newly added".
-    prev_covered = {
-        _norm_exchange(x)
-        for x in _official_list_coverage_at(official_lists, prev_day or _previous_weekday(as_of))
-    }
+    prev_covered = {_norm_exchange(x) for x in _official_list_coverage_at(official_lists, prev_d)}
+    prev_covered -= _unsourced_effective_exchanges(official_lists, prev_d)
     comparable = covered & prev_covered
-    unconfirmed = sorted(({_norm_exchange(x) for x in required_exchanges} | covered | prev_covered) - comparable)
-    cur_cmp = {tk for ex, tk in cur_details if _norm_exchange(ex) in comparable}
-    prev_cmp = {tk for ex, tk in prev_details if _norm_exchange(ex) in comparable}
-    newly_added = sorted(cur_cmp - prev_cmp)[:max_items]
-    newly_removed = sorted(prev_cmp - cur_cmp)[:max_items]
+    cur_pairs = {(_norm_exchange(ex), str(tk)) for ex, tk in cur_details}
+    prev_pairs = {(_norm_exchange(ex), str(tk)) for ex, tk in prev_details}
+    unconfirmed = sorted(
+        ({_norm_exchange(x) for x in required_exchanges} | covered | prev_covered | present_cur | present_prev) - comparable
+    )
+    cur_cmp = {p for p in cur_pairs if p[0] in comparable}
+    prev_cmp = {p for p in prev_pairs if p[0] in comparable}
+    newly_added = sorted({tk for _, tk in cur_cmp - prev_cmp})[:max_items]
+    newly_removed = sorted({tk for _, tk in prev_cmp - cur_cmp})[:max_items]
     return {
         "available": True,
         "data_status": "available" if not missing_coverage else "partial",

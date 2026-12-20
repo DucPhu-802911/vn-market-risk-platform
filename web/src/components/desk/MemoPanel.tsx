@@ -121,12 +121,21 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
 
   /** End the edit sessions of memos that are no longer editable drafts. ``rows`` are the memos just
    *  loaded; with ``complete`` a session whose memo is missing from them ended too (replaced). */
-  const endStaleSessions = (rows: Array<Pick<MemoRow, 'id' | 'status' | 'reviewed_at'>>, complete: boolean) => {
+  const endStaleSessions = (
+    rows: Array<Pick<MemoRow, 'id' | 'status' | 'reviewed_at'>>,
+    complete: boolean,
+    revs: Array<Pick<MemoRevisionRow, 'memo_id' | 'revision' | 'editor_role'>> = []
+  ) => {
     const bases = editBasesRef.current;
     const ended = Object.keys(bases).filter((id) => {
       const row = rows.find((m) => m.id === id);
       if (!row) return complete;
       if (row.status !== 'draft' && row.status !== 'rejected') return true;
+      // The revision history records every checker review: one after the session's base revision means
+      // that review round is over, even if the memo was edited back to a draft (reviewed_at cleared) since.
+      if (revs.some((r) => r.memo_id === id && r.revision > bases[id].revision && r.editor_role === 'checker')) {
+        return true;
+      }
       // A checker reviewed the memo after the session started (it was submitted and rejected between
       // two loads, even if "submitted" was never seen here): that review round is over.
       return !!row.reviewed_at && row.reviewed_at !== bases[id].reviewedAt;
@@ -146,6 +155,8 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
       }
     }
     // The session itself (base, buffer, note) is cleared: a later session starts from the current revision.
+    // The ref is updated at once so a detail load resolving before React re-renders cannot end it twice.
+    editBasesRef.current = Object.fromEntries(Object.entries(bases).filter(([id]) => !ended.includes(id)));
     setEditBases((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !ended.includes(id))));
     setEditBuffer((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !ended.includes(k.split(':')[0]))));
     setEditNotes((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !ended.includes(id))));
@@ -189,7 +200,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         if (gen !== requestGenRef.current || reqWs !== workspaceGenRef.current) return;
         setMemo(detail.memo);
         setRevisions(detail.revisions);
-        endStaleSessionsRef.current([detail.memo], false);
+        endStaleSessionsRef.current([detail.memo], false, detail.revisions);
       } catch (err) {
         if (gen !== requestGenRef.current || reqWs !== workspaceGenRef.current) return;
         // Never leave another session's memo on screen (and actionable) after a failed load.

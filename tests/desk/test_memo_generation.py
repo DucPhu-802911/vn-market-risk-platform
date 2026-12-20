@@ -2407,6 +2407,109 @@ def test_first_session_with_a_full_list_reports_no_verified_changes() -> None:
     assert "phiên này hoặc phiên trước" in body
 
 
+@pytest.mark.parametrize("list_type, ticker", [("addition", "NOSRC"), ("removal", "OLD1")])
+def test_list_changes_without_a_source_are_not_reported_as_verified(list_type: str, ticker: str) -> None:
+    """dot post-merge HIGH: an addition or removal without a source URL does not make a verified change."""
+    lists = _sample_official_lists()
+    rec = lists.iloc[[0]].copy()
+    rec["announce_date"] = rec["effective_date"] = "2026-12-11"
+    rec["ticker"] = ticker
+    rec["list_type"] = list_type
+    rec["source_url"] = ""
+    ctx = build_memo_context(date(2026, 12, 11), proposals=[], decisions=[], call_rows=[],
+                             official_lists=pd.concat([lists, rec], ignore_index=True),
+                             retriever=_offline_retriever())
+    off = ctx.prompt_facts["official_ineligible"]
+    assert off["newly_added_tickers"] == [] and off["newly_removed_tickers"] == []
+    assert "HOSE" in off["delta_unconfirmed_exchanges"] and off["delta_official_ineligible_count"] is None
+    body = "\n".join(s.body for s in generate_daily_memo(ctx, use_llm=False).sections)
+    assert "Mã mới bổ sung" not in body and "Mã mới đưa ra" not in body
+
+
+def test_an_unsourced_baseline_never_turns_into_a_verified_removal() -> None:
+    """dot PR #9 HIGH: an unsourced addition yesterday, left out of today's sourced full list."""
+    lists = _sample_official_lists()
+    unsourced = lists.iloc[[0]].copy()
+    unsourced["announce_date"] = unsourced["effective_date"] = "2026-12-10"
+    unsourced["ticker"], unsourced["list_type"], unsourced["source_url"] = "UNSRC", "addition", ""
+    today = lists.iloc[[0]].copy()
+    today["announce_date"] = today["effective_date"] = "2026-12-11"
+    ctx = build_memo_context(date(2026, 12, 11), proposals=[], decisions=[], call_rows=[],
+                             official_lists=pd.concat([lists, unsourced, today], ignore_index=True),
+                             retriever=_offline_retriever())
+    off = ctx.prompt_facts["official_ineligible"]
+    assert "UNSRC" not in off["newly_removed_tickers"] and "HOSE" in off["delta_unconfirmed_exchanges"]
+
+
+def test_an_unsourced_record_today_leaves_the_exchange_total_undetermined() -> None:
+    """dot PR #9 HIGH: counts resting on an unsourced record are never published as a complete total."""
+    lists = _sample_official_lists()
+    hnx_full = lists.iloc[[1]].copy()
+    hnx_full["list_type"] = "full_list"
+    hnx_full["announce_date"] = hnx_full["effective_date"] = "2026-10-08"
+    unsourced = lists.iloc[[0]].copy()
+    unsourced["announce_date"] = unsourced["effective_date"] = "2026-12-11"
+    unsourced["ticker"], unsourced["list_type"], unsourced["source_url"] = "UNSRC", "addition", ""
+    ctx = build_memo_context(date(2026, 12, 11), proposals=[], decisions=[], call_rows=[],
+                             official_lists=pd.concat([lists, hnx_full, unsourced], ignore_index=True),
+                             retriever=_offline_retriever())
+    off = ctx.prompt_facts["official_ineligible"]
+    assert off["missing_coverage_exchanges"] == ["HOSE"] and off["data_status"] == "partial"
+    overview = next(s.body for s in generate_daily_memo(ctx, use_llm=False).sections if s.id == "market_overview")
+    assert "của Sở hiện có" not in overview and "tổng chưa xác định): HOSE: 2" in overview
+
+
+def _both_exchanges_covered() -> pd.DataFrame:
+    lists = _sample_official_lists()
+    hnx_full = lists.iloc[[1]].copy()
+    hnx_full["list_type"] = "full_list"
+    hnx_full["announce_date"] = hnx_full["effective_date"] = "2026-10-08"
+    return pd.concat([lists, hnx_full], ignore_index=True)
+
+
+def test_an_unverified_extra_venue_keeps_the_total_undetermined() -> None:
+    """dot PR #9 round 2 HIGH: an unsourced UPCOM record must not slip into a "complete" total."""
+    lists = _both_exchanges_covered()
+    upcom = lists.iloc[[0]].copy()
+    upcom["exchange"], upcom["ticker"], upcom["list_type"], upcom["source_url"] = "UPCOM", "UPC1", "addition", ""
+    upcom["announce_date"] = upcom["effective_date"] = "2026-12-10"
+    ctx = build_memo_context(date(2026, 12, 11), proposals=[], decisions=[], call_rows=[],
+                             official_lists=pd.concat([lists, upcom], ignore_index=True),
+                             retriever=_offline_retriever())
+    off = ctx.prompt_facts["official_ineligible"]
+    assert "UPCOM" in off["missing_coverage_exchanges"] and off["data_status"] == "partial"
+    assert off["delta_official_ineligible_count"] is None
+    overview = next(s.body for s in generate_daily_memo(ctx, use_llm=False).sections if s.id == "market_overview")
+    assert "của Sở hiện có" not in overview
+
+
+def test_an_exchange_alias_is_checked_like_its_venue() -> None:
+    """dot PR #9 round 2 HIGH: an unsourced HSX addition before the newer HOSE full list is superseded by
+    it, exactly like a HOSE record, so it never counts in the verified HOSE total."""
+    lists = _both_exchanges_covered()
+    hsx = lists.iloc[[0]].copy()
+    hsx["exchange"], hsx["ticker"], hsx["list_type"], hsx["source_url"] = "HSX", "ALIAS1", "addition", ""
+    hsx["announce_date"] = hsx["effective_date"] = "2026-10-01"
+    ctx = build_memo_context(date(2026, 12, 11), proposals=[], decisions=[], call_rows=[],
+                             official_lists=pd.concat([lists, hsx], ignore_index=True),
+                             retriever=_offline_retriever())
+    off = ctx.prompt_facts["official_ineligible"]
+    assert off["by_exchange"] == {"HNX": 1, "HOSE": 1} and off["missing_coverage_exchanges"] == []
+
+
+def test_a_new_sourced_full_list_verifies_the_tickers_it_leaves_out() -> None:
+    lists = _sample_official_lists()
+    new_full = lists.iloc[[0]].copy()
+    new_full["announce_date"] = new_full["effective_date"] = "2026-12-11"
+    new_full["ticker"] = "NEWF"
+    ctx = build_memo_context(date(2026, 12, 11), proposals=[], decisions=[], call_rows=[],
+                             official_lists=pd.concat([lists, new_full], ignore_index=True),
+                             retriever=_offline_retriever())
+    off = ctx.prompt_facts["official_ineligible"]
+    assert off["newly_added_tickers"] == ["NEWF"] and off["newly_removed_tickers"] == ["OLD1"]
+    assert off["delta_comparable_exchanges"] == ["HOSE"]
+
+
 def test_changes_are_reported_where_both_sessions_have_a_full_list() -> None:
     lists = _sample_official_lists()
     added = lists.iloc[[0]].copy()
