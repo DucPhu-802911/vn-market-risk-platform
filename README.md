@@ -4,7 +4,7 @@
 
 ### Vietnam equity margin-risk monitor for HOSE + HNX: point-in-time risk tiers, a 5,000-account stress engine and a guarded morning broker brief
 
-*Built on real order-matched OHLCV for 100 HOSE and HNX stocks plus VN-Index, VN30 and HNX-Index, from 2020-01-02 to 2026-12-04. Every number on this page is computed from that data.*
+*Built on real order-matched OHLCV for 100 HOSE and HNX stocks plus VN-Index, VN30 and HNX-Index, from 2020-01-02 to 2026-12-04. The dashboard figures are computed from that data; the Risk Desk & AI Memo section uses the full-market dataset (711 stocks, to 2026-12-18), the official exchange lists and the evaluation runs named next to each figure.*
 
 [![Live App on Render](https://img.shields.io/badge/Live_App-Render-46E3B7?style=for-the-badge&logo=render&logoColor=white)](https://vn-market-risk-workspace.onrender.com/)
 [![Brief Archive on GitHub Pages](https://img.shields.io/badge/Brief_Archive-GitHub_Pages-222222?style=for-the-badge&logo=githubpages&logoColor=white)](https://ducphu-802911.github.io/vn-market-risk-platform/)
@@ -43,7 +43,7 @@ This platform answers all three every trading day, at **$0/month** infrastructur
 - **Daily market data pipeline:** GitHub Actions incremental OHLCV refresh (CafeF primary, VNDirect cross-check and gap fill, overlap-verified splicing, corporate-action rescaling) feeding a Databricks Unity Catalog Bronze/Silver/Gold Medallion job with DQ quarantine and exchange price-band auditing, plus daily upsert to Supabase Postgres.
 - **Quantitative margin risk & stress engine:** 6-factor point-in-time risk scorecard (`A–E` tiers, 0–50% suggested margin ratios), real ADTV/Amihud liquidity metrics, exchange-aware floor-limit detection (`HOSE ±7%`, `HNX ±10%`), a 5,000-account synthetic loan-book stress test (including a 2022–2023 crash replay), and zero-look-ahead monthly walk-forward validation.
 - **Analytics workspace & reporting:** Koyfin-style React/TypeScript workspace (OHLC candles, HOSE/HNX filters, index comparison, drag-and-drop grid, `/` command bar), a 7-section morning broker brief with GitHub Pages archive, and a Power BI kit (M queries + DAX).
-- **Regulation RAG & multi-framework AI agents:** Qdrant vector search over 416 legal chunks of Vietnamese securities regulations (`gemini-embedding-001`, BM25 fallback), three agent runtimes sharing the same 5 tools (custom ReAct, LangChain/LangGraph ReAct, and an AutoGen 3-agent Margin Risk Committee), a value-level numeric anti-hallucination guard, and an MCP server (`mcp_server.py`).
+- **Regulation RAG & multi-framework AI agents:** Qdrant vector search over 597 chunks (574 from 10 regulation documents, 23 from internal methodology docs) of Vietnamese securities regulations (`gemini-embedding-001`, BM25 fallback), three agent runtimes sharing the same 5 tools (custom ReAct, LangChain/LangGraph ReAct, and an AutoGen 3-agent Margin Risk Committee), a value-level numeric anti-hallucination guard, and an MCP server (`mcp_server.py`).
 
 ---
 
@@ -75,7 +75,7 @@ Built with strict quantitative engineering guardrails:
 | [![Dark Terminal](docs/screenshots/07_dark_terminal.png)](docs/screenshots/07_dark_terminal.png) | [![Command Palette](docs/screenshots/08_command_palette.png)](docs/screenshots/08_command_palette.png) |
 | **9 · Risk Alerts (`ALRT`)**<br>Tier downgrades, entries into the high-risk zone, 5-day score spikes and **volume spikes** (≥3× the 20-day average, from real volume), filterable by exchange and severity. Each alert links to `SEC`. | **10 · Pipeline Health & DQ (`PIPE`)**<br>Medallion run log and a DQ quarantine inspector: OHLC-envelope failures repaired from VNDirect. An **exchange price-band audit** separates corporate actions, HNX/UPCoM→HOSE venue transfers and unadjusted outliers from genuine limit moves. |
 | [![Risk Alerts](docs/screenshots/09_risk_alerts.png)](docs/screenshots/09_risk_alerts.png) | [![Pipeline Health](docs/screenshots/10_pipeline_dq.png)](docs/screenshots/10_pipeline_dq.png) |
-| **11 · AI Risk Agent (`AI`): ReAct + regulation RAG**<br>For "Compare HOSE vs HNX price bands, then stress a 15% drop with 3 floor-lock days", the agent called `search_regulations` and `run_stress_test`. It answered with figures that passed the numeric guard and cited [1]–[4], each with document, Điều/Mục, source link and status note. The trace shows every tool call with its latency and tokens. Captured with the custom ReAct engine before the LangChain and AutoGen modes were added, so the mode switch shows two options; it now has four (ReAct, LangChain, AutoGen · Committee, Q&A). | **What the agent can call**<br>`get_scorecard`, `top_risk`, `run_stress_test` (full 5,000-account book), `get_alerts` and `search_regulations` (Qdrant vector search over 416 legal chunks, BM25 fallback). The same tools are served over MCP (`mcp_server.py`). |
+| **11 · AI Risk Agent (`AI`): ReAct + regulation RAG**<br>For "Compare HOSE vs HNX price bands, then stress a 15% drop with 3 floor-lock days", the agent called `search_regulations` and `run_stress_test`. It answered with figures that passed the numeric guard and cited [1]–[4], each with document, Điều/Mục, source link and status note. The trace shows every tool call with its latency and tokens. Captured with the custom ReAct engine before the LangChain and AutoGen modes were added, so the mode switch shows two options; it now has four (ReAct, LangChain, AutoGen · Committee, Q&A). | **What the agent can call**<br>`get_scorecard`, `top_risk`, `run_stress_test` (full 5,000-account book), `get_alerts` and `search_regulations` (Qdrant vector search over 597 chunks (574 from 10 regulation documents, 23 from internal methodology docs), BM25 fallback). The same tools are served over MCP (`mcp_server.py`). |
 | [![AI Agent](docs/screenshots/11_ai_agent_rag.png)](docs/screenshots/11_ai_agent_rag.png) | |
 
 ---
@@ -91,7 +91,7 @@ flowchart LR
     end
 
     subgraph GHA["GitHub Actions (cron, ICT)"]
-        INGEST["daily_ingest.yml 16:15<br/>incremental refresh<br/>overlap-verified splice"]
+        INGEST["daily_ingest.yml 16:23 + 19:37 ICT<br/>incremental refresh<br/>overlap-verified splice"]
         BRIEFWF["morning_brief.yml 07:30<br/>7-section brief + numeric guard"]
         CI["ci.yml<br/>pytest + npm build + secret scan"]
     end
@@ -104,7 +104,7 @@ flowchart LR
     end
 
     subgraph SERVE["Serving layer"]
-        BUNDLE["dashboard_bundle.json 0.58 MB<br/>+ 100 lazy ticker files"]
+        BUNDLE["dashboard_bundle.json 0.64 MiB<br/>+ 100 lazy ticker files"]
         API["FastAPI<br/>/api/stress-test (5,000 accts)<br/>/api/ai/chat · /agent · /committee"]
         SUPA[("Supabase Postgres<br/>daily sync (RLS on)")]
     end
@@ -143,8 +143,8 @@ Details: [`docs/architecture.md`](docs/architecture.md) · [`docs/data_contract.
 | **Morning market brief** | `brief/build_brief.py`, `brief/llm_summary.py` | 7-section Jinja2 HTML email brief (`output_reports/briefs/latest_brief.html`), stale-data banner, numeric grounding guard, optional Gemini summary. |
 | **Medallion pipeline** | `databricks/`, `.github/workflows/` | `bronze.raw_ohlcv` → `silver.fact_ohlcv_daily` + `silver.dq_quarantine` (OHLC envelope, non-positive prices, band breaches flagged and kept) → `gold.margin_risk_daily`. The pandas core in `databricks/ohlcv_medallion.py` is shared by Spark, local runs and the tests, so Gold matches the web bundle exactly. |
 | **Koyfin-style financial workspace** | `web/` (React + Vite + TypeScript) | `react-grid-layout`, a `cmdk` `/` palette, `lightweight-charts` candlesticks and volume, and a `@tanstack/react-table` scorecard. Per-ticker history loads lazily from `data/tickers/{TICKER}.json`. The `AI` tab supports four modes: **ReAct**, **LangChain**, **AutoGen · Committee** (3-agent deliberation transcript), and **Q&A**, displaying tool traces, citations and the Guard Ledger. |
-| **Serving & deployment** | `scripts/build_dashboard_data.py`, `api/main.py`, `render.yaml` | Static `dashboard_bundle.json` (0.58 MB, 0.09 MB gzip) and 100 per-ticker files, served from a Render static site. FastAPI exposes `/api/bundle`, `/api/stress-test`, `/api/health`, `/api/ai/chat`, `/api/ai/agent` (`engine=custom\|langchain`), `/api/ai/committee` and `/api/rag/search`. A `Dockerfile` and `docker-compose.yml` (API + Qdrant) run the same service locally. |
-| **Regulation RAG + AI agents** | `rag/`, `scripts/build_rag_*.py`, `scripts/eval_*.py`, `mcp_server.py` | Legal-structure chunking (416 chunks), `gemini-embedding-001` vectors in Qdrant, BM25 fallback, token budgeting, three agent runtimes over 5 shared tools (`rag/agent.py` custom ReAct, `rag/langchain_agent.py` LangChain/LangGraph ReAct, `rag/autogen_committee.py` AutoGen 3-agent committee), numeric grounding guard, offline retrieval evaluation in CI and an MCP server. |
+| **Serving & deployment** | `scripts/build_dashboard_data.py`, `api/main.py`, `render.yaml` | Static `dashboard_bundle.json` (0.64 MiB, 0.09 MiB gzip, 2026-12-18 build) and 100 per-ticker files, served from a Render static site. FastAPI exposes `/api/bundle`, `/api/stress-test`, `/api/health`, `/api/ai/chat`, `/api/ai/agent` (`engine=custom\|langchain`), `/api/ai/committee` and `/api/rag/search`. A `Dockerfile` and `docker-compose.yml` (API + Qdrant) run the same service locally. |
+| **Regulation RAG + AI agents** | `rag/`, `scripts/build_rag_*.py`, `scripts/eval_*.py`, `mcp_server.py` | Legal-structure chunking (597 chunks), `gemini-embedding-001` vectors in Qdrant, BM25 fallback, token budgeting, three agent runtimes over 5 shared tools (`rag/agent.py` custom ReAct, `rag/langchain_agent.py` LangChain/LangGraph ReAct, `rag/autogen_committee.py` AutoGen 3-agent committee), numeric grounding guard, offline retrieval evaluation in CI and an MCP server. |
 | **Supabase + Power BI kit** | `supabase/schema.sql`, `databricks/sync_to_supabase.py`, `powerbi/` | The last Databricks task upserts the daily Gold scorecard and alerts into Supabase Postgres. Row Level Security keeps the public key out, and the secret key is stored in a Databricks secret scope. Power BI M queries and point-in-time DAX measures read those tables. |
 
 ---
@@ -155,7 +155,7 @@ Phases 1–4 extend the platform from read-only market risk monitoring into a da
 
 1. **Review full-market ticker proposals (`DESK`):** after each EOD run, the system proposes `remove`, `cut_ratio`, `restore`, or `no_change` across listed HOSE + HNX common stocks, combining official exchange non-marginable lists (hard 0% rule), risk tiers, corporate disclosures, and marginability model scores.
 2. **Decide with maker/checker controls (`DESK`, `AUDIT`):** a risk analyst (maker) approves or overrides proposals with a mandatory reason, groups decisions into a batch, and submits it; a different head of risk (checker) approves or rejects. Approved batches publish a new immutable policy version and queue call-list recomputation.
-3. **Monitor early-warning accounts & export (`CALL`, `AUDIT`):** operations inspects the daily call list computed under the **last approved policy** and a 1-session exchange-band drop, and downloads CSV + JSON + SHA-256 export bundles.
+3. **Monitor early-warning accounts & export (`CALL`, `AUDIT`):** operations inspects the daily call list computed under the **current policy** (bootstrap v1, then the latest checker-approved version) and a 1-session exchange-band drop, and downloads CSV + JSON + SHA-256 export bundles.
 4. **Draft and approve the daily risk memo (`MEMO`) & inspect validation (`MLST`):** the desk reviews a 5-section Vietnamese daily risk memo with grounded figures and regulation citations, edits commentary notes within grounding rules, approves it under maker/checker controls, and inspects out-of-sample model validation against official exchange lists.
 
 ### 1. Phase 1 — Full-Market Data, Official Lists & Disclosures
@@ -181,15 +181,17 @@ The marginability model forecasts `newly_added_next` — which currently-margina
 - **Production artifact** (`models/marginability.joblib`, 84.9 KB, `model_version=0.1.0`): **HistGradientBoosting** (`hist_gradient_boosting`), selected on the latest matured training window's nested inner split (`2020-01-07..2026-07-09`, inner cutoff `2026-07-09`, inner Macro PR-AUC **0.5611** vs Logistic Regression **0.5139**), trained on **11,510** rows / **367** positives with label cutoff `2026-10-08`. Outer test folds are never used for selection.
 - **Secondary task `removed_next`** (`docs/validation_report.md` §6): **38** test folds (**29** included), **1,879** stock-quarters, **299** removals (base rate **15.91%**). Selected Procedure Macro PR-AUC **0.4446** vs Current Tier Rule **0.2065** and Published-Rule Proxy **0.2340** (Fixed Logistic Regression **0.4443**, Fixed HistGradientBoosting **0.4690**).
 
-> **Honest finding (marginability).** The headline Selected Procedure (Nested LR/HGB) achieves Macro PR-AUC **0.3134**, which is about equal to the fixed Logistic Regression baseline (**0.3136**), not better. It beats only the rule baselines: Current Tier Rule (**0.0428**) and Published-Rule Proxy (**0.0665**).
+> **Honest finding (marginability).** The headline Selected Procedure (Nested LR/HGB) achieves Macro PR-AUC **0.3134**, which is about equal to the fixed Logistic Regression baseline (**0.3136**), not better. It beats only the rule baselines: Current Tier Rule (**0.0428**) and Published-Rule Proxy (**0.0665**). Lift@20 is measured against the **3.54%** base rate of the 31 included folds.
+>
+> **Survivorship.** The model universe is the **711** currently listed stocks plus **15** verified delisted tickers; older delisted or UPCoM-migrated names are missing, and **10** stocks that left before the next list are excluded rather than labelled 0. HOSE list history starts in 2022Q1 (`docs/validation_report.md` §6).
 
 ### 3. Phase 3 — Maker/Checker Risk Desk on Supabase (`docs/desk_workflow.md`, `supabase/migrations/`, `api/desk_routes.py`, `api/desk_auth.py`)
 
-- **Daily proposals (`risk/desk/proposals.py`):** generates `remove`, `cut_ratio`, `restore`, or `no_change` proposals for all HOSE + HNX common stocks using config-driven thresholds (`config/desk_workflow.yml`). Any ticker on the latest official non-marginable list is a hard **0%** regulatory rule (`remove`) that cannot be overridden to a positive ratio. Unacted proposals carry over and refresh while preserving revision history.
-- **Account early warning & call list (`risk/desk/calls.py`):** computes stressed account LTV under the **last approved policy** and a 1-session exchange-band drop (`HOSE 7%`, `HNX 10%`). Call rows are precomputed in GitHub Actions (`scripts/build_desk_state.py`) and paginated inside Postgres (`desk_read_calls`) so HTTP routes stay within Render's 512 MB limit. The desk loan book is synthetic, from the same generator (`risk/loan_book.py`, `seed=42`); it is not client data.
-- **State machine, auth & audit:** `proposed -> decided (approve | override with reason) -> batched -> submitted -> approved | rejected (different checker, no self-check) -> exported`. Postgres serializes transitions per workspace, enforces UUID `Idempotency-Key` deduplication (exact replay returns `200`, payload mismatch returns `409`), and writes every state change to an append-only `audit_log` protected by immutable triggers. `api/desk_auth.py` validates bearer tokens via Supabase Auth `/auth/v1/user` and resolves roles strictly from `workspace_members` (never JWT metadata; visitors are read-only).
+- **Daily proposals (`risk/desk/proposals.py`):** generates `remove`, `cut_ratio`, `restore`, or `no_change` proposals for all HOSE + HNX common stocks using config-driven thresholds (`config/desk_workflow.yml`). Any ticker on the latest official non-marginable list is held at **0%** and cannot be overridden to a positive ratio; it is proposed as `remove` unless its ratio is already 0% (then `no_change`). Unacted proposals carry over and refresh while preserving revision history.
+- **Account early warning & call list (`risk/desk/calls.py`):** computes stressed account LTV under the **current policy** (the bootstrap v1 at first, then the latest checker-approved version, never a pending draft) and a 1-session exchange-band drop (`HOSE 7%`, `HNX 10%`). Call rows are precomputed in GitHub Actions (`scripts/build_desk_state.py`) and paginated inside Postgres (`desk_read_calls`) so HTTP routes stay within Render's 512 MB limit. The desk loan book is synthetic, from the same generator (`risk/loan_book.py`, `seed=42`); it is not client data.
+- **State machine, auth & audit:** proposals move `proposed -> decided (approve | override with reason)`; decisions are grouped into a batch that moves `draft -> submitted -> approved | rejected` (a different checker, no self-check), and only an `approved` batch can become `exported`. Postgres serializes transitions per workspace, enforces UUID `Idempotency-Key` deduplication (exact replay returns `200`, payload mismatch returns `409`), and writes every state change to an append-only `audit_log` protected by immutable triggers. `api/desk_auth.py` validates bearer tokens via Supabase Auth `/auth/v1/user` and resolves roles strictly from `workspace_members` (never JWT metadata; visitors are read-only).
 - **Supabase Postgres & nightly demo sandbox:** across `supabase/migrations/20261213_desk_workflow.sql` through `20261221_desk_rotate_session_scope.sql`, the desk schema defines **19** desk tables — all **19** with Row Level Security enabled and zero `anon`/`authenticated` privileges — and **32** `desk_*` SQL functions. Pipeline runs write to the `system` workspace (unreachable from the public API, `403`); public demo writes act inside an active `demo` workspace recreated nightly at 00:17 ICT (`desk_sandbox_reset.yml` / `desk_rotate_demo`) from `system` state, with retired demo workspaces kept read-only for 7 days before `desk_purge_retired_demo` drops expired audit partitions and workspace rows.
-- **Exports:** documented CSV + JSON + manifest + **SHA-256** checksum (`export_artifacts`, `exports`), verified on download (`X-Export-Sha256`). Operational call lists under the last approved policy are exportable without checker approval; policy changes require maker + checker approval before export.
+- **Exports:** documented CSV + JSON + manifest + **SHA-256** checksum (`export_artifacts`, `exports`), verified on download (`X-Export-Sha256`). Operational call lists under the current policy are exportable without checker approval; policy changes require maker + checker approval before export.
 
 ### 4. Phase 4 — Grounded Daily Risk Memo & `MEMO` / `MLST` Panels (`risk/desk/memo.py`, `docs/rag_eval_report.md`, `web/src/components/desk/`)
 
@@ -217,7 +219,7 @@ The marginability model forecasts `newly_added_next` — which currently-margina
 
 - **Python tests (`pytest --collect-only -q`):** **803** tests collected (**368** under `tests/desk/`); Postgres-backed desk persistence tests require `DESK_TEST_DATABASE_URL` and skip cleanly when unset.
 - **Web tests (`web/tests/`):** **24** Playwright E2E tests in `web/tests/desk-workflow.spec.ts` (`npx playwright test --list`) and **28** Node unit/client tests (`web/tests/desk-client.test.cjs`, `web/tests/web_utils.test.mjs`).
-- **CI & review (`.github/workflows/ci.yml`):** every PR went through cross-vendor review rounds (Gemini, ChatGPT) and 4 CI checks (`secret-scan`, `test-python`, `test-desk-postgres`, `build-web`).
+- **CI & review (`.github/workflows/ci.yml`):** pull requests into `main` run 4 CI jobs (`secret-scan`, `test-python`, `test-desk-postgres`, `build-web`); the Phase 1–4 pull requests were also reviewed by a second model family (Gemini and ChatGPT) before merge.
 
 ---
 
@@ -238,16 +240,17 @@ flowchart TD
     ORCH --> T2["run_stress_test<br/>(5,000 accounts)"]
     ORCH --> T3["get_alerts"]
     ORCH --> T4["search_regulations"]
-    T4 --> R["Qdrant vectors (768d) + BM25<br/>416 chunks with Điều/khoản citations"]
+    T4 --> R["Qdrant vectors (768d) + BM25<br/>597 chunks with Điều/khoản citations"]
     T1 & T2 & T3 & R --> G{"Numeric guard<br/>numbers grounded in tool outputs"}
     G -->|pass| OUT["Answer + [n] citations + trace / turns"]
     G -->|fail| FIX["1 repair turn → deterministic summary"]
 ```
 
-**Corpus.** The search covers 7 regulation documents plus snapshots of 4 internal methodology documents. Source URLs, access dates and status notes are in `data/rag/sources.json`, and the extracted text is in `data/rag/text/`. The regulations are:
+**Corpus.** The search covers 10 regulation documents (574 chunks) plus snapshots of 4 internal methodology documents (23 chunks). Source URLs, access dates and status notes are in `data/rag/sources.json`, and the extracted text is in `data/rag/text/`. The regulations are:
 - Luật Chứng khoán 54/2019/QH14
 - Thông tư 120/2020/TT-BTC and 121/2020/TT-BTC
-- Quy chế giao dịch ký quỹ 87/QĐ-UBCK
+- Quy chế giao dịch ký quỹ 87/QĐ-UBCK and its amendment 1205/QĐ-UBCK
+- Thông tư 96/2020/TT-BTC (information disclosure) and 68/2024/TT-BTC (amendments to the trading circulars)
 - HOSE quy chế 352/QĐ-SGDHCM
 - HOSE and HNX trading-rule summaries (2025)
 
@@ -256,20 +259,20 @@ The texts are the original promulgated versions, not consolidated with later ame
 **Pipeline.**
 1. **Parsing.** PDF uses `pypdf`. For HTML, BeautifulSoup picks the DOM block that holds the most `Điều N.` lines.
 2. **Chunking.** Chunks follow the legal structure: one chunk per Điều, with long articles split on khoản. Every chunk keeps its article header. A line counts as an article heading only if its number continues the sequence, so a reference such as "theo Điều 9" cannot open a fake article. When a promulgating decision is followed by a regulation that restarts at Điều 1, the two become separate parts, cited as "87/QĐ-UBCK, Quy chế, Điều 9".
-3. **Embedding.** Chunks are embedded with `gemini-embedding-001` (768 dimensions, L2-normalised). The index is precomputed and committed: 0.6 MB of float16 vectors.
+3. **Embedding.** Chunks are embedded with `gemini-embedding-001` (768 dimensions, L2-normalised). The index is precomputed and committed: 0.87 MiB of float16 vectors.
 4. **Vector store.** At API start-up the index loads into an in-process Qdrant (`:memory:`). With `docker compose` the API uses a Qdrant server instead.
 5. **Lexical search.** BM25 indexes syllable unigrams and bigrams with diacritic folding, so "ky quy" matches "ký quỹ".
 6. **Token budget.** Passages are packed into a 2,500-token budget per search; the estimate is calibrated on Gemini `countTokens` at about 3.75 characters per token for Vietnamese. Above 12,000 estimated context tokens, tool use is switched off and the model must answer. Each response reports the token count.
 
-**Measured results.** The full report is [`docs/rag_eval_report.md`](docs/rag_eval_report.md). The retrieval evaluation runs offline in CI with cached query vectors, on 31 labelled VI/EN questions with relevance set at article level:
+**Measured results.** The full report is [`docs/rag_eval_report.md`](docs/rag_eval_report.md). The retrieval evaluation runs offline in CI with cached query vectors, on 35 labelled VI/EN questions with relevance set at article level (index built 2026-12-19):
 
 | Retriever | Hit@1 | Hit@3 | Hit@5 | MRR@10 |
 |---|---:|---:|---:|---:|
-| BM25 | 51.6% | 67.7% | 71.0% | 0.608 |
-| **Dense vector (Qdrant)** | **87.1%** | **100%** | **100%** | **0.930** |
-| Hybrid (equal-weight RRF) | 61.3% | 83.9% | 87.1% | 0.730 |
+| BM25 | 62.9% | 71.4% | 74.3% | 0.681 |
+| **Dense vector (Qdrant)** | **88.6%** | **100%** | **100%** | **0.938** |
+| Hybrid (equal-weight RRF) | 68.6% | 80.0% | 88.6% | 0.767 |
 
-> **Honest finding.** On paraphrased and English questions, lexical matching misses ("tăng giảm tối đa" vs "biên độ", "short selling" vs "bán khống"). Equal-weight RRF lets that weak ranker pull the fused ranking down. The agent therefore uses dense retrieval, with BM25 as an automatic fallback when no embedding is available (no key, quota, network). The fusion weights were deliberately **not** tuned on this 31-question set, because that would overfit the evaluation.
+> **Honest finding.** On paraphrased and English questions, lexical matching misses ("tăng giảm tối đa" vs "biên độ", "short selling" vs "bán khống"). Equal-weight RRF lets that weak ranker pull the fused ranking down. The agent therefore uses dense retrieval, with BM25 as an automatic fallback when no embedding is available (no key, quota, network). The fusion weights were deliberately **not** tuned on this 35-question set, because that would overfit the evaluation.
 
 The live agent evaluation used 10 mixed data and regulation questions on the Gemini free tier (`scripts/eval_agent_live.py`):
 - numeric-guard pass rate: **100%**
@@ -350,7 +353,7 @@ For the initial seven-year backfill (about 20 minutes), run `ingestion/crawl_exp
 .\.venv\Scripts\pytest.exe -v
 
 # Web suite: 28 Node tests (web_utils + desk-client) and 24 Playwright E2E tests (web/tests/desk-workflow.spec.ts)
-Set-Location web; node --test tests/web_utils.test.mjs; npm run test:desk; Set-Location ..
+Set-Location web; npm ci; npx playwright install chromium; node --test tests/web_utils.test.mjs; npm run test:desk; Set-Location ..
 ```
 
 ### 4. Launch the FastAPI server
@@ -404,7 +407,7 @@ The workspace host is never committed. It is read from `DATABRICKS_HOST` (local 
 4. Set the GitHub secrets `DATABRICKS_HOST` and `DATABRICKS_TOKEN` and the variable `DATABRICKS_JOB_ID`. `daily_ingest.yml` then triggers the job **after** it commits the refreshed dataset, so Databricks reads exactly the data the website shows.
 
 ### Daily auto-refresh loop (GitHub → Render → Databricks)
-`daily_ingest.yml` runs Mon–Fri at 16:15 ICT:
+`daily_ingest.yml` runs Mon–Fri at 16:23 ICT, with a 19:37 ICT catch-up run:
 1. Incremental OHLCV refresh.
 2. Rebuild the bundle, the per-ticker files, the validation report and the brief.
 3. [`scripts/detect_artifact_changes.py`](scripts/detect_artifact_changes.py) checks for real changes, ignoring wall-clock fields. Only meaningful changes are committed back to `main`.

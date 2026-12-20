@@ -14,7 +14,7 @@ Vietnamese securities firms operating margin lending books on **HOSE (±7%)**, *
 | **Desk Analysts / Sales Traders** | Pre-open 07:30 ICT executive market summary with zero hallucinated numbers | Morning Brief (`brief/build_brief.py`, `brief/llm_summary.py`) |
 | **Data Engineer** | Auditable Bronze -> Silver -> Gold pipeline with quarantine tables and CI guardrails | Medallion Pipeline (`databricks/`, `ingestion/`, `.github/workflows/`) |
 | **Risk Desk Maker** (margin risk analyst) | Each evening, review the system's proposed changes to the marginable list and ratios, decide, and see which accounts need a margin call | Risk Desk (`DESK`, `CALL` panels; `risk/desk/`, `api/desk_routes.py`) |
-| **Risk Desk Checker** (head of margin / risk manager) | Approve or reject the maker's decisions before any policy change is exported; read who decided what and why | Maker/checker workflow, `AUDIT` panel, export (`supabase/migrations/2026121*.sql`) |
+| **Risk Desk Checker** (head of margin / risk manager) | Approve or reject the maker's decisions before any policy change is exported; read who decided what and why | Maker/checker workflow, `AUDIT` panel, export (`supabase/migrations/202612*.sql`) |
 | **Compliance / Management** | A short Vietnamese daily memo whose figures and regulation citations can be trusted | Daily risk memo (`MEMO` panel; `risk/desk/memo.py`) |
 | **Model Risk / Quant Reviewer** | Know how well the "next official list" forecast works, measured without look-ahead | Marginability model (`MLST` panel; `risk/marginability/`, `docs/validation_report.md` §6) |
 
@@ -52,8 +52,8 @@ The platform also runs a daily **margin-list risk desk**. Under Vietnamese regul
    - At scoring time the model is withheld when its training labels were announced after the scoring date, or when its training window is inconsistent.
 7. **Daily proposals, early warning and call list** (Phase 3):
    - Per ticker, propose `remove`, `cut ratio` or `restore`, from model probability, tier rules and disclosures. Thresholds are in `config/desk_workflow.yml`: remove at p >= 0.80, cut the ratio to at most 20% at p >= 0.60, restore only below 0.20.
-   - A ticker on the latest official list is a hard `remove (regulatory)` at 0% and cannot be overridden.
-   - The account early-warning call list (synthetic book) always uses the **last approved** policy version.
+   - A ticker on the latest official list is held at 0% and cannot be overridden to a positive ratio; it is proposed as `remove (regulatory)` unless its ratio is already 0%.
+   - The account early-warning call list (synthetic book) uses the current policy: the bootstrap v1 at first, then the latest checker-approved version, never a pending draft.
 8. **Maker/checker workflow, audit and export** (Phase 3):
    - Maker decides, checker approves or rejects. Only approved policy changes can be exported.
    - The export is our own documented schema (CSV + JSON + SHA-256 checksum, `docs/data_contract.md`).
@@ -66,8 +66,8 @@ The platform also runs a daily **margin-list risk desk**. Under Vietnamese regul
    - Makers may only delete or reorder generated items and add labelled notes that carry no figures or risk claims. The checker approves the memo.
 
 ## 6. Risk Desk Non-Functional Requirements
-- **Point in time**: proposals, memo facts and model scores at session `t` use only data known at `t`. The previous-session comparison uses the previous trading session. List changes are reported only for exchanges with a full list in both sessions.
+- **Point in time**: proposals, memo facts and model scores at session `t` use only data known at `t`. The previous-session comparison uses the previous weekday unless the caller passes the previous trading session (the offline evaluation does; the EOD pipeline does not yet, so a session after a holiday compares with a non-trading weekday). List changes are reported only for exchanges whose state at both sessions rests on sourced records, with a full list in both.
 - **Security**: Supabase Postgres with row-level security on every table. State changes go through `SECURITY DEFINER` functions owned by a dedicated `desk_owner` role. JWT-authenticated FastAPI routes check the caller's workspace role.
-- **Idempotency and concurrency**: every mutation carries an idempotency key and an expected revision. A stale revision is rejected (409) instead of overwriting another user's change.
-- **Honest gaps**: a missing source (an exchange without a full list, a withheld model) is stated in the data and the memo, never filled in.
-- **Verification**: every change passed CI (web build, Python tests, desk tests on PostgreSQL 16, secret scan) and cross-vendor review rounds before merge.
+- **Idempotency and concurrency**: every mutation carries an idempotency key. Edits of existing records (decisions, batch review, memo edits) also carry an expected revision; a stale revision is rejected (409) instead of overwriting another user's change.
+- **Honest gaps**: a missing source is never filled in. An exchange without a sourced full list is stated as such in the memo. A withheld model is recorded in the proposal evidence (scores left empty); the memo does not yet state it (open requirement).
+- **Verification**: pull requests into `main` run four CI jobs (web build, Python tests, desk tests on PostgreSQL 16, secret scan). The Phase 1–4 pull requests were also reviewed by a second model family (Gemini and ChatGPT) before merge.
