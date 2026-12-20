@@ -10,7 +10,7 @@
   "pii_leak_count": 0,
   "latency_ms": {
     "median": 125.0,
-    "max": 219.0
+    "max": 235.0
   },
   "per_day": [
     {
@@ -38,7 +38,7 @@
       "has_pii_leak": false,
       "citation_errors": [],
       "rejected_numbers": [],
-      "latency_ms": 219.0,
+      "latency_ms": 235.0,
       "fallback": false
     },
     {
@@ -150,7 +150,7 @@
       "has_pii_leak": false,
       "citation_errors": [],
       "rejected_numbers": [],
-      "latency_ms": 109.0,
+      "latency_ms": 125.0,
       "fallback": false
     },
     {
@@ -182,6 +182,6 @@
       "fallback": false
     }
   ],
-  "run_at": "2026-12-19 22:47",
+  "run_at": "2026-12-20 20:50",
   "note": "Offline mode only: the Gemini drafting path is off by default (`memo.llm_enabled: false`), so no live numbers are reported. The committed marginability model was trained on list labels announced up to 2026-10-08, so its scores are withheld from every evaluated session (proposals are built without model scores, never with a model that saw later labels). The synthetic book is stressed: most accounts are in warning on every evaluated day, so the call figures test grounding, not realism."
 }

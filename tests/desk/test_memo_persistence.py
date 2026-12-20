@@ -1824,6 +1824,7 @@ def test_checked_memo_publish_refuses_a_superseded_snapshot(desk_pg_db: str) -> 
                 "INSERT INTO public.call_snapshots (workspace_id, id, as_of, policy_id, book_id, run_id, data_mode, rows, "
                 "content_hash, created_at) VALUES (%s, %s, '2026-12-12', %s, %s, %s, 'full_market_live', '[]'::jsonb, "
                 "'snap-2', '2026-12-12T10:00:00Z')", (ws_id, snap_new, ids["pol_id"], book_id, new_run))
+            cur.execute("UPDATE public.workspaces SET source_run_id = %s WHERE id = %s", (new_run, ws_id))
         with pytest.raises(errors.ObjectNotInPrerequisiteState, match="session_changed"):
             checked(snap_old)
         with conn.cursor() as cur:
@@ -1832,6 +1833,19 @@ def test_checked_memo_publish_refuses_a_superseded_snapshot(desk_pg_db: str) -> 
 
         # Against the current snapshot (payload rebuilt for its run) the memo is published.
         payload = _publish_memo_payload(as_of="2026-12-12", run_id=new_run, policy_id=ids["pol_id"])
+        # Round 7: a later run that moves the workspace pointer WITHOUT publishing a snapshot of its
+        # own makes the latest snapshot stale too.
+        run_c = uuid.uuid4()
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO public.desk_runs (workspace_id, id, as_of, input_hash, evidence, data_mode, model_version, "
+                "config_hash) VALUES (%s, %s, '2026-12-13', 'hash-c', '{}'::jsonb, 'full_market_live', 'v1', 'cfg-1')",
+                (ws_id, run_c))
+            cur.execute("UPDATE public.workspaces SET source_run_id = %s WHERE id = %s", (run_c, ws_id))
+        with pytest.raises(errors.ObjectNotInPrerequisiteState, match="session_changed"):
+            checked(snap_new)
+        with conn.cursor() as cur:
+            cur.execute("UPDATE public.workspaces SET source_run_id = %s WHERE id = %s", (new_run, ws_id))
         res = checked(snap_new)
         assert res["created"] is True
 

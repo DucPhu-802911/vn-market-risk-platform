@@ -931,7 +931,12 @@ def build_desk_state(
     )
     summary["published"] = published
     if memo_eligible:
-        summary["memo"] = publish_daily_memo(repo=active_repo, dry_run=False, **memo_kwargs)
+        # Bind the memo to the snapshot this run just published: a same-day re-run that published a
+        # newer snapshot meanwhile makes this (now stale) memo publish fail instead of replacing it.
+        snap_id = published.get("call_snapshot_id") if isinstance(published, dict) else None
+        summary["memo"] = publish_daily_memo(
+            repo=active_repo, dry_run=False, expected_snapshot_id=snap_id, **memo_kwargs
+        )
     return summary
 
 
@@ -954,8 +959,12 @@ def publish_daily_memo(
     retriever: Any | None = None,
     policy_as_of: date | None = None,
     policy_approved_at: Any = None,
+    expected_snapshot_id: Any = None,
 ) -> dict[str, Any]:
-    """Build the day's memo from the run's own inputs and publish it via ``desk_publish_memo``.
+    """Build the day's memo from the run's own inputs and publish it via ``desk_publish_memo_checked``.
+
+    ``expected_snapshot_id`` is the call snapshot the run published; the memo is written only while it
+    is still the workspace's current snapshot (same lock as ``desk_publish_run``).
 
     Deterministic template by default (``use_llm=False``). The SQL function never overwrites a
     human-edited demo draft. Failures are reported in the result and never undo the published run.
@@ -1003,6 +1012,8 @@ def publish_daily_memo(
     }
     if dry_run:
         return summary
+    if not expected_snapshot_id:
+        return {**summary, "status": "failed", "error": "call_snapshot_unknown"}
 
     payload = memo_publish_payload(
         result,
@@ -1013,8 +1024,14 @@ def publish_daily_memo(
         idempotency_key=uuid5(NAMESPACE_URL, f"desk:daily-memo:{workspace_id}:{as_of.isoformat()}:{run_id}"),
     )
     try:
-        published = repo.rpc("desk_publish_memo", {"p_workspace_id": workspace_id, "p_payload": payload})
+        published = repo.rpc("desk_publish_memo_checked", {
+            "p_workspace_id": workspace_id, "p_payload": payload,
+            "p_expected_snapshot_id": str(expected_snapshot_id),
+        })
     except Exception as exc:  # noqa: BLE001
+        if "session_changed" in str(exc):
+            # A newer run of this workspace published meanwhile; its own memo step owns the day.
+            return {**summary, "status": "superseded", "skip_reason": "session_changed"}
         return {**summary, "status": "failed", "error": type(exc).__name__}
     published = published if isinstance(published, dict) else {}
     summary.update({
