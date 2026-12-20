@@ -154,7 +154,7 @@ Details: [`docs/architecture.md`](docs/architecture.md) · [`docs/data_contract.
 Phases 1–4 extend the platform from read-only market risk monitoring into a daily margin-risk decision workflow for HOSE and HNX securities:
 
 1. **Review full-market ticker proposals (`DESK`):** after each EOD run, the system proposes `remove`, `cut_ratio`, `restore`, or `no_change` across listed HOSE + HNX common stocks, combining official exchange non-marginable lists (hard 0% rule), risk tiers, corporate disclosures, and marginability model scores.
-2. **Decide with maker/checker controls (`DESK`, `AUDIT`):** a risk analyst (maker) approves or overrides proposals with a mandatory reason, groups decisions into a batch, and submits it; a different head of risk (checker) approves or rejects. Approved batches publish a new immutable policy version and queue call-list recomputation.
+2. **Decide with maker/checker controls (`DESK`, `AUDIT`):** a risk analyst (maker) accepts a proposal as is or overrides it with a mandatory reason, groups decisions into a batch, and submits it; a different head of risk (checker) approves or rejects. Approved batches publish a new immutable policy version and queue call-list recomputation.
 3. **Monitor early-warning accounts & export (`CALL`, `AUDIT`):** operations inspects the daily call list computed under the **current policy** (bootstrap v1, then the latest checker-approved version) and a 1-session exchange-band drop, and downloads CSV + JSON + SHA-256 export bundles.
 4. **Draft and approve the daily risk memo (`MEMO`) & inspect validation (`MLST`):** the desk reviews a 5-section Vietnamese daily risk memo with grounded figures and regulation citations, edits commentary notes within grounding rules, approves it under maker/checker controls, and inspects out-of-sample model validation against official exchange lists.
 
@@ -187,7 +187,7 @@ The marginability model forecasts `newly_added_next` — which currently-margina
 
 ### 3. Phase 3 — Maker/Checker Risk Desk on Supabase (`docs/desk_workflow.md`, `supabase/migrations/`, `api/desk_routes.py`, `api/desk_auth.py`)
 
-- **Daily proposals (`risk/desk/proposals.py`):** generates `remove`, `cut_ratio`, `restore`, or `no_change` proposals for all HOSE + HNX common stocks using config-driven thresholds (`config/desk_workflow.yml`). Any ticker on the latest official non-marginable list is held at **0%** and cannot be overridden to a positive ratio; it is proposed as `remove` unless its ratio is already 0% (then `no_change`). Unacted proposals carry over and refresh while preserving revision history.
+- **Daily proposals (`risk/desk/proposals.py`):** generates `remove`, `cut_ratio`, `restore`, or `no_change` proposals for all HOSE + HNX common stocks using config-driven thresholds (`config/desk_workflow.yml`). For any ticker on the latest official non-marginable list the proposal is **0%** (`remove`, or `no_change` if the policy already has 0%) and a positive ratio cannot be approved; until the batch is approved, the call list keeps the current policy's ratio. Unacted proposals carry over and refresh while preserving revision history.
 - **Account early warning & call list (`risk/desk/calls.py`):** computes stressed account LTV under the **current policy** (the bootstrap v1 at first, then the latest checker-approved version, never a pending draft) and a 1-session exchange-band drop (`HOSE 7%`, `HNX 10%`). Call rows are precomputed in GitHub Actions (`scripts/build_desk_state.py`) and paginated inside Postgres (`desk_read_calls`) so HTTP routes stay within Render's 512 MB limit. The desk loan book is synthetic, from the same generator (`risk/loan_book.py`, `seed=42`); it is not client data.
 - **State machine, auth & audit:** proposals move `proposed -> decided (approve | override with reason)`; decisions are grouped into a batch that moves `draft -> submitted -> approved | rejected` (a different checker, no self-check), and only an `approved` batch can become `exported`. Postgres serializes transitions per workspace, enforces UUID `Idempotency-Key` deduplication (exact replay returns `200`, payload mismatch returns `409`), and writes every state change to an append-only `audit_log` protected by immutable triggers. `api/desk_auth.py` validates bearer tokens via Supabase Auth `/auth/v1/user` and resolves roles strictly from `workspace_members` (never JWT metadata; visitors are read-only).
 - **Supabase Postgres & nightly demo sandbox:** across `supabase/migrations/20261213_desk_workflow.sql` through `20261221_desk_rotate_session_scope.sql`, the desk schema defines **19** desk tables — all **19** with Row Level Security enabled and zero `anon`/`authenticated` privileges — and **32** `desk_*` SQL functions. Pipeline runs write to the `system` workspace (unreachable from the public API, `403`); public demo writes act inside an active `demo` workspace recreated nightly at 00:17 ICT (`desk_sandbox_reset.yml` / `desk_rotate_demo`) from `system` state, with retired demo workspaces kept read-only for 7 days before `desk_purge_retired_demo` drops expired audit partitions and workspace rows.
@@ -299,7 +299,7 @@ The live agent evaluation used 10 mixed data and regulation questions on the Gem
 |---|---:|---:|---:|---:|
 | **Margin Risk Scorecard (6-Factor)** | **6.15%** | **21.33%** | **2.11x** | 48 / 225 |
 | Baseline 1: Volatility-Only (20D) | 6.79% | 23.56% | 2.33x | 53 / 225 |
-| Baseline 2: Random Selection | 2.91% | 10.09% | 1.00x | 23 / 225 |
+| Baseline 2: Random Selection | 2.91% | 10.09% | 1.00x | ≈23 expected / 225 |
 
 > **Honest interpretation.** Both models more than double random tail-event detection, but the simpler volatility-only baseline beats the 6-factor composite on this price-drawdown label (lift **2.33x** vs **2.11x**). 40% of the composite weight (`adtv_20d_inv` + `amihud_20d`) deliberately penalizes illiquidity, which drives margin haircuts and forced-sale slippage, and a 20-day drawdown label does not reward that. By exchange, flag precision is **6.60%** on HNX (base rate 3.47%) and **5.28%** on HOSE (base rate 2.67%).
 
@@ -322,7 +322,7 @@ The live agent evaluation used 10 mixed data and regulation questions on the Gem
 
 ### 4. Data quality
 - **127** CafeF rows failed OHLC sanity checks, with **126** repaired from VNDirect (`data/vn_market_ohlcv_audit.json` records **901** VNDirect gap-fill rows from the initial backfill, out of **177,627** total rows as of 2026-12-18).
-- **418** raw moves exceeded the stock's exchange band. None of them is counted as a floor or ceiling close:
+- **418** sessions moved beyond the stock's exchange band on the raw or adjusted price. A raw move alone is never counted as a floor or ceiling close; corporate-action sessions are judged on the adjusted move instead (`docs/validation_report.md` §4):
   - **271** corporate-action ex-dates
   - **142** sessions traded under a wider venue band (UPCoM or HNX) before the stock transferred to HOSE
   - **5** unadjusted outliers, which are excluded from returns

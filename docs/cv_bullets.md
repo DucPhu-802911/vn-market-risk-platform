@@ -1,6 +1,6 @@
 # CV Bullet Pack — `vn-market-risk-platform`
 
-Every figure below is copied from a reproducible artifact named in each section's source line. Nothing is rounded up or extrapolated. The dashboard, scorecard, stress and legacy-strategy figures in sections 1–3 come from the **2026-12-18** snapshot; the RAG figures in section 4 from the index built on **2026-12-19**; the memo evaluation from the **2026-12-20** run; sections 5–6 from the artifacts committed by **2026-12-20**. Re-running the daily refresh can move these figures slightly, so quote the date with the number.
+Every figure below is copied from a reproducible artifact named in each section's source line. Nothing is rounded up or extrapolated. The dashboard, scorecard, stress and legacy-strategy figures in sections 1–3 come from the **2026-12-18** snapshot; the retrieval figures in section 4 from the index built on **2026-12-19** and the live agent evaluation from its **2026-12-06** run; the memo evaluation from the **2026-12-20** run; sections 5–6 from the artifacts committed by **2026-12-20**. Re-running the daily refresh can move these figures slightly, so quote the date with the number.
 
 | Source | What it proves |
 |---|---|
@@ -37,7 +37,7 @@ Every figure below is copied from a reproducible artifact named in each section'
   - The pytest suite (**803** Python tests across the repo, including **368** desk tests) covers the pipeline, splice rules, look-ahead, RAG/agents and Gold-vs-web parity.
 - Built Silver-layer data-quality checks (OHLC envelope, non-positive prices, exchange price-band audit).
   - **127** CafeF rows failed (**126** repaired from VNDirect).
-  - **418** raw moves beyond the stock's exchange band were classified: **271** corporate-action ex-dates, **142** HNX/UPCoM→HOSE venue transfers and **5** unadjusted outliers. None of them is counted as a fake floor-limit close.
+  - **418** sessions beyond the stock's exchange band were classified: **271** corporate-action ex-dates (judged on the adjusted move), **142** HNX/UPCoM→HOSE venue transfers and **5** unadjusted outliers. A raw move alone is never counted as a floor-limit close.
 - Automated the full loop with GitHub Actions:
   - A weekday 16:23 ICT refresh (with a 19:37 ICT catch-up run) that commits back only when content changes, which redeploys Render.
   - A Databricks Jobs API trigger that runs after that commit, so Gold reads exactly the data the website shows.
@@ -56,7 +56,7 @@ Every figure below is copied from a reproducible artifact named in each section'
   - Bộ kiểm thử pytest (**803** test Python toàn repo, gồm **368** test cho bàn rủi ro) bao phủ pipeline, quy tắc nối dữ liệu, look-ahead, RAG/agent và việc Gold khớp với dữ liệu web.
 - Xây dựng các kiểm tra chất lượng dữ liệu ở lớp Silver (biên OHLC, giá không dương, kiểm toán biên độ giá theo sàn).
   - **127** dòng CafeF bị lỗi (**126** dòng được sửa từ VNDirect).
-  - **418** biến động giá thô vượt biên độ sàn được phân loại: **271** ngày giao dịch không hưởng quyền, **142** phiên trước khi chuyển sàn từ HNX/UPCoM sang HOSE và **5** điểm bất thường chưa được điều chỉnh. Không phiên nào trong số đó bị tính nhầm thành phiên giảm sàn.
+  - **418** phiên vượt biên độ sàn được phân loại: **271** ngày giao dịch không hưởng quyền (xét theo biến động giá điều chỉnh), **142** phiên trước khi chuyển sàn từ HNX/UPCoM sang HOSE và **5** điểm bất thường chưa được điều chỉnh. Riêng biến động giá thô không bao giờ bị tính là phiên giảm sàn.
 - Tự động hóa toàn bộ bằng GitHub Actions:
   - Cập nhật lúc 16:23 (giờ VN, chạy bù lúc 19:37) các ngày trong tuần; chỉ commit khi nội dung thay đổi, và Render tự triển khai lại.
   - Kích hoạt job Databricks qua Jobs API sau khi commit, để lớp Gold đọc đúng dữ liệu mà website hiển thị.
@@ -138,7 +138,7 @@ Sources: `docs/rag_eval_report.md` (offline retrieval and live agent evaluation)
   - **Embedding and search:** `gemini-embedding-001` vectors, served from an in-process **Qdrant** collection inside **FastAPI**.
 - Evaluated retrieval offline in CI on **35** labelled VI/EN questions. Dense vectors reached **100% hit@5 / MRR 0.938**, against **74.3% / 0.681** for BM25 and **88.6% / 0.767** for equal-weight RRF hybrid. I chose dense retrieval with a BM25 fallback from this evaluation, and did not tune fusion weights on the test set.
 - Built **three AI agent runtimes** sharing the same 5 tools (scorecard, top risk, 5,000-account stress test, alerts, regulation RAG) and numeric anti-hallucination guard:
-  - **Custom ReAct** (`rag/agent.py`): native Gemini function calling with step/token budgets, structured JSON logs, 10/10 guard pass & tool accuracy on live eval (2.9 s median).
+  - **Custom ReAct** (`rag/agent.py`): native Gemini function calling with step/token budgets, structured JSON logs. Live eval on 10 questions (run 2026-12-06, before the 597-chunk index): 10/10 guard pass and tool choice, 6/6 regulation questions cited, 2.9 s median.
   - **LangChain / LangGraph ReAct** (`rag/langchain_agent.py`): Pydantic `StructuredTool` wrappers in a LangGraph `StateGraph` + `ToolNode` + `tools_condition` ReAct loop with `ChatGoogleGenerativeAI` (`POST /api/ai/agent`, `engine="langchain"`).
   - **AutoGen 3-Agent Margin Risk Committee** (`rag/autogen_committee.py`): `RoundRobinGroupChat` (`Quant_Risk_Analyst` → `Compliance_Officer` → `Risk_Committee_Chair`) over Gemini's OpenAI-compatible endpoint (`POST /api/ai/committee`).
 - Debugged production LLM issues:
@@ -158,7 +158,7 @@ Sources: `docs/rag_eval_report.md` (offline retrieval and live agent evaluation)
   - **Embedding và tìm kiếm:** vector `gemini-embedding-001`, lưu trên **Qdrant** chạy ngay trong **FastAPI**.
 - Đánh giá truy hồi offline trong CI trên **35** câu hỏi Việt/Anh có gán nhãn. Tìm kiếm vector đạt **100% hit@5 / MRR 0,938**, so với **74,3% / 0,681** của BM25 và **88,6% / 0,767** của hybrid RRF trọng số đều. Từ kết quả này, tôi chọn tìm kiếm vector, có BM25 dự phòng, và không tinh chỉnh trọng số trên chính tập đánh giá.
 - Xây dựng **ba runtime AI agent** dùng chung 5 tool (scorecard, top rủi ro, stress test 5.000 tài khoản, cảnh báo, tra cứu quy định) và bộ kiểm tra số liệu chống bịa:
-  - **Custom ReAct** (`rag/agent.py`): function calling trực tiếp trên Gemini, có giới hạn bước/token, log JSON có cấu trúc; đánh giá trực tiếp 10 câu đạt 100% qua bộ kiểm tra, chọn đúng tool và có trích dẫn (độ trễ trung vị 2,9 giây).
+  - **Custom ReAct** (`rag/agent.py`): function calling trực tiếp trên Gemini, có giới hạn bước/token, log JSON có cấu trúc. Đánh giá trực tiếp 10 câu (chạy ngày 06/12/2026, trước khi có chỉ mục 597 đoạn): 10/10 câu qua bộ kiểm tra số liệu và chọn đúng tool, 6/6 câu hỏi về quy định có trích dẫn, độ trễ trung vị 2,9 giây.
   - **LangChain / LangGraph ReAct** (`rag/langchain_agent.py`): bọc 5 tool thành `StructuredTool` (Pydantic) chạy trong vòng lặp ReAct LangGraph (`StateGraph` + `ToolNode` + `tools_condition`) với `ChatGoogleGenerativeAI` (`POST /api/ai/agent`, `engine="langchain"`).
   - **AutoGen 3-Agent Margin Risk Committee** (`rag/autogen_committee.py`): `RoundRobinGroupChat` gồm `Quant_Risk_Analyst` → `Compliance_Officer` → `Risk_Committee_Chair` qua endpoint tương thích OpenAI của Gemini (`POST /api/ai/committee`).
 - Xử lý lỗi LLM khi chạy thật:
@@ -182,7 +182,7 @@ Sources: `docs/validation_report.md` section 6, `data/marginability_eval.json`, 
 ### English
 - Built a model forecasting which currently marginable HOSE/HNX stocks the exchanges will **newly add to the next quarterly non-marginable list**.
   - Ground truth comes only from official exchange lists: **4,643** list rows announced 2018-01-05 → 2026-12-02, each with its source URL.
-  - Features come from full-market OHLCV: **711** tickers, **1,136,609** rows.
+  - Features, each taken only as known at the decision date: full-market OHLCV (**711** tickers, **1,136,609** rows), disclosure events, financial statements by publication date, listing age and the stock's history on past lists.
 - Designed a walk-forward evaluation that cannot see future labels.
   - A training row is usable at fold `t` only if its decision date is before `t` **and** its next list was announced by `t`.
   - The model family (logistic regression vs HistGradientBoosting) and HGB hyper-parameters are chosen by a nested chronological split inside each fold's training window.
@@ -198,7 +198,7 @@ Sources: `docs/validation_report.md` section 6, `data/marginability_eval.json`, 
 ### Tiếng Việt
 - Xây dựng mô hình dự báo những mã HOSE/HNX đang được cho vay ký quỹ sẽ bị Sở **đưa vào danh sách không đủ điều kiện ký quỹ kỳ tới**.
   - Nhãn chỉ lấy từ danh sách chính thức của Sở: **4.643** dòng công bố từ 05/01/2018 đến 02/12/2026, mỗi dòng kèm đường dẫn nguồn.
-  - Đặc trưng lấy từ dữ liệu OHLCV toàn thị trường: **711** mã, **1.136.609** dòng.
+  - Đặc trưng, chỉ lấy dữ liệu đã biết tại ngày quyết định: OHLCV toàn thị trường (**711** mã, **1.136.609** dòng), sự kiện công bố thông tin, báo cáo tài chính theo ngày công bố, tuổi niêm yết và lịch sử của mã trên các danh sách trước.
 - Thiết kế đánh giá walk-forward không thể nhìn thấy nhãn tương lai.
   - Một dòng huấn luyện chỉ được dùng ở fold `t` nếu ngày quyết định trước `t` **và** danh sách kỳ sau đã công bố trước hoặc đúng `t`.
   - Họ mô hình (hồi quy logistic hay HistGradientBoosting) và siêu tham số HGB được chọn bằng một phép chia theo thời gian lồng bên trong cửa sổ huấn luyện của từng fold.
@@ -222,7 +222,7 @@ Sources: `supabase/migrations/2026121*.sql` and `2026122*.sql`, `api/desk_routes
 ### English
 - Built a daily **margin-list risk desk** on Supabase Postgres and FastAPI.
   - Each evening the pipeline proposes `remove` / `cut ratio` / `restore` per ticker from model probability, tier rules and disclosures.
-  - A ticker on the latest official list is held at 0% and cannot be overridden to a positive ratio (proposed as `remove` unless it is already at 0%).
+  - For a ticker on the latest official list the proposal is 0% and a positive ratio cannot be approved; the call list keeps the current policy's ratio until the batch is approved.
   - The account early-warning call list uses the current policy: the bootstrap v1 at first, then the latest checker-approved version, never a pending draft.
 - Implemented a **maker → checker** workflow in **19** tables and **32** `desk_*` SQL functions across 7 migrations.
   - Row-level security is on for every table, and state changes go only through `SECURITY DEFINER` functions owned by a dedicated role.
@@ -235,7 +235,7 @@ Sources: `supabase/migrations/2026121*.sql` and `2026122*.sql`, `api/desk_routes
 ### Tiếng Việt
 - Xây dựng **bàn rủi ro danh mục ký quỹ** hằng ngày trên Supabase Postgres và FastAPI.
   - Mỗi tối pipeline đề xuất `loại bỏ` / `hạ tỷ lệ` / `khôi phục` cho từng mã, dựa trên xác suất mô hình, quy tắc phân hạng và thông tin công bố.
-  - Mã nằm trong danh sách chính thức mới nhất của Sở được giữ ở 0%, không ai ghi đè thành tỷ lệ dương (đề xuất `loại bỏ`, trừ khi mã đã ở 0%).
+  - Với mã nằm trong danh sách chính thức mới nhất của Sở, đề xuất luôn là 0% và không thể duyệt tỷ lệ dương; danh sách gọi ký quỹ vẫn dùng tỷ lệ của chính sách hiện hành cho tới khi batch được duyệt.
   - Danh sách tài khoản cần gọi ký quỹ dùng chính sách hiện hành: ban đầu là bản khởi tạo v1, sau đó là phiên bản checker duyệt gần nhất, không bao giờ là bản nháp.
 - Triển khai quy trình **maker → checker** với **19** bảng và **32** hàm SQL `desk_*` qua 7 migration.
   - Bật bảo mật theo dòng (RLS) cho mọi bảng; mọi thay đổi trạng thái chỉ đi qua các hàm `SECURITY DEFINER` thuộc một role riêng.

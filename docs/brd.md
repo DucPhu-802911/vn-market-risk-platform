@@ -52,7 +52,7 @@ The platform also runs a daily **margin-list risk desk**. Under Vietnamese regul
    - At scoring time the model is withheld when its training labels were announced after the scoring date, or when its training window is inconsistent.
 7. **Daily proposals, early warning and call list** (Phase 3):
    - Per ticker, propose `remove`, `cut ratio` or `restore`, from model probability, tier rules and disclosures. Thresholds are in `config/desk_workflow.yml`: remove at p >= 0.80, cut the ratio to at most 20% at p >= 0.60, restore only below 0.20.
-   - A ticker on the latest official list is held at 0% and cannot be overridden to a positive ratio; it is proposed as `remove (regulatory)` unless its ratio is already 0%.
+   - For a ticker on the latest official list the proposal is 0% (`remove (regulatory)`, or `no_change` if the policy already has 0%) and a positive ratio cannot be approved. Until the batch is approved, the call list keeps the current policy's ratio.
    - The account early-warning call list (synthetic book) uses the current policy: the bootstrap v1 at first, then the latest checker-approved version, never a pending draft.
 8. **Maker/checker workflow, audit and export** (Phase 3):
    - Maker decides, checker approves or rejects. Only approved policy changes can be exported.
