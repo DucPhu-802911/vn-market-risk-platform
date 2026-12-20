@@ -1291,6 +1291,10 @@ def _summarize_official_lists(
         # Duplicate index labels (concatenated frames) make label-based reselection in
         # official_ineligibility_details_at expand rows and misalign; use a fresh positional index.
         official_lists = official_lists.reset_index(drop=True)
+        # One venue name per exchange (HSX -> HOSE, ...) before any baseline, state or source check, so
+        # an alias can never keep a record out of the checks while it still counts in the state.
+        if "exchange" in official_lists.columns:
+            official_lists = official_lists.assign(exchange=official_lists["exchange"].map(_norm_exchange))
     if official_lists is None:
         return {
             "available": False,
@@ -1338,6 +1342,17 @@ def _summarize_official_lists(
     cur_tickers = {tk for _, tk in cur_details}
     prev_tickers = {tk for _, tk in prev_details}
 
+    # Every exchange that contributes to the count or the change (not only the required ones) must be
+    # covered: an unverified extra venue (e.g. UPCOM) keeps the total and the delta undetermined.
+    present_cur = {_norm_exchange(ex) for ex, _ in cur_details}
+    present_prev = {_norm_exchange(ex) for ex, _ in prev_details}
+    missing_coverage = sorted(({_norm_exchange(x) for x in required_exchanges} | present_cur) - covered)
+    coverage_facts = {
+        "covered_exchanges": sorted(covered),
+        "missing_coverage_exchanges": missing_coverage,
+        "coverage_complete": not missing_coverage,
+    }
+
     by_exchange: dict[str, int] = {}
     for ex, _ in cur_details:
         ex_key = _norm_exchange(ex)
@@ -1370,7 +1385,9 @@ def _summarize_official_lists(
     comparable = covered & prev_covered
     cur_pairs = {(_norm_exchange(ex), str(tk)) for ex, tk in cur_details}
     prev_pairs = {(_norm_exchange(ex), str(tk)) for ex, tk in prev_details}
-    unconfirmed = sorted(({_norm_exchange(x) for x in required_exchanges} | covered | prev_covered) - comparable)
+    unconfirmed = sorted(
+        ({_norm_exchange(x) for x in required_exchanges} | covered | prev_covered | present_cur | present_prev) - comparable
+    )
     cur_cmp = {p for p in cur_pairs if p[0] in comparable}
     prev_cmp = {p for p in prev_pairs if p[0] in comparable}
     newly_added = sorted({tk for _, tk in cur_cmp - prev_cmp})[:max_items]

@@ -2459,6 +2459,44 @@ def test_an_unsourced_record_today_leaves_the_exchange_total_undetermined() -> N
     assert "của Sở hiện có" not in overview and "tổng chưa xác định): HOSE: 2" in overview
 
 
+def _both_exchanges_covered() -> pd.DataFrame:
+    lists = _sample_official_lists()
+    hnx_full = lists.iloc[[1]].copy()
+    hnx_full["list_type"] = "full_list"
+    hnx_full["announce_date"] = hnx_full["effective_date"] = "2026-10-08"
+    return pd.concat([lists, hnx_full], ignore_index=True)
+
+
+def test_an_unverified_extra_venue_keeps_the_total_undetermined() -> None:
+    """dot PR #9 round 2 HIGH: an unsourced UPCOM record must not slip into a "complete" total."""
+    lists = _both_exchanges_covered()
+    upcom = lists.iloc[[0]].copy()
+    upcom["exchange"], upcom["ticker"], upcom["list_type"], upcom["source_url"] = "UPCOM", "UPC1", "addition", ""
+    upcom["announce_date"] = upcom["effective_date"] = "2026-12-10"
+    ctx = build_memo_context(date(2026, 12, 11), proposals=[], decisions=[], call_rows=[],
+                             official_lists=pd.concat([lists, upcom], ignore_index=True),
+                             retriever=_offline_retriever())
+    off = ctx.prompt_facts["official_ineligible"]
+    assert "UPCOM" in off["missing_coverage_exchanges"] and off["data_status"] == "partial"
+    assert off["delta_official_ineligible_count"] is None
+    overview = next(s.body for s in generate_daily_memo(ctx, use_llm=False).sections if s.id == "market_overview")
+    assert "của Sở hiện có" not in overview
+
+
+def test_an_exchange_alias_is_checked_like_its_venue() -> None:
+    """dot PR #9 round 2 HIGH: an unsourced HSX addition before the newer HOSE full list is superseded by
+    it, exactly like a HOSE record, so it never counts in the verified HOSE total."""
+    lists = _both_exchanges_covered()
+    hsx = lists.iloc[[0]].copy()
+    hsx["exchange"], hsx["ticker"], hsx["list_type"], hsx["source_url"] = "HSX", "ALIAS1", "addition", ""
+    hsx["announce_date"] = hsx["effective_date"] = "2026-10-01"
+    ctx = build_memo_context(date(2026, 12, 11), proposals=[], decisions=[], call_rows=[],
+                             official_lists=pd.concat([lists, hsx], ignore_index=True),
+                             retriever=_offline_retriever())
+    off = ctx.prompt_facts["official_ineligible"]
+    assert off["by_exchange"] == {"HNX": 1, "HOSE": 1} and off["missing_coverage_exchanges"] == []
+
+
 def test_a_new_sourced_full_list_verifies_the_tickers_it_leaves_out() -> None:
     lists = _sample_official_lists()
     new_full = lists.iloc[[0]].copy()
