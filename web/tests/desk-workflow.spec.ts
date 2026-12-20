@@ -2274,6 +2274,35 @@ test('memo_reopened_after_submit_and_reject_starts_from_the_current_revision', a
   expect(seed.sections.find((x: Record<string, any>) => x.id === 'disclosures_and_watch').body).toBe('- Bản của người khác.');
 });
 
+test('memo_rejected_again_without_seeing_submitted_ends_the_old_session', async ({ page }) => {
+  // dot round 8 HIGH: between two loads another maker edits, submits and the checker rejects; the
+  // panel only ever sees "rejected". The old session (old text, old revision) must not continue.
+  const state = createInitialState();
+  const seed = state.memos[0];
+  seed.status = 'rejected';
+  seed.checker_reason = 'lần 1';
+  seed.reviewed_at = '2026-12-11T10:00:00Z';
+  await installDeskMocks(page, state);
+  await page.goto('/');
+  await page.locator('.sidebar button[title="Risk Memo [MEMO]"]').click();
+  const memoPanel = page.locator('[data-panel-id="memo"]');
+  await page.getByRole('button', { name: /Sign In as Maker/i }).click();
+  await expect(memoPanel.getByTestId('memo-status')).toHaveText('rejected');
+  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/).fill('- Bản vòng trước chưa lưu.');
+  seed.sections = seed.sections.map((x: Record<string, any>) =>
+    x.id === 'disclosures_and_watch' ? { ...x, body: '- Bản của người khác.' } : x);
+  seed.revision += 1;
+  seed.checker_reason = 'lần 2';
+  seed.reviewed_at = '2026-12-11T11:00:00Z';
+  await memoPanel.getByRole('button', { name: /^Refresh$/ }).click();
+  await expect(memoPanel.getByTestId('memo-status')).toHaveText('rejected');
+  // The unsaved text of the previous round is only a read-only copy; a new session starts from the current text.
+  await expect(memoPanel.getByTestId('memo-orphan-disclosures_and_watch')).toHaveValue('- Bản vòng trước chưa lưu.');
+  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await expect(memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/)).toHaveValue('- Bản của người khác.');
+});
+
 test('memo_kept_copy_is_independent_of_a_new_session_on_the_same_memo', async ({ page }) => {
   const state = createInitialState();
   await installDeskMocks(page, state);

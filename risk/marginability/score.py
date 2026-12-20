@@ -203,6 +203,28 @@ def _compute_occlusion_reasons(
     return reasons_out
 
 
+
+def _training_window_gap(bundle: Mapping[str, Any], as_of_d: date) -> str | None:
+    """Why a model may not score `as_of_d`, or None.
+
+    The model may only be used once everything it learned was known: its observation window must be
+    ordered (min <= max), every label it learned was announced after the last observation and by
+    as_of, i.e. trained_as_of_min <= trained_as_of_max < trained_max_next_announce_date <= as_of.
+    """
+    label_cutoff = _strict_iso_date(bundle.get("trained_max_next_announce_date"))
+    if label_cutoff is None:
+        return "label-cutoff-unknown"
+    if label_cutoff > as_of_d:
+        return f"label-cutoff-{label_cutoff.isoformat()}-after-as-of"
+    t_min = _strict_iso_date(bundle.get("trained_as_of_min"))
+    t_max = _strict_iso_date(bundle.get("trained_as_of_max"))
+    if t_min is None or t_max is None:
+        return "training-window-unknown"
+    if not (t_min <= t_max < label_cutoff):
+        return "training-window-inconsistent"
+    return None
+
+
 def score_today(
     as_of: date | datetime | pd.Timestamp | str,
     *,
@@ -230,12 +252,10 @@ def score_today(
     bundle = dict(model_bundle) if model_bundle is not None else load_model_bundle(model_path)
     # Point in time for every caller (dashboard, EOD proposals, replays): a model that learned from a
     # label announced after as_of (or whose label cutoff is unknown) never scores that session.
-    label_cutoff = _strict_iso_date(bundle.get("trained_max_next_announce_date"))
-    if label_cutoff is None or label_cutoff > as_of_d:
+    window_gap = _training_window_gap(bundle, as_of_d)
+    if window_gap is not None:
         withheld = pd.DataFrame(columns=SCORE_COLUMNS)
-        withheld.attrs["withheld_reason"] = (
-            "label-cutoff-unknown" if label_cutoff is None else f"label-cutoff-{label_cutoff.isoformat()}-after-as-of"
-        )
+        withheld.attrs["withheld_reason"] = window_gap
         return withheld
     model = bundle["model"]
     feature_names = list(bundle["feature_names"])
@@ -641,7 +661,8 @@ def build_marginability_bundle_payload(
     # Point-in-time: a model whose training labels were announced after as_of (or whose label
     # cutoff is unknown) must not score or describe that session; publish an explicit gap instead.
     label_cutoff = _strict_iso_date(bundle.get("trained_max_next_announce_date"))
-    if label_cutoff is None or label_cutoff > as_of_d:
+    window_gap = _training_window_gap(bundle, as_of_d)
+    if window_gap is not None:
         return {
             "as_of": as_of_d.isoformat(),
             "model_version": model_version,
@@ -652,6 +673,8 @@ def build_marginability_bundle_payload(
                 "model label cutoff unknown"
                 if label_cutoff is None
                 else f"model trained on labels announced up to {label_cutoff.isoformat()}, after as_of"
+                if label_cutoff > as_of_d
+                else f"model training window invalid ({window_gap})"
             ),
         }
     if eval_payload is None:

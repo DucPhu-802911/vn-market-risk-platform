@@ -612,6 +612,8 @@ def test_score_today_percentile_features_identical_to_training_same_as_of(tmp_pa
         "model": _RecordingModel(),
         "model_version": cfg["model_version"],
         "trained_max_next_announce_date": "2024-10-01",  # labels known before as_of
+        "trained_as_of_min": "2023-01-03",
+        "trained_as_of_max": "2024-06-28",
         "feature_names": feature_names,
         "feature_medians": {c: 0.0 for c in feature_names},
     }
@@ -696,3 +698,21 @@ def test_score_today_withholds_scores_from_a_model_that_learned_later_labels(tmp
     unknown = score_today(cutoff, model_bundle={**bundle, "trained_max_next_announce_date": None},
                           ohlcv=pd.DataFrame(), lists=pd.DataFrame(), universe_history=pd.DataFrame())
     assert unknown.empty and unknown.attrs["withheld_reason"] == "label-cutoff-unknown"
+
+
+@pytest.mark.parametrize("override, reason", [
+    # observations after the label cutoff (and after as_of) with an early, valid-looking cutoff
+    ({"trained_as_of_max": "2099-01-02"}, "training-window-inconsistent"),
+    ({"trained_as_of_min": "2099-01-02"}, "training-window-inconsistent"),
+    ({"trained_as_of_max": None}, "training-window-unknown"),
+    ({"trained_as_of_min": "garbage"}, "training-window-unknown"),
+])
+def test_score_today_withholds_scores_when_the_training_window_is_inconsistent(tmp_path: Path, override, reason) -> None:
+    """dot round 8 HIGH: a label cutoff before as_of is not enough if the model observed later sessions."""
+    bundle = _train_tiny_bundle(tmp_path)
+    as_of = date.fromisoformat(bundle["trained_max_next_announce_date"])
+    out = score_today(as_of, model_bundle={**bundle, **override}, ohlcv=pd.DataFrame(),
+                      lists=pd.DataFrame(), universe_history=pd.DataFrame())
+    assert out.empty and out.attrs["withheld_reason"] == reason
+    payload = build_marginability_bundle_payload(as_of=as_of, model_bundle={**bundle, **override}, eval_payload={})
+    assert payload["scores_top"] == [] and reason in payload["unavailable_reason"]

@@ -108,7 +108,10 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
   // The revision the maker started editing from: a save on a newer revision must not overwrite
   // sections someone else changed meanwhile.
   // Kept per memo (with its buffer) so switching sessions and coming back still detects conflicts.
-  const [editBases, setEditBases] = useState<Record<string, { revision: number; bodies: Record<string, string> }>>({});
+  // ``reviewedAt`` is the checker review the session started after: a later review ends the session.
+  const [editBases, setEditBases] = useState<
+    Record<string, { revision: number; reviewedAt: string | null; bodies: Record<string, string> }>
+  >({});
   const editBase = memo && editBases[memo.id] ? { memoId: memo.id, ...editBases[memo.id] } : null;
   const editBasesRef = useRef(editBases);
   editBasesRef.current = editBases;
@@ -118,12 +121,15 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
 
   /** End the edit sessions of memos that are no longer editable drafts. ``rows`` are the memos just
    *  loaded; with ``complete`` a session whose memo is missing from them ended too (replaced). */
-  const endStaleSessions = (rows: Array<Pick<MemoRow, 'id' | 'status'>>, complete: boolean) => {
+  const endStaleSessions = (rows: Array<Pick<MemoRow, 'id' | 'status' | 'reviewed_at'>>, complete: boolean) => {
     const bases = editBasesRef.current;
     const ended = Object.keys(bases).filter((id) => {
       const row = rows.find((m) => m.id === id);
       if (!row) return complete;
-      return row.status !== 'draft' && row.status !== 'rejected';
+      if (row.status !== 'draft' && row.status !== 'rejected') return true;
+      // A checker reviewed the memo after the session started (it was submitted and rejected between
+      // two loads, even if "submitted" was never seen here): that review round is over.
+      return !!row.reviewed_at && row.reviewed_at !== bases[id].reviewedAt;
     });
     if (!ended.length) return;
     const buffer = editBufferRef.current;
@@ -361,7 +367,14 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
     setEditBases((prev) =>
       prev[memo.id]
         ? prev
-        : { ...prev, [memo.id]: { revision: memo.revision, bodies: Object.fromEntries(memo.sections.map((s) => [s.id, s.body])) } }
+        : {
+            ...prev,
+            [memo.id]: {
+              revision: memo.revision,
+              reviewedAt: memo.reviewed_at ?? null,
+              bodies: Object.fromEntries(memo.sections.map((s) => [s.id, s.body])),
+            },
+          }
     );
     setConflictSections([]);
     setEditingId(memo.id);
@@ -403,7 +416,11 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
     });
     setEditBases((prev) => ({
       ...prev,
-      [memo.id]: { revision: memo.revision, bodies: Object.fromEntries(memo.sections.map((s) => [s.id, s.body])) },
+      [memo.id]: {
+        revision: memo.revision,
+        reviewedAt: memo.reviewed_at ?? null,
+        bodies: Object.fromEntries(memo.sections.map((s) => [s.id, s.body])),
+      },
     }));
     setConflictSections([]);
     setConflictBanner(null);
