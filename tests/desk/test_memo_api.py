@@ -423,7 +423,7 @@ def test_edit_cannot_swap_figures_between_measures(memo_env) -> None:
 
     # Figure statements are kept verbatim; commentary without figures is free.
     calls["body"] = calls["body"].replace("0 tài khoản gọi ký quỹ, 1 tài khoản giải chấp", original)
-    calls["body"] += "\n- Bàn rủi ro đề nghị theo dõi sát tài khoản này trong phiên tới."
+    calls["body"] += "\n- Ghi chú: Bàn rủi ro đề nghị theo dõi sát khách hàng trong phiên tới."
     ok = client.post(f"{base}/edit", json={"sections": sections, "expected_revision": 1}, headers=_h("maker-token"))
     assert ok.status_code == 200, ok.text
 
@@ -707,7 +707,7 @@ def test_bindings_come_from_the_generated_revision_not_the_last_edit(memo_env) -
     sections = _sections(memo)
     calls = next(s for s in sections if s["id"] == "early_warning_calls")
     original_calls = calls["body"]
-    calls["body"] = "- Tổng hợp cảnh báo sớm: xem chi tiết danh sách tài khoản."  # drops every figure
+    calls["body"] = "- Ghi chú: xem chi tiết trong bảng của bàn rủi ro."  # drops every figure
     r1 = _edit(client, repo, memo["id"], sections, 1)
     assert r1.status_code == 200, r1.text
     calls["body"] = original_calls  # restore the true figures in a later edit
@@ -838,6 +838,14 @@ def test_edit_amount_after_a_parenthetical_keeps_its_unit(memo_env) -> None:
     lambda b: b + "\n- Tổng thiếu hụt ký quỹ là hai tỷ đồng.",
     lambda b: b + "\n- Không còn tài khoản nào thuộc diện gọi ký quỹ.",
     lambda b: "- Riêng sàn Hà Nội\n" + "\n".join("  " + ln for ln in b.splitlines()),
+    # Round 9: claims without digits, a leading scoping sentence, notes before generated items,
+    # unlabelled commentary
+    lambda b: b + "\n- Ghi chú: Các tài khoản đều thuộc diện giải chấp.",
+    lambda b: b + "\n- Ghi chú: Tổng thiếu hụt ký quỹ bằng không.",
+    lambda b: b.replace("- Tổng hợp danh mục", "- Chỉ xét nhóm khách hàng tổ chức. Tổng hợp danh mục"),
+    lambda b: "- Ghi chú: Chỉ xét nhóm khách hàng tổ chức.\n" + b,
+    lambda b: "- Ghi chú: Bàn rủi ro sẽ liên hệ khách hàng.\n" + b,  # a note never precedes generated items
+    lambda b: b + "\n- Cần liên hệ khách hàng trong phiên tới.",  # commentary must be a labelled note
 ])
 def test_edit_cannot_rewrite_or_add_figure_statements(memo_env, mutate) -> None:
     client, repo = memo_env
@@ -857,9 +865,8 @@ def test_edit_may_remove_reorder_and_annotate_figure_statements(memo_env) -> Non
     sections = _sections(memo)
     calls = _calls_section(sections)
     lines = calls["body"].splitlines()
-    calls["body"] = "\n".join([*reversed(lines), "- Bàn rủi ro sẽ liên hệ khách hàng trong phiên tới.",
-                               "- Cần liên hệ nhà đầu tư thuộc diện gọi ký quỹ.",
-                               "- Cần liên hệ các khách hàng trong phiên tới."])
+    calls["body"] = "\n".join([*reversed(lines), "- Ghi chú: Bàn rủi ro sẽ liên hệ khách hàng trong phiên tới.",
+                               "- Ghi chú của bàn rủi ro: cần liên hệ các khách hàng và nhà đầu tư liên quan."])
     sections[0]["body"] = sections[0]["body"].splitlines()[0]  # drop the other overview statements
     r = _edit(client, repo, memo["id"], sections, 1)
     assert r.status_code == 200, r.text

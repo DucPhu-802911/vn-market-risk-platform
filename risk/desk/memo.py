@@ -2196,65 +2196,72 @@ def _figure_key(unit: str) -> str:
     return " ".join(_BULLET_RE.sub("", text.strip()).split())
 
 
-def _figure_units(body: str) -> list[str]:
-    """Claim units of a section, keeping the Markdown structure that scopes them.
-
-    A line that does not start a new bullet continues the previous item of the same paragraph; a
-    nested (indented) item's units carry their parent items as a "parent › child" prefix, so a
-    verbatim statement placed under a new parent never equals the baseline's top-level statement.
-    """
-    items: list[tuple[int, str]] = []  # (indent, text)
+def _memo_items(body: str) -> list[tuple[str, bool]]:
+    """Markdown items of a section as (key, nested): a line that does not start a new bullet
+    continues the previous item of its paragraph; a nested (indented) item's key carries its parent
+    items ("parent › child"), so a statement placed under a new parent never equals a baseline item."""
+    raw_items: list[tuple[int, str]] = []
     current: tuple[int, str] | None = None
     for raw_line in _nfc(body).splitlines():
         line = raw_line.strip()
         if not line:
             if current is not None:
-                items.append(current)
+                raw_items.append(current)
             current = None
             continue
         indent = len(raw_line.expandtabs(4)) - len(raw_line.expandtabs(4).lstrip())
         if current is None or _BULLET_RE.match(line):
             if current is not None:
-                items.append(current)
+                raw_items.append(current)
             current = (indent, line)
         else:
             current = (current[0], f"{current[1]} {line}")
     if current is not None:
-        items.append(current)
-    units: list[str] = []
+        raw_items.append(current)
+    out: list[tuple[str, bool]] = []
     parents: list[tuple[int, str]] = []
-    for indent, text in items:
+    for indent, text in raw_items:
         while parents and parents[-1][0] >= indent:
             parents.pop()
-        prefix = " › ".join(_figure_key(p) for _, p in parents)
-        units.extend(f"{prefix} › {u}" if prefix else u for u in _split_claim_units(text))
+        key = " › ".join([*(_figure_key(p) for _, p in parents), _figure_key(text)])
+        out.append((key, bool(parents)))
         parents.append((indent, text))
-    return units
+    return out
 
 
-def _states_figure(key: str) -> bool:
-    if _FIGURE_RE.search(key) or _WORD_FIGURE_RE.search(key) or _SCOPE_QUALIFIER_RE.search(key):
-        return True
-    if " › " in key:
-        return True  # a nested item is scoped by its parent: never free commentary
-    if not _ANY_BOUND_KW_RE.search(key):
-        return False
-    # A measure named with a quantity word anywhere in the unit ("thiếu hụt ... là hai tỷ đồng").
-    masked = _NON_QUANTITY_PHRASE_RE.sub(lambda m: " " * len(m.group(0)), key)
-    masked = _ANY_BOUND_KW_RE.sub(lambda m: " " * len(m.group(0)), masked)
-    return bool(_MEASURE_QUANTITY_RE.search(masked))
+# A maker's own words go in labelled notes after the generated items, and say nothing about figures.
+_NOTE_PREFIX_RE = re.compile(r"^ghi\s*chú(?:\s+của\s+bàn\s+rủi\s+ro)?\s*:\s*\S", re.IGNORECASE | re.UNICODE)
+_NOTE_FORBIDDEN_RE = re.compile(
+    r"(?<!\w)(?:tổng|đều|bằng|toàn\s+bộ|tất\s+cả|không\s+còn|vượt\s+ngưỡng|định\s+giá|đề\s+xuất|danh\s+sách|"
+    r"số\s+lượng|số\s+tiền|giá\s+trị|tỷ|tỉ|triệu|nghìn|ngàn|vnd|vnđ|usd|phần\s+trăm|tăng|giảm|ít\s+nhất|nhiều\s+nhất|"
+    r"duy\s+nhất|chỉ\s+(?:có|còn|xét|gồm|tính)|nhóm|loại\s+trừ|ngoại\s+trừ|trừ\s+(?:các|những))(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def _note_is_figure_free(key: str) -> bool:
+    body = _NOTE_PREFIX_RE.sub("", key, count=1)
+    masked = _NON_QUANTITY_PHRASE_RE.sub(lambda m: " " * len(m.group(0)), body)
+    return not (
+        _FIGURE_RE.search(body)
+        or _ANY_BOUND_KW_RE.search(body)
+        or _WORD_FIGURE_RE.search(masked)
+        or _MEASURE_QUANTITY_RE.search(masked)
+        or _SCOPE_QUALIFIER_RE.search(body)
+        or _NOTE_FORBIDDEN_RE.search(masked)
+    )
 
 
 def figure_statement_changes(
     sections: Sequence[MemoSection | Mapping[str, Any]],
     baseline_sections: Sequence[MemoSection | Mapping[str, Any]],
 ) -> list[str]:
-    """Edited claim units that state (or scope) a figure but are not verbatim units of the baseline section.
+    """Items of a maker edit that are neither generated items kept verbatim nor allowed notes.
 
-    Human edits may remove or reorder the generated memo's figure statements and add prose without
-    figures; any unit carrying a digit (outside ``[n]`` markers), a count written in words, or an
-    exchange/colon qualifier must equal a unit the guarded baseline made in the same section.
-    Returns "section#unit" labels, never the text itself.
+    The generated memo's items may be removed or reordered, never rewritten, split or nested under
+    new parents. The maker's own words must be top-level notes ("Ghi chú: ...") placed after every
+    generated item of the section, and a note states nothing about figures: no digits, measures,
+    quantities (in words too), totals, scopes or groups. Returns "section#item" labels only.
     """
     def _get(sec: Any, key: str) -> Any:
         return sec.get(key) if isinstance(sec, Mapping) else getattr(sec, key, None)
@@ -2262,14 +2269,18 @@ def figure_statement_changes(
     allowed: dict[str, set[str]] = {}
     for sec in baseline_sections:
         sid = str(_get(sec, "id") or "")
-        allowed.setdefault(sid, set()).update(_figure_key(u) for u in _figure_units(str(_get(sec, "body") or "")))
+        allowed.setdefault(sid, set()).update(k for k, _ in _memo_items(str(_get(sec, "body") or "")))
     changed: list[str] = []
     for sec in sections:
         sid = str(_get(sec, "id") or "")
-        for idx, unit in enumerate(_figure_units(str(_get(sec, "body") or "")), start=1):
-            key = _figure_key(unit)
-            if _states_figure(key) and key not in allowed.get(sid, set()):
-                changed.append(f"{sid}#{idx}")
+        seen_note = False
+        for idx, (key, nested) in enumerate(_memo_items(str(_get(sec, "body") or "")), start=1):
+            if not seen_note and key in allowed.get(sid, set()):
+                continue
+            if not nested and _NOTE_PREFIX_RE.match(key) and _note_is_figure_free(key):
+                seen_note = True
+                continue
+            changed.append(f"{sid}#{idx}")
     return changed
 
 
@@ -2640,7 +2651,24 @@ def build_deterministic_memo(ctx: MemoContext) -> MemoGenerationResult:
             "- Thiếu dữ liệu danh sách đầy đủ của Sở (chưa có danh sách gốc có nguồn) cho sàn: "
             f"{', '.join(official['missing_coverage_exchanges'])}; số mã hạn chế của các sàn này chưa xác định."
         )
-    if official.get("available", True) and (official.get("official_ineligible_count") or 0) > 0:
+    missing_ex = set(official.get("missing_coverage_exchanges") or [])
+    if official.get("available", True) and missing_ex and (official.get("official_ineligible_count") or 0) > 0:
+        # Partial coverage: never state a complete total. Exchanges with a sourced full list give their
+        # verified count; the others only what supplementary announcements showed (total unknown).
+        covered = [f"{ex}: {cnt}" for ex, cnt in official["by_exchange"].items() if ex not in missing_ex]
+        observed = [f"{ex}: {cnt}" for ex, cnt in official["by_exchange"].items() if ex in missing_ex]
+        if covered:
+            label = (
+                "không đủ điều kiện giao dịch ký quỹ theo danh sách gốc của Sở" if elig_ref is not None
+                else "trong danh sách hạn chế giao dịch ký quỹ công bố bởi Sở"
+            )
+            s1_lines.append(f"- Số mã {label}, theo sàn có danh sách gốc: {', '.join(covered)}{elig_tag}.")
+        if observed:
+            s1_lines.append(
+                "- Sàn thiếu danh sách gốc, số mã mới ghi nhận từ thông báo bổ sung (tổng chưa xác định): "
+                f"{', '.join(observed)}."
+            )
+    elif official.get("available", True) and (official.get("official_ineligible_count") or 0) > 0:
         ex_parts = [f"{ex}: {cnt}" for ex, cnt in official["by_exchange"].items()]
         ex_note = f" ({', '.join(ex_parts)})" if ex_parts else ""
         if elig_ref is not None:

@@ -2367,3 +2367,22 @@ def test_previous_session_dates_must_precede_as_of(field: str, offset_days: int)
             retriever=_offline_retriever(),
             **kwargs,
         )
+
+
+def test_partial_official_coverage_never_states_a_complete_total() -> None:
+    """Round 9 HIGH: HNX has only a supplementary announcement, so no full total may be published."""
+    ctx = build_memo_context(
+        date(2026, 12, 11),
+        proposals=_sample_proposals(),
+        decisions=_sample_decisions(),
+        call_rows=_sample_call_rows(3),
+        disclosures=_sample_disclosures(),
+        official_lists=_sample_official_lists(),
+        retriever=_offline_retriever(),
+    )
+    draft = generate_daily_memo(ctx, use_llm=False)
+    assert isinstance(draft, MemoDraft) and draft.guard_meta.guard_passed
+    overview = next(s.body for s in draft.sections if s.id == "market_overview")
+    assert "hiện có 2 mã" not in overview and "(HNX: 1, HOSE: 1)" not in overview
+    assert "theo sàn có danh sách gốc: HOSE: 1" in overview
+    assert "tổng chưa xác định): HNX: 1" in overview
