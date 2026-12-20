@@ -11,7 +11,7 @@ Every figure below is copied from a reproducible artifact named in each section'
 | `docs/validation_report.md` §6, `data/marginability_eval.json` | Marginability forecast: walk-forward metrics, baselines, selected production model |
 | `data/full_market_audit.json`, `data/margin_ineligible_lists.csv`, `data/disclosures_audit.json` | Full-market coverage, official list and disclosure counts |
 | `docs/rag_eval_report.md` | Retrieval evaluation (35 questions) and daily risk memo evaluation (6 days, offline) |
-| `.\.venv\Scripts\pytest.exe --collect-only -q`, `npx playwright test --list` | Automated test count: **803** Python tests (368 of them desk tests; the PostgreSQL ones need `DESK_TEST_DATABASE_URL`) and **24** Playwright browser tests |
+| `.\.venv\Scripts\pytest.exe --collect-only -q`, `npx playwright test --list` | Automated test count: **811** Python tests (375 of them desk tests; the PostgreSQL ones need `DESK_TEST_DATABASE_URL`) and **25** Playwright browser tests |
 
 > **Honesty guardrails for interviews**
 > - The 6-factor scorecard did **not** beat the volatility-only baseline on the walk-forward test (lift **2.11x** vs **2.33x**). Both beat random selection (**1.00x**). Present this as a measured finding, not as a win.
@@ -34,7 +34,7 @@ Every figure below is copied from a reproducible artifact named in each section'
   - A ticker is spliced only when raw closes agree on the overlap (±0.5%).
   - A dividend, bonus issue or split that re-bases the source history is detected as one constant adjustment factor; the stored `adj_close` is then rescaled so returns stay exact.
   - Inconsistent tickers are not advanced that day; nothing is fabricated.
-  - The pytest suite (**803** Python tests across the repo, including **368** desk tests) covers the pipeline, splice rules, look-ahead, RAG/agents and Gold-vs-web parity.
+  - The pytest suite (**811** Python tests across the repo, including **375** desk tests) covers the pipeline, splice rules, look-ahead, RAG/agents and Gold-vs-web parity.
 - Built Silver-layer data-quality checks (OHLC envelope, non-positive prices, exchange price-band audit).
   - **127** CafeF rows failed (**126** repaired from VNDirect).
   - **418** sessions beyond the stock's exchange band were classified: **271** corporate-action ex-dates (judged on the adjusted move), **142** HNX/UPCoM→HOSE venue transfers and **5** unadjusted outliers. A raw move alone is never counted as a floor-limit close.
@@ -53,7 +53,7 @@ Every figure below is copied from a reproducible artifact named in each section'
   - Một mã chỉ được nối khi giá đóng cửa thô khớp nhau trên vùng chồng lấn (±0,5%).
   - Cổ tức, thưởng cổ phiếu hay chia tách làm nguồn điều chỉnh lại lịch sử sẽ được nhận diện qua một hệ số điều chỉnh cố định; khi đó `adj_close` đã lưu được quy đổi lại để lợi suất vẫn chính xác.
   - Mã không nhất quán thì không được cập nhật trong ngày; không có dữ liệu nào bị bịa ra.
-  - Bộ kiểm thử pytest (**803** test Python toàn repo, gồm **368** test cho bàn rủi ro) bao phủ pipeline, quy tắc nối dữ liệu, look-ahead, RAG/agent và việc Gold khớp với dữ liệu web.
+  - Bộ kiểm thử pytest (**811** test Python toàn repo, gồm **375** test cho bàn rủi ro) bao phủ pipeline, quy tắc nối dữ liệu, look-ahead, RAG/agent và việc Gold khớp với dữ liệu web.
 - Xây dựng các kiểm tra chất lượng dữ liệu ở lớp Silver (biên OHLC, giá không dương, kiểm toán biên độ giá theo sàn).
   - **127** dòng CafeF bị lỗi (**126** dòng được sửa từ VNDirect).
   - **418** phiên vượt biên độ sàn được phân loại: **271** ngày giao dịch không hưởng quyền (xét theo biến động giá điều chỉnh), **142** phiên trước khi chuyển sàn từ HNX/UPCoM sang HOSE và **5** điểm bất thường chưa được điều chỉnh. Riêng biến động giá thô không bao giờ bị tính là phiên giảm sàn.
@@ -230,7 +230,7 @@ Sources: `supabase/migrations/2026121*.sql` and `2026122*.sql`, `api/desk_routes
   - Every transition writes to an append-only audit log.
   - Approved policy changes export as CSV + JSON with a SHA-256 checksum.
 - Made the public demo safe: visitors act inside a sandbox workspace rebuilt nightly from the system's state, with per-user rate limits enforced in Postgres. The system workspace is never writable from the browser.
-- Applied and verified the migrations on the live Supabase project, and tested the SQL on PostgreSQL 16 in CI. The suite has **803** Python tests (368 for the desk) and **24** Playwright tests.
+- Applied and verified the migrations on the live Supabase project, and tested the SQL on PostgreSQL 16 in CI. The suite has **811** Python tests (375 for the desk) and **25** Playwright tests.
 
 ### Tiếng Việt
 - Xây dựng **bàn rủi ro danh mục ký quỹ** hằng ngày trên Supabase Postgres và FastAPI.
@@ -243,4 +243,4 @@ Sources: `supabase/migrations/2026121*.sql` and `2026122*.sql`, `api/desk_routes
   - Mọi chuyển trạng thái được ghi vào nhật ký kiểm toán chỉ-thêm.
   - Thay đổi chính sách đã duyệt được xuất ra CSV + JSON kèm checksum SHA-256.
 - Bảo đảm bản demo công khai an toàn: khách thao tác trong một workspace sandbox được dựng lại mỗi đêm từ trạng thái hệ thống, có giới hạn tần suất theo người dùng ngay trong Postgres. Workspace hệ thống không bao giờ ghi được từ trình duyệt.
-- Áp dụng và kiểm tra các migration trên project Supabase thật; SQL được kiểm thử trên PostgreSQL 16 trong CI. Bộ kiểm thử gồm **803** test Python (368 test cho bàn rủi ro) và **24** test Playwright.
+- Áp dụng và kiểm tra các migration trên project Supabase thật; SQL được kiểm thử trên PostgreSQL 16 trong CI. Bộ kiểm thử gồm **811** test Python (375 test cho bàn rủi ro) và **25** test Playwright.

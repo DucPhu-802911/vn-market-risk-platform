@@ -8,7 +8,7 @@
 
 [![Live App on Render](https://img.shields.io/badge/Live_App-Render-46E3B7?style=for-the-badge&logo=render&logoColor=white)](https://vn-market-risk-workspace.onrender.com/)
 [![Brief Archive on GitHub Pages](https://img.shields.io/badge/Brief_Archive-GitHub_Pages-222222?style=for-the-badge&logo=githubpages&logoColor=white)](https://ducphu-802911.github.io/vn-market-risk-platform/)
-[![Tests](https://img.shields.io/badge/tests-803_pytest_%2B_24_playwright-0d9452?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Tests](https://img.shields.io/badge/tests-811_pytest_%2B_25_playwright-0d9452?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
 [![Cost](https://img.shields.io/badge/cost-%240%2Fmonth-0d9452?style=for-the-badge)](render.yaml)
 
 ![React](https://img.shields.io/badge/React-TypeScript-3178C6?logo=typescript&logoColor=white)
@@ -217,8 +217,8 @@ The marginability model forecasts `newly_added_next` — which currently-margina
 
 ### 5. Verification, Tests & CI Process
 
-- **Python tests (`pytest --collect-only -q`):** **803** tests collected (**368** under `tests/desk/`); Postgres-backed desk persistence tests require `DESK_TEST_DATABASE_URL` and skip cleanly when unset.
-- **Web tests (`web/tests/`):** **24** Playwright E2E tests in `web/tests/desk-workflow.spec.ts` (`npx playwright test --list`) and **28** Node unit/client tests (`web/tests/desk-client.test.cjs`, `web/tests/web_utils.test.mjs`).
+- **Python tests (`pytest --collect-only -q`):** **811** tests collected (**375** under `tests/desk/`); Postgres-backed desk persistence tests require `DESK_TEST_DATABASE_URL` and skip cleanly when unset.
+- **Web tests (`web/tests/`):** **25** Playwright E2E tests in `web/tests/desk-workflow.spec.ts` (`npx playwright test --list`) and **28** Node unit/client tests (`web/tests/desk-client.test.cjs`, `web/tests/web_utils.test.mjs`).
 - **CI & review (`.github/workflows/ci.yml`):** pull requests into `main` run 4 CI jobs (`secret-scan`, `test-python`, `test-desk-postgres`, `build-web`); the Phase 1–4 pull requests were also reviewed by a second model family (Gemini and ChatGPT) before merge.
 
 ---
@@ -349,10 +349,10 @@ For the initial seven-year backfill (about 20 minutes), run `ingestion/crawl_exp
 
 ### 3. Run the test suite
 ```powershell
-# Python suite: 803 collected tests (368 under tests/desk/; Postgres tests require DESK_TEST_DATABASE_URL)
+# Python suite: 811 collected tests (375 under tests/desk/; Postgres tests require DESK_TEST_DATABASE_URL)
 .\.venv\Scripts\pytest.exe -v
 
-# Web suite: 28 Node tests (web_utils + desk-client) and 24 Playwright E2E tests (web/tests/desk-workflow.spec.ts)
+# Web suite: 28 Node tests (web_utils + desk-client) and 25 Playwright E2E tests (web/tests/desk-workflow.spec.ts)
 Set-Location web; npm ci; npx playwright install chromium; node --test tests/web_utils.test.mjs; npm run test:desk; Set-Location ..
 ```
 
