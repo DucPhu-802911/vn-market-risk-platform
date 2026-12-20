@@ -124,6 +124,8 @@ def select_matured_training_rows(
     Enforces BOTH:
       1. `as_of < cutoff_date` (decision strictly precedes fold cutoff)
       2. `next_list_announce_date <= cutoff_date` (outcome list already announced at or before cutoff)
+      3. `as_of < next_list_announce_date` (the label is announced after the observation, row by row:
+         a mis-dated row must not hide behind valid dataset-wide min/max metadata)
     """
     if df is None or df.empty:
         return df.iloc[0:0].copy() if df is not None else pd.DataFrame()
@@ -135,7 +137,7 @@ def select_matured_training_rows(
     as_of_s = df["as_of"].map(_to_date)
     next_s = df["next_list_announce_date"].map(_to_date)
 
-    mask = as_of_s.notna() & next_s.notna() & (as_of_s < cutoff) & (next_s <= cutoff)
+    mask = as_of_s.notna() & next_s.notna() & (as_of_s < cutoff) & (next_s <= cutoff) & (as_of_s < next_s)
     if exchange is not None:
         ex_u = str(exchange).strip().upper()
         mask &= df["exchange"].astype(str).str.strip().str.upper() == ex_u

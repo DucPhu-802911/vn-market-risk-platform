@@ -263,6 +263,15 @@ def test_label_maturity_excludes_rows_whose_next_list_is_after_cutoff() -> None:
     matured_hose_only_early = select_matured_training_rows(panel, cutoff_date=date(2022, 4, 4), exchange="HOSE")
     assert matured_hose_only_early.empty
 
+    # dot post-merge HIGH: a row whose label date is on or before its own observation date is never learned,
+    # even when other rows keep the dataset-wide training window valid.
+    misdated = pd.concat([panel, pd.DataFrame([
+        {"as_of": date(2022, 3, 1), "exchange": "HOSE", "ticker": "BAD_EQ", "next_list_announce_date": date(2022, 3, 1)},
+        {"as_of": date(2022, 3, 2), "exchange": "HOSE", "ticker": "BAD_REV", "next_list_announce_date": date(2022, 2, 1)},
+    ])], ignore_index=True)
+    picked = set(select_matured_training_rows(misdated, cutoff_date=date(2022, 4, 5))["ticker"])
+    assert picked == {"H01", "S01"}
+
     # End-to-end walk-forward non-interference test:
     # Build 6 chronological dates where HOSE 2022-01-05 overlaps HNX 2022-01-08 (HOSE's next list is 2022-04-05 > 2022-01-08).
     schedule = [

@@ -2407,6 +2407,38 @@ def test_first_session_with_a_full_list_reports_no_verified_changes() -> None:
     assert "phiên này hoặc phiên trước" in body
 
 
+@pytest.mark.parametrize("list_type, ticker", [("addition", "NOSRC"), ("removal", "OLD1")])
+def test_list_changes_without_a_source_are_not_reported_as_verified(list_type: str, ticker: str) -> None:
+    """dot post-merge HIGH: an addition or removal without a source URL does not make a verified change."""
+    lists = _sample_official_lists()
+    rec = lists.iloc[[0]].copy()
+    rec["announce_date"] = rec["effective_date"] = "2026-12-11"
+    rec["ticker"] = ticker
+    rec["list_type"] = list_type
+    rec["source_url"] = ""
+    ctx = build_memo_context(date(2026, 12, 11), proposals=[], decisions=[], call_rows=[],
+                             official_lists=pd.concat([lists, rec], ignore_index=True),
+                             retriever=_offline_retriever())
+    off = ctx.prompt_facts["official_ineligible"]
+    assert off["newly_added_tickers"] == [] and off["newly_removed_tickers"] == []
+    assert "HOSE" in off["delta_unconfirmed_exchanges"] and off["delta_official_ineligible_count"] is None
+    body = "\n".join(s.body for s in generate_daily_memo(ctx, use_llm=False).sections)
+    assert "Mã mới bổ sung" not in body and "Mã mới đưa ra" not in body
+
+
+def test_a_new_sourced_full_list_verifies_the_tickers_it_leaves_out() -> None:
+    lists = _sample_official_lists()
+    new_full = lists.iloc[[0]].copy()
+    new_full["announce_date"] = new_full["effective_date"] = "2026-12-11"
+    new_full["ticker"] = "NEWF"
+    ctx = build_memo_context(date(2026, 12, 11), proposals=[], decisions=[], call_rows=[],
+                             official_lists=pd.concat([lists, new_full], ignore_index=True),
+                             retriever=_offline_retriever())
+    off = ctx.prompt_facts["official_ineligible"]
+    assert off["newly_added_tickers"] == ["NEWF"] and off["newly_removed_tickers"] == ["OLD1"]
+    assert off["delta_comparable_exchanges"] == ["HOSE"]
+
+
 def test_changes_are_reported_where_both_sessions_have_a_full_list() -> None:
     lists = _sample_official_lists()
     added = lists.iloc[[0]].copy()

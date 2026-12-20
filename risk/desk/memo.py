@@ -1331,16 +1331,41 @@ def _summarize_official_lists(
 
     # A change is only verified where both sessions have a sourced full list for that exchange: the
     # first session with a full list must not report its whole list as "newly added".
-    prev_covered = {
-        _norm_exchange(x)
-        for x in _official_list_coverage_at(official_lists, prev_day or _previous_weekday(as_of))
-    }
+    prev_d = prev_day or _previous_weekday(as_of)
+    prev_covered = {_norm_exchange(x) for x in _official_list_coverage_at(official_lists, prev_d)}
     comparable = covered & prev_covered
+    # Every record that changed a ticker's state between the two sessions must carry its source too
+    # (additions and removals are applied even without a URL): otherwise that exchange's changes are
+    # not verified and its delta is left undetermined.
+    cur_pairs = {(_norm_exchange(ex), str(tk)) for ex, tk in cur_details}
+    prev_pairs = {(_norm_exchange(ex), str(tk)) for ex, tk in prev_details}
+    _ann = pd.to_datetime(official_lists["announce_date"], errors="coerce").dt.date
+    _window = official_lists.loc[_ann.notna() & (_ann > prev_d) & (_ann <= as_of)]
+    _w_ex = _window["exchange"].map(_norm_exchange)
+    _w_tk = _window["ticker"].fillna("").astype(str).str.strip().str.upper()
+    _w_src = (
+        _window["source_url"].fillna("").astype(str).str.strip().ne("")
+        if "source_url" in _window.columns
+        else pd.Series(False, index=_window.index)
+    )
+    # A sourced full list announced in the window is itself the record for tickers it leaves out.
+    _w_full = _window["list_type"].astype(str).str.strip().str.lower().eq("full_list")
+    full_in_window = {
+        ex for ex in set(_w_ex.loc[_w_full]) if bool(_w_src.loc[_w_full & (_w_ex == ex)].all())
+    }
+    unverified_ex: set[str] = set()
+    for ex, tk in cur_pairs ^ prev_pairs:
+        if ex not in comparable:
+            continue
+        rec = _w_src.loc[(_w_ex == ex) & (_w_tk == tk.upper())]
+        if (rec.empty and ex not in full_in_window) or not bool(rec.all()):
+            unverified_ex.add(ex)
+    comparable -= unverified_ex
     unconfirmed = sorted(({_norm_exchange(x) for x in required_exchanges} | covered | prev_covered) - comparable)
-    cur_cmp = {tk for ex, tk in cur_details if _norm_exchange(ex) in comparable}
-    prev_cmp = {tk for ex, tk in prev_details if _norm_exchange(ex) in comparable}
-    newly_added = sorted(cur_cmp - prev_cmp)[:max_items]
-    newly_removed = sorted(prev_cmp - cur_cmp)[:max_items]
+    cur_cmp = {p for p in cur_pairs if p[0] in comparable}
+    prev_cmp = {p for p in prev_pairs if p[0] in comparable}
+    newly_added = sorted({tk for _, tk in cur_cmp - prev_cmp})[:max_items]
+    newly_removed = sorted({tk for _, tk in prev_cmp - cur_cmp})[:max_items]
     return {
         "available": True,
         "data_status": "available" if not missing_coverage else "partial",
