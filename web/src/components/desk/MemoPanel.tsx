@@ -85,7 +85,13 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
   const [isStaleOffline, setIsStaleOffline] = useState<boolean>(false);
   const [activeRef, setActiveRef] = useState<number | null>(null);
   // Unsaved edit text survives maximize/Escape (single GridPanel instance) and 409 reloads.
-  const [editing, setEditing] = useState<boolean>(false);
+  // The memo an edit session belongs to: editing never carries over to another memo.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editingIdRef = useRef<string | null>(null);
+  editingIdRef.current = editingId;
+  const editing = editingId !== null && memo !== null && memo.id === editingId;
+  // A draft replaced while it was being edited: its unsaved text stays viewable (read-only) to copy.
+  const [orphanId, setOrphanId] = useState<string | null>(null);
   const [editBuffer, setEditBuffer] = useState<Record<string, string>>({});
   const [editNote, setEditNote] = useState<string>('');
   const [rejectReason, setRejectReason] = useState<string>('');
@@ -159,6 +165,28 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         setMemos(live);
         setIsStaleOffline(false);
         setErrorBanner(null);
+        const editId = editingIdRef.current;
+        if (editId && !live.some((m) => m.id === editId)) {
+          // The draft being edited left the live list: if it was replaced, end that edit session
+          // but keep its unsaved text on screen instead of silently attaching it to another memo.
+          let replaced = false;
+          try {
+            const d = await fetchMemoDetail(reqWs, editId, accessToken);
+            replaced = d.memo.status === 'superseded';
+          } catch (err) {
+            replaced = err instanceof DeskApiError && err.status === 404;
+          }
+          if (reqWs !== workspaceGenRef.current) return;
+          if (replaced) {
+            setOrphanId(editId);
+            setEditingId(null);
+            setConflictSections([]);
+            setNotice(
+              'The draft you were editing was replaced by a newer draft. Your unsaved text is kept below ' +
+                '(read-only) to copy; press "Chỉnh sửa" to start editing the new draft.'
+            );
+          }
+        }
         const pick = (preferId && live.find((m) => m.id === preferId)) || live[0] || null;
         setSelectedId(pick?.id ?? null);
         if (pick) {
@@ -192,9 +220,10 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
       setSelectedId(null);
       setMemo(null);
       setRevisions([]);
-      setEditing(false);
+      setEditingId(null);
       setEditBuffer({});
       setEditBases({});
+      setOrphanId(null);
       setConflictSections([]);
       setEditNote('');
       setRejectReason('');
@@ -212,9 +241,10 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
     if (prevActorKey.current === actorKey) return;
     prevActorKey.current = actorKey;
     idemKeys.current.clear();
-    setEditing(false);
+    setEditingId(null);
     setEditBuffer({});
     setEditBases({});
+    setOrphanId(null);
     setConflictSections([]);
     setEditNote('');
     setRejectReason('');
@@ -229,7 +259,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
   const handleError = (err: unknown, label: string) => {
     if (err instanceof DeskApiError) {
       if (err.status === 409 && err.code === 'workspace_retired') {
-        setEditing(false);
+        setEditingId(null);
         setEditBuffer({});
         onWorkspaceRetired?.(err.activeWorkspaceId);
         return;
@@ -297,7 +327,20 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         : { ...prev, [memo.id]: { revision: memo.revision, bodies: Object.fromEntries(memo.sections.map((s) => [s.id, s.body])) } }
     );
     setConflictSections([]);
-    setEditing(true);
+    setEditingId(memo.id);
+  };
+
+  const discardOrphan = () => {
+    if (!orphanId) return;
+    const gone = orphanId;
+    setEditBuffer((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith(`${gone}:`))));
+    setEditBases((prev) => {
+      const next = { ...prev };
+      delete next[gone];
+      return next;
+    });
+    setOrphanId(null);
+    setNotice(null);
   };
 
   /** Take the server's text for conflicting sections and rebase the edit on the current revision. */
@@ -351,7 +394,13 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
     });
 
   const onSaveEdit = () => {
-    if (!memo || !editBase || editBase.memoId !== memo.id) return;
+    if (!memo) return;
+    if (!editBase || editBase.memoId !== memo.id) {
+      // Never a silent no-op: an edit without its starting revision cannot be checked for conflicts.
+      setEditingId(null);
+      setConflictBanner('This edit session is no longer valid. Press "Chỉnh sửa" to start again from the current revision.');
+      return;
+    }
     const changedByMe = memo.sections
       .filter((s) => (editBuffer[`${memo.id}:${s.id}`] ?? editBase.bodies[s.id]) !== editBase.bodies[s.id])
       .map((s) => s.id);
@@ -381,7 +430,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         idemFor(fp)
       );
       idemKeys.current.delete(fp);
-      setEditing(false);
+      setEditingId(null);
       setEditNote('');
       setEditBuffer((prev) => {
         const next = { ...prev };
@@ -444,7 +493,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
               setSelectedId(e.target.value);
               setMemo(null);
               setRevisions([]);
-              setEditing(false);
+              setEditingId(null);
               setConflictSections([]);
               setEditNote('');
               setRejectReason('');
@@ -514,6 +563,27 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         </div>
       )}
       {role === 'visitor' && <div className="desk-readonly-note">Read-only: sign in as maker or checker to act.</div>}
+      {orphanId && editBases[orphanId] && (
+        <div className="memo-orphan" data-testid="memo-orphan-draft">
+          <div className="memo-orphan-head">
+            <span>Unsaved text from the replaced draft (read-only)</span>
+            <button type="button" className="btn btn-xs" onClick={discardOrphan}>
+              Bỏ bản cũ
+            </button>
+          </div>
+          {Object.keys(editBases[orphanId].bodies).map((sid) => (
+            <label key={sid} className="memo-orphan-section">
+              <span className="mono">{sid}</span>
+              <textarea
+                readOnly
+                className="memo-editor"
+                data-testid={`memo-orphan-${sid}`}
+                value={editBuffer[`${orphanId}:${sid}`] ?? editBases[orphanId].bodies[sid]}
+              />
+            </label>
+          ))}
+        </div>
+      )}
 
       {loading && !memo ? (
         <div className="desk-empty-inline">
@@ -580,7 +650,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
                   <button type="button" className="btn btn-xs" disabled={busy !== null} onClick={() => void onSaveEdit()}>
                     <Save size={11} /> Lưu chỉnh sửa
                   </button>
-                  <button type="button" className="btn btn-xs" onClick={() => setEditing(false)}>
+                  <button type="button" className="btn btn-xs" onClick={() => setEditingId(null)}>
                     Đóng
                   </button>
                 </>

@@ -26,6 +26,7 @@ from pathlib import Path
 import re
 import sys
 from typing import Any
+import uuid
 
 import joblib
 import numpy as np
@@ -1245,6 +1246,8 @@ def train_final(
         "selected_params": selected_params,
         "config_hash": compute_config_hash(model_cfg),
         "trained_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        # Identifies this training run; the evaluation file carries the same id (score.py checks it).
+        "training_run_id": uuid.uuid4().hex,
         "trained_on_rows": int(len(panel)),
         "trained_on_positives": int(y.sum()),
         "trained_base_rate": round(float(y.mean()), 6),
@@ -1890,6 +1893,8 @@ def run_training_pipeline(
             "trained_max_next_announce_date": bundle["trained_max_next_announce_date"],
             "selected_params": bundle["selected_params"],
             "feature_count": len(bundle["feature_names"]),
+            "training_run_id": bundle["training_run_id"],
+            "trained_at_utc": bundle["trained_at_utc"],
         },
         "primary": _strip_predictions_for_json(primary_wf),
         "secondary": _strip_predictions_for_json(secondary_wf) if secondary_wf is not None else None,

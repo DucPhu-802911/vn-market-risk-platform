@@ -441,13 +441,68 @@ def _strict_iso_date(raw: Any) -> date | None:
         return None
 
 
+# Everything train.py writes to BOTH the model bundle and the evaluation's model_artifact: together
+# they identify the training run (model family, calibration and hyper-parameters included, so two
+# families trained on the same data and config never share an evaluation).
 _FINGERPRINT_KEYS = (
     "config_hash",
+    "model_type",
+    "model_version",
+    "probability_calibrated",
+    "calibration_method",
+    "score_semantics",
+    "selected_params",
     "trained_on_rows",
     "trained_on_positives",
+    "trained_base_rate",
+    "trained_as_of_min",
     "trained_as_of_max",
     "trained_max_next_announce_date",
 )
+# Written by newer training runs only: when either side carries one, both must carry the same.
+_RUN_ID_KEYS = ("training_run_id",)
+
+
+def _fingerprint_gap(eval_payload: Mapping[str, Any], art: Mapping[str, Any], bundle: Mapping[str, Any]) -> str | None:
+    mismatch = "evaluation does not belong to this model (training fingerprint mismatch)"
+    for key in _FINGERPRINT_KEYS:
+        model_val, eval_val = bundle.get(key), art.get(key)
+        if model_val is None or eval_val is None or model_val != eval_val:
+            return mismatch
+    # The run-level config hash is checked on its own: a conflicting top-level hash is never masked
+    # by a matching model_artifact one.
+    if eval_payload.get("config_hash") != bundle.get("config_hash"):
+        return mismatch
+    names = bundle.get("feature_names")
+    if not isinstance(names, (list, tuple)) or art.get("feature_count") != len(names):
+        return mismatch
+    for key in _RUN_ID_KEYS:
+        if (key in bundle or key in art) and (not bundle.get(key) or bundle.get(key) != art.get(key)):
+            return mismatch
+    return None
+
+
+def _fold_set_gap(part: str, block: Mapping[str, Any], folds: list[Any]) -> str | None:
+    """Every fold behind the published statistics must be present exactly once."""
+    keys = [(f.get("exchange"), f.get("as_of")) for f in folds]
+    if any(ex is None or ao is None for ex, ao in keys) or len(set(keys)) != len(keys):
+        return f"{part} folds duplicated or unidentified"
+    summary = block.get("summary")
+    if not isinstance(summary, Mapping) or summary.get("folds_evaluated") != len(keys):
+        return f"{part} fold count does not match its summary"
+    by_ex = block.get("by_exchange")
+    if by_ex is not None and not isinstance(by_ex, Mapping):
+        return f"{part} per-exchange statistics malformed"
+    if by_ex:
+        counts: dict[Any, int] = {}
+        for ex, _ in keys:
+            counts[ex] = counts.get(ex, 0) + 1
+        for ex, stats in by_ex.items():
+            if not isinstance(stats, Mapping) or stats.get("folds_evaluated") != counts.pop(ex, 0):
+                return f"{part} fold count does not match the {ex} statistics"
+        if counts:
+            return f"{part} folds of an exchange without statistics"
+    return None
 
 
 def _eval_point_in_time_gap(eval_payload: Mapping[str, Any] | None, bundle: Mapping[str, Any], as_of: date) -> str | None:
@@ -459,15 +514,20 @@ def _eval_point_in_time_gap(eval_payload: Mapping[str, Any] | None, bundle: Mapp
     """
     if not eval_payload:
         return None  # nothing to publish anyway
-    art = eval_payload.get("model_artifact") or {}
-    for key in _FINGERPRINT_KEYS:
-        model_val = bundle.get(key)
-        eval_val = art.get(key) if key != "config_hash" else (art.get(key) or eval_payload.get(key))
-        if model_val is None or eval_val is None or model_val != eval_val:
-            return "evaluation does not belong to this model (training fingerprint mismatch)"
+    art = eval_payload.get("model_artifact")
+    if not isinstance(art, Mapping):
+        return "evaluation does not belong to this model (training fingerprint mismatch)"
+    gap = _fingerprint_gap(eval_payload, art, bundle)
+    if gap:
+        return gap
     dates: list[Any] = [art.get("trained_max_next_announce_date")]
-    inner = ((eval_payload.get("model_selection") or {}).get("inner_split") or {})
-    if inner.get("available"):
+    selection = eval_payload.get("model_selection")
+    if selection is not None and not isinstance(selection, Mapping):
+        return "model selection malformed"
+    inner = (selection or {}).get("inner_split")
+    if inner is not None and not isinstance(inner, Mapping):
+        return "inner split malformed"
+    if inner and inner.get("available"):
         dates.append(inner.get("inner_train_max_next_announce_date"))
     for part in ("primary", "secondary"):
         block = eval_payload.get(part)
@@ -481,6 +541,9 @@ def _eval_point_in_time_gap(eval_payload: Mapping[str, Any] | None, bundle: Mapp
                 return f"{part} fold malformed"
             dates.append(fold.get("next_list_announce_date"))
             dates.append(fold.get("train_max_next_announce_date"))
+        gap = _fold_set_gap(part, block, folds)
+        if gap:
+            return gap
     parsed = [_strict_iso_date(d) for d in dates]
     if any(d is None for d in parsed):
         return "label announcement date unknown"

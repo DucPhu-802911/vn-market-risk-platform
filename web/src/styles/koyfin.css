@@ -2980,3 +2980,25 @@ select {
 .memo-editor-conflict {
   border-color: var(--warn);
 }
+
+.memo-orphan {
+  border: 1px dashed #d8dde6;
+  padding: 6px 8px;
+  margin: 6px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.memo-orphan-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+}
+.memo-orphan-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10px;
+}

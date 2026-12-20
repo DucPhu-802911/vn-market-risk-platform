@@ -2141,3 +2141,43 @@ test('memo_conflict_resolution_rechecks_sections_edited_while_the_warning_is_ope
   await expect(sec3).toHaveValue('- 1 tài khoản gọi ký quỹ (bản của tôi).');
   expect(seed.sections.find((x: Record<string, any>) => x.id === 'early_warning_calls').body).toBe('- 1 tài khoản gọi ký quỹ (bản của người khác).');
 });
+
+test('memo_edit_of_a_replaced_draft_keeps_the_text_and_starts_a_fresh_session_for_the_new_draft', async ({ page }) => {
+  const state = createInitialState();
+  await installDeskMocks(page, state);
+  await page.goto('/');
+  await page.locator('.sidebar button[title="Risk Memo [MEMO]"]').click();
+  const memoPanel = page.locator('[data-panel-id="memo"]');
+  await page.getByRole('button', { name: /Sign In as Maker/i }).click();
+  await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
+
+  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/).fill('- Ghi chú chưa lưu của tôi.');
+
+  // Someone else re-drafts meanwhile: my draft is superseded by a new one.
+  const old = state.memos[0];
+  old.status = 'superseded';
+  const fresh = seedMemo(old.workspace_id, 'dddddddd-dddd-4ddd-8ddd-0000000000f2');
+  fresh.sections = fresh.sections.map((x: Record<string, any>) =>
+    x.id === 'disclosures_and_watch' ? { ...x, body: '- Bản nháp mới của người khác.' } : x);
+  state.memos.push(fresh);
+
+  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await expect(memoPanel.getByTestId('memo-notice')).toContainText(/replaced by a newer draft/);
+  // The unsaved text stays readable, and the new draft is shown without an inherited edit session.
+  await expect(memoPanel.getByTestId('memo-orphan-disclosures_and_watch')).toHaveValue('- Ghi chú chưa lưu của tôi.');
+  await expect(memoPanel.getByTestId('memo-section-disclosures_and_watch')).toContainText('Bản nháp mới của người khác');
+  await expect(memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/)).toHaveCount(0);
+  expect(old.revision).toBe(1);
+
+  // A fresh edit session on the new draft saves normally.
+  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  const editor = memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/);
+  await expect(editor).toHaveValue('- Bản nháp mới của người khác.');
+  await editor.fill('- Bản nháp mới của người khác (đã rà soát).');
+  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await expect(memoPanel.getByTestId('memo-section-disclosures_and_watch')).toContainText('đã rà soát');
+  expect(fresh.revision).toBe(2);
+  await memoPanel.getByRole('button', { name: /Bỏ bản cũ/ }).click();
+  await expect(memoPanel.getByTestId('memo-orphan-draft')).toHaveCount(0);
+});
