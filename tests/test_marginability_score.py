@@ -293,13 +293,14 @@ def test_bundle_payload_schema_and_no_official_list_overlap(tmp_path: Path) -> N
                     "hist_gradient_boosting": {"display_name": "HGB", "macro_pr_auc": 0.29, "pooled_pr_auc": 0.17, "macro_roc_auc": 0.81, "macro_precision_at_k": 0.21, "macro_recall_at_k": 0.41, "pooled_brier_score": 0.028},
                 },
             },
-            "by_exchange": {},
+            "by_exchange": {"HOSE": {"folds_evaluated": 5}, "HNX": {"folds_evaluated": 5}},
         },
     }
 
     cutoff = bundle["trained_max_next_announce_date"]
     eval_stub["primary"]["folds"] = [
-        {"exchange": ex, "as_of": f"2024-{m:02d}-28", "next_list_announce_date": cutoff,
+        # training labels <= decision date < its label announcement <= as_of (2025-01-10)
+        {"exchange": ex, "as_of": f"2024-{m:02d}-28", "next_list_announce_date": f"2024-{m + 1:02d}-20",
          "train_max_next_announce_date": cutoff}
         for ex in ("HOSE", "HNX") for m in range(1, 6)
     ]  # 10 folds, as the summary states
@@ -325,8 +326,7 @@ def test_bundle_payload_schema_and_no_official_list_overlap(tmp_path: Path) -> N
     # Same model fingerprint, but one walk-forward fold used a label announced after as_of.
     future_eval = {**eval_stub, "primary": {**eval_stub["primary"], "folds": [
         *eval_stub["primary"]["folds"][:-1],
-        {**eval_stub["primary"]["folds"][-1], "next_list_announce_date": "2026-10-08",
-         "train_max_next_announce_date": "2026-07-09"}]}}
+        {**eval_stub["primary"]["folds"][-1], "next_list_announce_date": "2026-10-08"}]}}
     later = build_marginability_bundle_payload(
         as_of=as_of, model_bundle=bundle, eval_payload=future_eval, ohlcv=ohlcv,
         delisted_ohlcv=pd.DataFrame(), benchmark_ohlcv=pd.DataFrame(), events=pd.DataFrame(),
@@ -357,6 +357,24 @@ def test_bundle_payload_schema_and_no_official_list_overlap(tmp_path: Path) -> N
     # A different training run id, or a missing one, even with identical statistics.
     assert "fingerprint" in _gap({**eval_stub, "model_artifact": {**art, "training_run_id": "0" * 32}})
     assert "fingerprint" in _gap({**eval_stub, "model_artifact": {k: v for k, v in art.items() if k != "training_run_id"}})
+    # Round 6: missing on BOTH sides (older artifacts) or malformed is withheld too.
+    legacy_bundle = {k: v for k, v in bundle.items() if k != "training_run_id"}
+    legacy_eval = {**eval_stub, "model_artifact": {k: v for k, v in art.items() if k != "training_run_id"}}
+    assert "fingerprint" in _eval_point_in_time_gap(legacy_eval, legacy_bundle, as_of)
+    bad_id = {**bundle, "training_run_id": "not-a-run-id"}
+    assert "fingerprint" in _eval_point_in_time_gap(
+        {**eval_stub, "model_artifact": {**art, "training_run_id": "not-a-run-id"}}, bad_id, as_of)
+    # Every level that names the model must name this one.
+    assert "fingerprint" in _gap({**eval_stub, "model_version": "9.9.9"})
+    assert "fingerprint" in _gap({**eval_stub, "model_selection": {"selected_model": other_family}})
+    # Fold dates: valid ISO and training labels <= decision date < announcement.
+    f0 = eval_stub["primary"]["folds"][0]
+    for broken in ({**f0, "as_of": "2024-13-01"}, {**f0, "as_of": f0["next_list_announce_date"]},
+                   {**f0, "train_max_next_announce_date": "2024-12-31"}, {**f0, "as_of": ["2024-01-28"]}):
+        folds = [broken, *eval_stub["primary"]["folds"][1:]]
+        assert _gap({**eval_stub, "primary": {**eval_stub["primary"], "folds": folds}}) is not None
+    # Per-exchange statistics are required.
+    assert "per-exchange" in _gap({**eval_stub, "primary": {**eval_stub["primary"], "by_exchange": {}}})
     # A conflicting top-level config hash is not masked by a matching model_artifact one.
     assert "fingerprint" in _gap({**eval_stub, "config_hash": "conflicting-hash"})
     # Every fold behind the statistics must be present once: dropping or duplicating one withholds.

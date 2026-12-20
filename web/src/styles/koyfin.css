@@ -2983,6 +2983,9 @@ select {
 
 .memo-orphan {
   border: 1px dashed #d8dde6;
+  max-height: 160px;
+  overflow-y: auto;
+  flex-shrink: 0;
   padding: 6px 8px;
   margin: 6px 0;
   display: flex;
@@ -3001,4 +3004,11 @@ select {
   flex-direction: column;
   gap: 2px;
   font-size: 10px;
+}
+.memo-orphan-text {
+  width: 100%;
+  min-height: 40px;
+  font: inherit;
+  font-size: 11px;
+  resize: vertical;
 }

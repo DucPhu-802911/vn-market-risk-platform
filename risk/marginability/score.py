@@ -352,9 +352,10 @@ def _compact_eval_summary(
         by_exchange[str(ex)] = ex_entry
 
     selected_model = (
-        (sel.get("selected_model") if isinstance(sel, Mapping) else None)
+        # The scoring model's own family first (the evaluation was verified to be of this model).
+        bnd.get("model_type")
+        or (sel.get("selected_model") if isinstance(sel, Mapping) else None)
         or art.get("model_type")
-        or bnd.get("model_type")
         or "hist_gradient_boosting"
     )
     prob_cal = (
@@ -459,8 +460,9 @@ _FINGERPRINT_KEYS = (
     "trained_as_of_max",
     "trained_max_next_announce_date",
 )
-# Written by newer training runs only: when either side carries one, both must carry the same.
-_RUN_ID_KEYS = ("training_run_id",)
+# train.py writes one id per training run to both artifacts; an evaluation without it (older
+# artifacts) or with another run's id is never shown for this model.
+_RUN_ID_RE = re.compile(r"[0-9a-f]{32}")
 
 
 def _fingerprint_gap(eval_payload: Mapping[str, Any], art: Mapping[str, Any], bundle: Mapping[str, Any]) -> str | None:
@@ -473,26 +475,42 @@ def _fingerprint_gap(eval_payload: Mapping[str, Any], art: Mapping[str, Any], bu
     # by a matching model_artifact one.
     if eval_payload.get("config_hash") != bundle.get("config_hash"):
         return mismatch
+    # Every other level that names the model must name THIS model (the MLST panel reads them).
+    if eval_payload.get("model_version") != bundle.get("model_version"):
+        return mismatch
+    selection = eval_payload.get("model_selection")
+    if isinstance(selection, Mapping) and selection.get("selected_model") not in (None, bundle.get("model_type")):
+        return mismatch
     names = bundle.get("feature_names")
     if not isinstance(names, (list, tuple)) or art.get("feature_count") != len(names):
         return mismatch
-    for key in _RUN_ID_KEYS:
-        if (key in bundle or key in art) and (not bundle.get(key) or bundle.get(key) != art.get(key)):
-            return mismatch
+    run_id = bundle.get("training_run_id")
+    if not isinstance(run_id, str) or not _RUN_ID_RE.fullmatch(run_id) or art.get("training_run_id") != run_id:
+        return mismatch
     return None
 
 
 def _fold_set_gap(part: str, block: Mapping[str, Any], folds: list[Any]) -> str | None:
-    """Every fold behind the published statistics must be present exactly once."""
-    keys = [(f.get("exchange"), f.get("as_of")) for f in folds]
-    if any(ex is None or ao is None for ex, ao in keys) or len(set(keys)) != len(keys):
+    """Every fold behind the published statistics must be present exactly once, with its dates in order
+    (training labels <= decision date < its label announcement)."""
+    keys: list[tuple[str, str]] = []
+    for f in folds:
+        ex, ao = f.get("exchange"), f.get("as_of")
+        if not isinstance(ex, str) or not ex or not isinstance(ao, str):
+            return f"{part} folds duplicated or unidentified"
+        decided, announced = _strict_iso_date(ao), _strict_iso_date(f.get("next_list_announce_date"))
+        trained = _strict_iso_date(f.get("train_max_next_announce_date"))
+        if decided is None or announced is None or trained is None or not (trained <= decided < announced):
+            return f"{part} fold dates invalid or out of order"
+        keys.append((ex, ao))
+    if len(set(keys)) != len(keys):
         return f"{part} folds duplicated or unidentified"
     summary = block.get("summary")
     if not isinstance(summary, Mapping) or summary.get("folds_evaluated") != len(keys):
         return f"{part} fold count does not match its summary"
     by_ex = block.get("by_exchange")
-    if by_ex is not None and not isinstance(by_ex, Mapping):
-        return f"{part} per-exchange statistics malformed"
+    if not isinstance(by_ex, Mapping) or not by_ex:
+        return f"{part} per-exchange statistics missing"
     if by_ex:
         counts: dict[Any, int] = {}
         for ex, _ in keys:

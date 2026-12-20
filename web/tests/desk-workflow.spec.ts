@@ -2153,6 +2153,7 @@ test('memo_edit_of_a_replaced_draft_keeps_the_text_and_starts_a_fresh_session_fo
 
   await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
   await memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/).fill('- Ghi chú chưa lưu của tôi.');
+  await memoPanel.getByPlaceholder(/Ghi chú chỉnh sửa/).fill('ghi chú cho bản cũ');
 
   // Someone else re-drafts meanwhile: my draft is superseded by a new one.
   const old = state.memos[0];
@@ -2163,7 +2164,8 @@ test('memo_edit_of_a_replaced_draft_keeps_the_text_and_starts_a_fresh_session_fo
   state.memos.push(fresh);
 
   await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
-  await expect(memoPanel.getByTestId('memo-notice')).toContainText(/replaced by a newer draft/);
+  await expect(memoPanel.getByTestId('memo-notice')).toContainText(/no longer the live draft/);
+  await expect(memoPanel.getByTestId('memo-orphan-note')).toHaveValue('ghi chú cho bản cũ');
   // The unsaved text stays readable, and the new draft is shown without an inherited edit session.
   await expect(memoPanel.getByTestId('memo-orphan-disclosures_and_watch')).toHaveValue('- Ghi chú chưa lưu của tôi.');
   await expect(memoPanel.getByTestId('memo-section-disclosures_and_watch')).toContainText('Bản nháp mới của người khác');
@@ -2174,10 +2176,24 @@ test('memo_edit_of_a_replaced_draft_keeps_the_text_and_starts_a_fresh_session_fo
   await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
   const editor = memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/);
   await expect(editor).toHaveValue('- Bản nháp mới của người khác.');
+  // The replaced draft's edit note never travels to the new draft.
+  await expect(memoPanel.getByPlaceholder(/Ghi chú chỉnh sửa/)).toHaveValue('');
   await editor.fill('- Bản nháp mới của người khác (đã rà soát).');
   await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
   await expect(memoPanel.getByTestId('memo-section-disclosures_and_watch')).toContainText('đã rà soát');
   expect(fresh.revision).toBe(2);
-  await memoPanel.getByRole('button', { name: /Bỏ bản cũ/ }).click();
-  await expect(memoPanel.getByTestId('memo-orphan-draft')).toHaveCount(0);
+  const freshRevs = state.memoRevisions.filter((r: Record<string, any>) => r.memo_id === fresh.id);
+  expect(freshRevs[freshRevs.length - 1].edit_note).toBeNull();
+
+  // A second replacement while the first replaced text is still on screen keeps both.
+  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByLabel(/Edit 1\. Bối cảnh/).fill('- Lần sửa thứ hai chưa lưu.');
+  fresh.status = 'superseded';
+  state.memos.push(seedMemo(old.workspace_id, 'dddddddd-dddd-4ddd-8ddd-0000000000f3'));
+  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await expect(memoPanel.getByTestId('memo-orphan-draft')).toHaveCount(2);
+  await expect(memoPanel.getByTestId('memo-orphan-market_overview').nth(1)).toHaveValue('- Lần sửa thứ hai chưa lưu.');
+  await memoPanel.getByRole('button', { name: /Bỏ bản cũ/ }).first().click();
+  await expect(memoPanel.getByTestId('memo-orphan-draft')).toHaveCount(1);
+  await expect(memoPanel.getByTestId('memo-orphan-market_overview')).toHaveValue('- Lần sửa thứ hai chưa lưu.');
 });
