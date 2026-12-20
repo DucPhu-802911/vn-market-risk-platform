@@ -12,6 +12,8 @@ Covers:
 """
 from __future__ import annotations
 
+from typing import Any
+
 from datetime import date
 from pathlib import Path
 import sys
@@ -27,10 +29,12 @@ if str(REPO_ROOT) not in sys.path:
 from ingestion.margin_lists.store import ineligible_at, load_lists  # noqa: E402
 from risk.marginability import load_marginability_config  # noqa: E402
 from risk.marginability.score import (  # noqa: E402
+    _FINGERPRINT_KEYS,
+    _eval_point_in_time_gap,
     build_marginability_bundle_payload,
     score_today,
 )
-from risk.marginability.train import train_final  # noqa: E402
+from risk.marginability.train import MODEL_DISPLAY_NAMES, train_final  # noqa: E402
 
 
 def _synthetic_ohlcv(
@@ -270,6 +274,9 @@ def test_bundle_payload_schema_and_no_official_list_overlap(tmp_path: Path) -> N
     eval_stub = {
         "model_version": cfg["model_version"],
         "config_hash": bundle["config_hash"],
+        "model_artifact": {**{k: bundle[k] for k in _FINGERPRINT_KEYS},
+                           "feature_count": len(bundle["feature_names"]),
+                           "training_run_id": bundle["training_run_id"]},
         "primary": {
             "summary": {
                 "folds_evaluated": 10,
@@ -286,9 +293,18 @@ def test_bundle_payload_schema_and_no_official_list_overlap(tmp_path: Path) -> N
                     "hist_gradient_boosting": {"display_name": "HGB", "macro_pr_auc": 0.29, "pooled_pr_auc": 0.17, "macro_roc_auc": 0.81, "macro_precision_at_k": 0.21, "macro_recall_at_k": 0.41, "pooled_brier_score": 0.028},
                 },
             },
-            "by_exchange": {},
+            "by_exchange": {"HOSE": {"folds_evaluated": 5}, "HNX": {"folds_evaluated": 5}},
         },
     }
+
+    cutoff = bundle["trained_max_next_announce_date"]
+    eval_stub["primary"]["folds"] = [
+        # training labels <= decision date < its label announcement <= as_of (2025-01-10)
+        {"exchange": ex, "as_of": f"2024-{m:02d}-28", "next_list_announce_date": f"2024-{m + 1:02d}-20",
+         "train_max_next_announce_date": cutoff, "train_max_as_of": bundle["trained_as_of_max"],
+         "selection_inner_cutoff": bundle["trained_as_of_min"]}
+        for ex in ("HOSE", "HNX") for m in range(1, 6)
+    ]  # 10 folds, as the summary states
 
     payload = build_marginability_bundle_payload(
         as_of=as_of,
@@ -305,6 +321,100 @@ def test_bundle_payload_schema_and_no_official_list_overlap(tmp_path: Path) -> N
     )
 
     assert set(payload.keys()) == {"as_of", "model_version", "eval_summary", "scores_top", "data_mode"}
+    assert payload["eval_summary"]  # evaluation of this model, labels <= as_of: published
+    # The displayed name comes from the scoring model, never from the evaluation file.
+    named = build_marginability_bundle_payload(
+        as_of=as_of, model_bundle=bundle, ohlcv=ohlcv, delisted_ohlcv=pd.DataFrame(),
+        benchmark_ohlcv=pd.DataFrame(), events=pd.DataFrame(), financials=pd.DataFrame(), lists=lists,
+        universe_history=universe, cfg=cfg,
+        eval_payload={**eval_stub, "model_selection": {"selected_model": bundle["model_type"],
+                                                        "selected_display_name": "Some Other Model"}},
+    )
+    shown = named["eval_summary"]["model_selection"]["selected_display_name"]
+    assert shown != "Some Other Model" and shown == MODEL_DISPLAY_NAMES[bundle["model_type"]]
+
+    # Same valid model, but an evaluation file whose labels post-date as_of: metrics withheld.
+    # Same model fingerprint, but one walk-forward fold used a label announced after as_of.
+    future_eval = {**eval_stub, "primary": {**eval_stub["primary"], "folds": [
+        *eval_stub["primary"]["folds"][:-1],
+        {**eval_stub["primary"]["folds"][-1], "next_list_announce_date": "2026-10-08"}]}}
+    later = build_marginability_bundle_payload(
+        as_of=as_of, model_bundle=bundle, eval_payload=future_eval, ohlcv=ohlcv,
+        delisted_ohlcv=pd.DataFrame(), benchmark_ohlcv=pd.DataFrame(), events=pd.DataFrame(),
+        financials=pd.DataFrame(), lists=lists, universe_history=universe, cfg=cfg,
+    )
+    assert later["eval_summary"] == {} and "after as_of" in later["unavailable_reason"]
+    assert later["scores_top"] == payload["scores_top"]
+
+    # Another training run with the same config hash (different rows) is not this model's evaluation.
+    other_run = {**eval_stub, "model_artifact": {**eval_stub["model_artifact"], "trained_on_rows": -1}}
+    mism = build_marginability_bundle_payload(
+        as_of=as_of, model_bundle=bundle, eval_payload=other_run, ohlcv=ohlcv,
+        delisted_ohlcv=pd.DataFrame(), benchmark_ohlcv=pd.DataFrame(), events=pd.DataFrame(),
+        financials=pd.DataFrame(), lists=lists, universe_history=universe, cfg=cfg,
+    )
+    assert mism["eval_summary"] == {} and "fingerprint" in mism["unavailable_reason"]
+
+    def _gap(ev: dict[str, Any]) -> str | None:
+        return _eval_point_in_time_gap(ev, bundle, as_of)
+
+    art = eval_stub["model_artifact"]
+    assert _gap(eval_stub) is None
+    # Round 5: another model family (or calibration / params) trained on the same data and config.
+    other_family = "logistic_regression" if bundle["model_type"] != "logistic_regression" else "hist_gradient_boosting"
+    assert "fingerprint" in _gap({**eval_stub, "model_artifact": {**art, "model_type": other_family}})
+    assert "fingerprint" in _gap({**eval_stub, "model_artifact": {**art, "selected_params": {"max_iter": 1}}})
+    assert "fingerprint" in _gap({**eval_stub, "model_artifact": {**art, "calibration_method": "isotonic"}})
+    # A different training run id, or a missing one, even with identical statistics.
+    assert "fingerprint" in _gap({**eval_stub, "model_artifact": {**art, "training_run_id": "0" * 32}})
+    assert "fingerprint" in _gap({**eval_stub, "model_artifact": {k: v for k, v in art.items() if k != "training_run_id"}})
+    # Round 6: missing on BOTH sides (older artifacts) or malformed is withheld too.
+    legacy_bundle = {k: v for k, v in bundle.items() if k != "training_run_id"}
+    legacy_eval = {**eval_stub, "model_artifact": {k: v for k, v in art.items() if k != "training_run_id"}}
+    assert "fingerprint" in _eval_point_in_time_gap(legacy_eval, legacy_bundle, as_of)
+    bad_id = {**bundle, "training_run_id": "not-a-run-id"}
+    assert "fingerprint" in _eval_point_in_time_gap(
+        {**eval_stub, "model_artifact": {**art, "training_run_id": "not-a-run-id"}}, bad_id, as_of)
+    # Every level that names the model must name this one.
+    assert "fingerprint" in _gap({**eval_stub, "model_version": "9.9.9"})
+    assert "fingerprint" in _gap({**eval_stub, "model_selection": {"selected_model": other_family}})
+    # Fold dates: valid ISO and training labels <= decision date < announcement.
+    f0 = eval_stub["primary"]["folds"][0]
+    for broken in ({**f0, "as_of": "2024-13-01"}, {**f0, "as_of": f0["next_list_announce_date"]},
+                   {**f0, "train_max_next_announce_date": "2024-12-31"}, {**f0, "as_of": ["2024-01-28"]}):
+        folds = [broken, *eval_stub["primary"]["folds"][1:]]
+        assert _gap({**eval_stub, "primary": {**eval_stub["primary"], "folds": folds}}) is not None
+    # Round 7: training rows after the decision date, a nil run id on both sides, inner split order.
+    assert _gap({**eval_stub, "primary": {**eval_stub["primary"], "folds": [
+        {**f0, "train_max_as_of": f0["as_of"]}, *eval_stub["primary"]["folds"][1:]]}}) is not None
+    nil = {**bundle, "training_run_id": "0" * 32}
+    assert "fingerprint" in _eval_point_in_time_gap(
+        {**eval_stub, "model_artifact": {**art, "training_run_id": "0" * 32}}, nil, as_of)
+    ta = bundle["trained_as_of_max"]
+    t0 = bundle["trained_as_of_min"]
+    inner_ok = {"available": True, "inner_cutoff": ta, "inner_train_max_as_of": t0, "outer_train_as_of_min": t0,
+                "inner_train_max_next_announce_date": ta, "inner_val_dates": [ta], "outer_train_as_of_max": ta}
+    assert _gap({**eval_stub, "model_selection": {"inner_split": inner_ok}}) is None
+    for bad_inner in ({**inner_ok, "inner_val_dates": ["2026-12-31"]}, {**inner_ok, "inner_train_max_as_of": ta},
+                      {**inner_ok, "inner_cutoff": "bad"}, {**inner_ok, "outer_train_as_of_max": "2099-01-01"},
+                      {**inner_ok, "inner_train_max_as_of": "2000-01-03"}, {**inner_ok, "inner_val_dates": [ta, ta]}):
+        assert "inner split" in _gap({**eval_stub, "model_selection": {"inner_split": bad_inner}})
+    # Round 8: the fold's model selection must precede its training rows.
+    assert _gap({**eval_stub, "primary": {**eval_stub["primary"], "folds": [
+        {**f0, "selection_inner_cutoff": "2024-12-31"}, *eval_stub["primary"]["folds"][1:]]}}) is not None
+    # Per-exchange statistics are required.
+    assert "per-exchange" in _gap({**eval_stub, "primary": {**eval_stub["primary"], "by_exchange": {}}})
+    # A conflicting top-level config hash is not masked by a matching model_artifact one.
+    assert "fingerprint" in _gap({**eval_stub, "config_hash": "conflicting-hash"})
+    # Every fold behind the statistics must be present once: dropping or duplicating one withholds.
+    prim = eval_stub["primary"]
+    assert "fold count" in _gap({**eval_stub, "primary": {**prim, "folds": prim["folds"][:-1]}})
+    assert "duplicated" in _gap({**eval_stub, "primary": {**prim, "folds": [*prim["folds"][:-1], prim["folds"][0]]}})
+    per_ex = {"HOSE": {"folds_evaluated": 6}, "HNX": {"folds_evaluated": 4}}
+    assert "HOSE statistics" in _gap({**eval_stub, "primary": {**prim, "by_exchange": per_ex}})
+    # Malformed selection blocks withhold instead of crashing the dashboard build.
+    assert _gap({**eval_stub, "model_selection": "oops"}) == "model selection malformed"
+    assert _gap({**eval_stub, "model_selection": {"inner_split": ["x"]}}) == "inner split malformed"
     assert payload["as_of"] == "2025-01-10"
     assert payload["model_version"] == cfg["model_version"]
     assert payload["data_mode"] == cfg["scoring"]["data_mode"]
@@ -501,6 +611,9 @@ def test_score_today_percentile_features_identical_to_training_same_as_of(tmp_pa
     rec_bundle = {
         "model": _RecordingModel(),
         "model_version": cfg["model_version"],
+        "trained_max_next_announce_date": "2024-10-01",  # labels known before as_of
+        "trained_as_of_min": "2023-01-03",
+        "trained_as_of_max": "2024-06-28",
         "feature_names": feature_names,
         "feature_medians": {c: 0.0 for c in feature_names},
     }
@@ -563,3 +676,43 @@ def test_refresh_marginability_preserves_other_dashboard_sections(tmp_path: Path
     assert {k: v for k, v in result.items() if k != "marginability"} == {
         k: v for k, v in original.items() if k != "marginability"
     }
+
+
+@pytest.mark.parametrize("cutoff", ["2025-01-13", None, "garbage"])
+def test_bundle_payload_withholds_model_output_when_labels_postdate_as_of(cutoff) -> None:
+    """Rebuilding an older bundle with a model trained on later label announcements is look-ahead."""
+    stub = {"model_version": "test", "trained_max_next_announce_date": cutoff}
+    payload = build_marginability_bundle_payload(as_of=date(2025, 1, 10), model_bundle=stub, eval_payload={})
+    assert payload["scores_top"] == [] and payload["eval_summary"] == {}
+    assert payload["unavailable_reason"]
+
+
+def test_score_today_withholds_scores_from_a_model_that_learned_later_labels(tmp_path: Path) -> None:
+    """Round 8 HIGH: every caller (EOD proposals included) gets no model scores before the label cutoff."""
+    bundle = _train_tiny_bundle(tmp_path)
+    cutoff = date.fromisoformat(bundle["trained_max_next_announce_date"])
+    early = score_today(cutoff - pd.Timedelta(days=1), model_bundle=bundle, ohlcv=pd.DataFrame(),
+                        lists=pd.DataFrame(), universe_history=pd.DataFrame())
+    assert early.empty and list(early.columns) == ["ticker", "exchange", "p_ineligible_next", "top_reasons"]
+    assert "after-as-of" in early.attrs["withheld_reason"]
+    unknown = score_today(cutoff, model_bundle={**bundle, "trained_max_next_announce_date": None},
+                          ohlcv=pd.DataFrame(), lists=pd.DataFrame(), universe_history=pd.DataFrame())
+    assert unknown.empty and unknown.attrs["withheld_reason"] == "label-cutoff-unknown"
+
+
+@pytest.mark.parametrize("override, reason", [
+    # observations after the label cutoff (and after as_of) with an early, valid-looking cutoff
+    ({"trained_as_of_max": "2099-01-02"}, "training-window-inconsistent"),
+    ({"trained_as_of_min": "2099-01-02"}, "training-window-inconsistent"),
+    ({"trained_as_of_max": None}, "training-window-unknown"),
+    ({"trained_as_of_min": "garbage"}, "training-window-unknown"),
+])
+def test_score_today_withholds_scores_when_the_training_window_is_inconsistent(tmp_path: Path, override, reason) -> None:
+    """dot round 8 HIGH: a label cutoff before as_of is not enough if the model observed later sessions."""
+    bundle = _train_tiny_bundle(tmp_path)
+    as_of = date.fromisoformat(bundle["trained_max_next_announce_date"])
+    out = score_today(as_of, model_bundle={**bundle, **override}, ohlcv=pd.DataFrame(),
+                      lists=pd.DataFrame(), universe_history=pd.DataFrame())
+    assert out.empty and out.attrs["withheld_reason"] == reason
+    payload = build_marginability_bundle_payload(as_of=as_of, model_bundle={**bundle, **override}, eval_payload={})
+    assert payload["scores_top"] == [] and reason in payload["unavailable_reason"]

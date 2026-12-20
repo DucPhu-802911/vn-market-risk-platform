@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-13T05:24:09Z",
+  "generated_at_utc": "2026-12-20T08:39:50Z",
   "model_version": "0.1.0",
   "config_hash": "0df77338da71563baf8f80d09f841445afaf4e7456348a9f9f2da440a31f366a",
   "label_maturity_rule": "row.as_of < fold_as_of AND row.next_list_announce_date <= fold_as_of",
@@ -78,7 +78,7 @@
     "score_semantics": "calibrated_probability",
     "model_version": "0.1.0",
     "config_hash": "0df77338da71563baf8f80d09f841445afaf4e7456348a9f9f2da440a31f366a",
-    "artifact_size_bytes": 86870,
+    "artifact_size_bytes": 86914,
     "trained_on_rows": 11510,
     "trained_on_positives": 367,
     "trained_base_rate": 0.031885,
@@ -93,7 +93,9 @@
       "l2_regularization": 5.0,
       "random_state": 42
     },
-    "feature_count": 62
+    "feature_count": 62,
+    "training_run_id": "d6e2aa6dd5e7473f957d11764ccf9d98",
+    "trained_at_utc": "2026-12-20T08:39:50Z"
   },
   "primary": {
     "target": "newly_added_next",
@@ -2810,8 +2812,8 @@
             "roc_auc": 0.8914728682170543,
             "precision_at_k": 0.15,
             "recall_at_k": 0.5,
-            "brier_score": 0.023797014795428017,
-            "mean_pred_prob": 0.03661404480468087,
+            "brier_score": 0.02379701479542275,
+            "mean_pred_prob": 0.036614044804443524,
             "k_used": 20
           },
           "hist_gradient_boosting": {
@@ -2855,8 +2857,8 @@
             "roc_auc": 0.7007223942208463,
             "precision_at_k": 0.05,
             "recall_at_k": 0.3333333333333333,
-            "brier_score": 0.010454793607663633,
-            "mean_pred_prob": 0.016418846530247173,
+            "brier_score": 0.010454793608623156,
+            "mean_pred_prob": 0.016418846535536866,
             "k_used": 20
           },
           "tier_rule": {
@@ -2882,8 +2884,8 @@
             "roc_auc": 0.7007223942208463,
             "precision_at_k": 0.05,
             "recall_at_k": 0.3333333333333333,
-            "brier_score": 0.010454793607663633,
-            "mean_pred_prob": 0.016418846530247173,
+            "brier_score": 0.010454793608623156,
+            "mean_pred_prob": 0.016418846535536866,
             "k_used": 20
           },
           "hist_gradient_boosting": {
@@ -2954,8 +2956,8 @@
             "roc_auc": 0.49789029535864976,
             "precision_at_k": 0.05,
             "recall_at_k": 0.5,
-            "brier_score": 0.017125816703283545,
-            "mean_pred_prob": 0.05039149968402053,
+            "brier_score": 0.017125816703278517,
+            "mean_pred_prob": 0.05039149968400898,
             "k_used": 20
           },
           "hist_gradient_boosting": {
@@ -2999,8 +3001,8 @@
             "roc_auc": 0.906640625,
             "precision_at_k": 0.45,
             "recall_at_k": 0.5625,
-            "brier_score": 0.03510406750755805,
-            "mean_pred_prob": 0.029312744299404232,
+            "brier_score": 0.03510406750755484,
+            "mean_pred_prob": 0.029312744299420625,
             "k_used": 20
           },
           "tier_rule": {
@@ -3026,8 +3028,8 @@
             "roc_auc": 0.906640625,
             "precision_at_k": 0.45,
             "recall_at_k": 0.5625,
-            "brier_score": 0.03510406750755805,
-            "mean_pred_prob": 0.029312744299404232,
+            "brier_score": 0.03510406750755484,
+            "mean_pred_prob": 0.029312744299420625,
             "k_used": 20
           },
           "hist_gradient_boosting": {
@@ -3098,8 +3100,8 @@
             "roc_auc": 0.9226963512677798,
             "precision_at_k": 0.5,
             "recall_at_k": 0.7142857142857143,
-            "brier_score": 0.0358751353794753,
-            "mean_pred_prob": 0.04086230797779264,
+            "brier_score": 0.035875135379443146,
+            "mean_pred_prob": 0.04086230797788349,
             "k_used": 20
           },
           "hist_gradient_boosting": {
@@ -3143,8 +3145,8 @@
             "roc_auc": 0.8231083844580778,
             "precision_at_k": 0.1,
             "recall_at_k": 0.6666666666666666,
-            "brier_score": 0.006665627389668522,
-            "mean_pred_prob": 0.021791478072799828,
+            "brier_score": 0.006665627389466037,
+            "mean_pred_prob": 0.02179147807158499,
             "k_used": 20
           },
           "tier_rule": {
@@ -3170,8 +3172,8 @@
             "roc_auc": 0.8231083844580778,
             "precision_at_k": 0.1,
             "recall_at_k": 0.6666666666666666,
-            "brier_score": 0.006665627389668522,
-            "mean_pred_prob": 0.021791478072799828,
+            "brier_score": 0.006665627389466037,
+            "mean_pred_prob": 0.02179147807158499,
             "k_used": 20
           },
           "hist_gradient_boosting": {
@@ -3242,8 +3244,8 @@
             "roc_auc": 0.3263598326359832,
             "precision_at_k": 0.0,
             "recall_at_k": 0.0,
-            "brier_score": 0.006740280796431577,
-            "mean_pred_prob": 0.02223683967286354,
+            "brier_score": 0.006740280796535844,
+            "mean_pred_prob": 0.022236839673342876,
             "k_used": 20
           },
           "hist_gradient_boosting": {
@@ -3314,8 +3316,8 @@
             "roc_auc": 0.7989130434782609,
             "precision_at_k": 0.1,
             "recall_at_k": 0.25,
-            "brier_score": 0.024316549133379526,
-            "mean_pred_prob": 0.01834934269111041,
+            "brier_score": 0.024316549133371914,
+            "mean_pred_prob": 0.01834934269205211,
             "k_used": 20
           },
           "hist_gradient_boosting": {
@@ -3359,8 +3361,8 @@
             "roc_auc": 0.8556485355648535,
             "precision_at_k": 0.05,
             "recall_at_k": 0.5,
-            "brier_score": 0.006562665430460878,
-            "mean_pred_prob": 0.023872777103882206,
+            "brier_score": 0.006562665430457889,
+            "mean_pred_prob": 0.02387277710347491,
             "k_used": 20
           },
           "tier_rule": {
@@ -3386,8 +3388,8 @@
             "roc_auc": 0.8556485355648535,
             "precision_at_k": 0.05,
             "recall_at_k": 0.5,
-            "brier_score": 0.006562665430460878,
-            "mean_pred_prob": 0.023872777103882206,
+            "brier_score": 0.006562665430457889,
+            "mean_pred_prob": 0.02387277710347491,
             "k_used": 20
           },
           "hist_gradient_boosting": {
@@ -3431,8 +3433,8 @@
             "roc_auc": 0.7229729729729729,
             "precision_at_k": 0.1,
             "recall_at_k": 0.5,
-            "brier_score": 0.013585037816183013,
-            "mean_pred_prob": 0.03635252202353938,
+            "brier_score": 0.013585037816421681,
+            "mean_pred_prob": 0.03635252205672176,
             "k_used": 20
           },
           "tier_rule": {
@@ -3458,8 +3460,8 @@
             "roc_auc": 0.7229729729729729,
             "precision_at_k": 0.1,
             "recall_at_k": 0.5,
-            "brier_score": 0.013585037816183013,
-            "mean_pred_prob": 0.03635252202353938,
+            "brier_score": 0.013585037816421681,
+            "mean_pred_prob": 0.03635252205672176,
             "k_used": 20
           },
           "hist_gradient_boosting": {
@@ -3530,8 +3532,8 @@
             "roc_auc": 0.7842323651452283,
             "precision_at_k": 0.05,
             "recall_at_k": 0.125,
-            "brier_score": 0.032562959500423046,
-            "mean_pred_prob": 0.03459017003646058,
+            "brier_score": 0.03256295950044862,
+            "mean_pred_prob": 0.03459017003600094,
             "k_used": 20
           },
           "hist_gradient_boosting": {
@@ -3602,8 +3604,8 @@
             "roc_auc": 0.8360523665659617,
             "precision_at_k": 0.3,
             "recall_at_k": 0.4,
-            "brier_score": 0.03565926840992329,
-            "mean_pred_prob": 0.024878136243547688,
+            "brier_score": 0.03565926840992709,
+            "mean_pred_prob": 0.02487813624351553,
             "k_used": 20
           },
           "hist_gradient_boosting": {
@@ -3647,8 +3649,8 @@
             "roc_auc": 0.8153392330383481,
             "precision_at_k": 0.4,
             "recall_at_k": 0.5333333333333333,
-            "brier_score": 0.04460555858014034,
-            "mean_pred_prob": 0.03290454581722814,
+            "brier_score": 0.04460555858014244,
+            "mean_pred_prob": 0.03290454581722769,
             "k_used": 20
           },
           "tier_rule": {
@@ -3674,8 +3676,8 @@
             "roc_auc": 0.8153392330383481,
             "precision_at_k": 0.4,
             "recall_at_k": 0.5333333333333333,
-            "brier_score": 0.04460555858014034,
-            "mean_pred_prob": 0.03290454581722814,
+            "brier_score": 0.04460555858014244,
+            "mean_pred_prob": 0.03290454581722769,
             "k_used": 20
           },
           "hist_gradient_boosting": {

@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import date, datetime
 import json
+import re
 from pathlib import Path
 import sys
 from typing import Any
@@ -45,6 +46,7 @@ from risk.marginability.labels import (  # noqa: E402
     _prepare_delisted_map,
     _prepare_universe_records,
 )
+from risk.marginability.train import MODEL_DISPLAY_NAMES  # noqa: E402
 from risk.marginability.train import (  # noqa: E402
     DEFAULT_EVAL_PATH,
     DEFAULT_MODEL_PATH,
@@ -201,6 +203,28 @@ def _compute_occlusion_reasons(
     return reasons_out
 
 
+
+def _training_window_gap(bundle: Mapping[str, Any], as_of_d: date) -> str | None:
+    """Why a model may not score `as_of_d`, or None.
+
+    The model may only be used once everything it learned was known: its observation window must be
+    ordered (min <= max), every label it learned was announced after the last observation and by
+    as_of, i.e. trained_as_of_min <= trained_as_of_max < trained_max_next_announce_date <= as_of.
+    """
+    label_cutoff = _strict_iso_date(bundle.get("trained_max_next_announce_date"))
+    if label_cutoff is None:
+        return "label-cutoff-unknown"
+    if label_cutoff > as_of_d:
+        return f"label-cutoff-{label_cutoff.isoformat()}-after-as-of"
+    t_min = _strict_iso_date(bundle.get("trained_as_of_min"))
+    t_max = _strict_iso_date(bundle.get("trained_as_of_max"))
+    if t_min is None or t_max is None:
+        return "training-window-unknown"
+    if not (t_min <= t_max < label_cutoff):
+        return "training-window-inconsistent"
+    return None
+
+
 def score_today(
     as_of: date | datetime | pd.Timestamp | str,
     *,
@@ -226,6 +250,13 @@ def score_today(
     top_reasons_count = int(scoring_cfg.get("top_reasons_count", 5))
 
     bundle = dict(model_bundle) if model_bundle is not None else load_model_bundle(model_path)
+    # Point in time for every caller (dashboard, EOD proposals, replays): a model that learned from a
+    # label announced after as_of (or whose label cutoff is unknown) never scores that session.
+    window_gap = _training_window_gap(bundle, as_of_d)
+    if window_gap is not None:
+        withheld = pd.DataFrame(columns=SCORE_COLUMNS)
+        withheld.attrs["withheld_reason"] = window_gap
+        return withheld
     model = bundle["model"]
     feature_names = list(bundle["feature_names"])
     feature_medians = dict(bundle.get("feature_medians") or {})
@@ -351,9 +382,10 @@ def _compact_eval_summary(
         by_exchange[str(ex)] = ex_entry
 
     selected_model = (
-        (sel.get("selected_model") if isinstance(sel, Mapping) else None)
+        # The scoring model's own family first (the evaluation was verified to be of this model).
+        bnd.get("model_type")
+        or (sel.get("selected_model") if isinstance(sel, Mapping) else None)
         or art.get("model_type")
-        or bnd.get("model_type")
         or "hist_gradient_boosting"
     )
     prob_cal = (
@@ -397,7 +429,8 @@ def _compact_eval_summary(
     if isinstance(sel, Mapping):
         sel_out: dict[str, Any] = {
             "selected_model": sel.get("selected_model"),
-            "selected_display_name": sel.get("selected_display_name"),
+            # Named from the verified scoring model, never copied from the evaluation file.
+            "selected_display_name": MODEL_DISPLAY_NAMES.get(str(selected_model), str(selected_model)),
             "decided_by": sel.get("decided_by"),
             "primary_metric": sel.get("primary_metric"),
             "tie_band": sel.get("tie_band"),
@@ -430,6 +463,171 @@ def _compact_eval_summary(
     return out
 
 
+def _strict_iso_date(raw: Any) -> date | None:
+    """A whole YYYY-MM-DD string (as train.py writes it) or None."""
+    if not isinstance(raw, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+# Everything train.py writes to BOTH the model bundle and the evaluation's model_artifact: together
+# they identify the training run (model family, calibration and hyper-parameters included, so two
+# families trained on the same data and config never share an evaluation).
+_FINGERPRINT_KEYS = (
+    "config_hash",
+    "model_type",
+    "model_version",
+    "probability_calibrated",
+    "calibration_method",
+    "score_semantics",
+    "selected_params",
+    "trained_on_rows",
+    "trained_on_positives",
+    "trained_base_rate",
+    "trained_as_of_min",
+    "trained_as_of_max",
+    "trained_max_next_announce_date",
+)
+# train.py writes one id per training run to both artifacts; an evaluation without it (older
+# artifacts) or with another run's id is never shown for this model.
+_RUN_ID_RE = re.compile(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}")  # uuid4().hex, as train.py writes
+
+
+def _fingerprint_gap(eval_payload: Mapping[str, Any], art: Mapping[str, Any], bundle: Mapping[str, Any]) -> str | None:
+    mismatch = "evaluation does not belong to this model (training fingerprint mismatch)"
+    for key in _FINGERPRINT_KEYS:
+        model_val, eval_val = bundle.get(key), art.get(key)
+        if model_val is None or eval_val is None or model_val != eval_val:
+            return mismatch
+    # The run-level config hash is checked on its own: a conflicting top-level hash is never masked
+    # by a matching model_artifact one.
+    if eval_payload.get("config_hash") != bundle.get("config_hash"):
+        return mismatch
+    # Every other level that names the model must name THIS model (the MLST panel reads them).
+    if eval_payload.get("model_version") != bundle.get("model_version"):
+        return mismatch
+    selection = eval_payload.get("model_selection")
+    if isinstance(selection, Mapping) and selection.get("selected_model") not in (None, bundle.get("model_type")):
+        return mismatch
+    names = bundle.get("feature_names")
+    if not isinstance(names, (list, tuple)) or art.get("feature_count") != len(names):
+        return mismatch
+    run_id = bundle.get("training_run_id")
+    if not isinstance(run_id, str) or not _RUN_ID_RE.fullmatch(run_id) or art.get("training_run_id") != run_id:
+        return mismatch
+    return None
+
+
+def _inner_split_gap(inner: Mapping[str, Any], art: Mapping[str, Any]) -> str | None:
+    """The inner selection split shown on MLST: valid dates, in order, inside the verified training window."""
+    cutoff = _strict_iso_date(inner.get("inner_cutoff"))
+    train_max = _strict_iso_date(inner.get("inner_train_max_as_of"))
+    train_labels = _strict_iso_date(inner.get("inner_train_max_next_announce_date"))
+    outer_max = _strict_iso_date(inner.get("outer_train_as_of_max"))
+    window_max = _strict_iso_date(art.get("trained_as_of_max"))
+    window_min = _strict_iso_date(art.get("trained_as_of_min"))
+    outer_min = _strict_iso_date(inner.get("outer_train_as_of_min"))
+    raw_val = inner.get("inner_val_dates")
+    val = [_strict_iso_date(d) for d in raw_val] if isinstance(raw_val, list) and raw_val else [None]
+    if None in (cutoff, train_max, train_labels, outer_max, window_max, window_min, outer_min) or None in val:
+        return "inner split dates invalid"
+    if not (window_min <= outer_min <= train_max < train_labels <= cutoff and outer_max <= window_max
+            and all(cutoff <= d <= outer_max for d in val)
+            and all(a < b for a, b in zip(val, val[1:]))):
+        return "inner split dates out of order"
+    return None
+
+
+def _fold_set_gap(part: str, block: Mapping[str, Any], folds: list[Any]) -> str | None:
+    """Every fold behind the published statistics must be present exactly once, with its dates in order
+    (training labels <= decision date < its label announcement)."""
+    keys: list[tuple[str, str]] = []
+    for f in folds:
+        ex, ao = f.get("exchange"), f.get("as_of")
+        if not isinstance(ex, str) or not ex or not isinstance(ao, str):
+            return f"{part} folds duplicated or unidentified"
+        decided, announced = _strict_iso_date(ao), _strict_iso_date(f.get("next_list_announce_date"))
+        trained = _strict_iso_date(f.get("train_max_next_announce_date"))
+        train_rows_max = _strict_iso_date(f.get("train_max_as_of"))
+        selected = _strict_iso_date(f.get("selection_inner_cutoff"))
+        if (decided is None or announced is None or trained is None or train_rows_max is None or selected is None
+                or not (selected <= train_rows_max < trained <= decided < announced)):
+            return f"{part} fold dates invalid or out of order"
+        keys.append((ex, ao))
+    if len(set(keys)) != len(keys):
+        return f"{part} folds duplicated or unidentified"
+    summary = block.get("summary")
+    if not isinstance(summary, Mapping) or summary.get("folds_evaluated") != len(keys):
+        return f"{part} fold count does not match its summary"
+    by_ex = block.get("by_exchange")
+    if not isinstance(by_ex, Mapping) or not by_ex:
+        return f"{part} per-exchange statistics missing"
+    if by_ex:
+        counts: dict[Any, int] = {}
+        for ex, _ in keys:
+            counts[ex] = counts.get(ex, 0) + 1
+        for ex, stats in by_ex.items():
+            if not isinstance(stats, Mapping) or stats.get("folds_evaluated") != counts.pop(ex, 0):
+                return f"{part} fold count does not match the {ex} statistics"
+        if counts:
+            return f"{part} folds of an exchange without statistics"
+    return None
+
+
+def _eval_point_in_time_gap(eval_payload: Mapping[str, Any] | None, bundle: Mapping[str, Any], as_of: date) -> str | None:
+    """Why the evaluation file cannot be shown for ``as_of`` (None when it can).
+
+    The file must describe THIS model (same training fingerprint) and every label it used (final
+    training, inner selection split, each primary/secondary walk-forward fold) must have been
+    announced by ``as_of``; anything missing or malformed withholds it.
+    """
+    if not eval_payload:
+        return None  # nothing to publish anyway
+    art = eval_payload.get("model_artifact")
+    if not isinstance(art, Mapping):
+        return "evaluation does not belong to this model (training fingerprint mismatch)"
+    gap = _fingerprint_gap(eval_payload, art, bundle)
+    if gap:
+        return gap
+    dates: list[Any] = [art.get("trained_max_next_announce_date")]
+    selection = eval_payload.get("model_selection")
+    if selection is not None and not isinstance(selection, Mapping):
+        return "model selection malformed"
+    inner = (selection or {}).get("inner_split")
+    if inner is not None and not isinstance(inner, Mapping):
+        return "inner split malformed"
+    if inner and inner.get("available"):
+        gap = _inner_split_gap(inner, art)
+        if gap:
+            return gap
+        dates.append(inner.get("inner_train_max_next_announce_date"))
+    for part in ("primary", "secondary"):
+        block = eval_payload.get(part)
+        if block is None:
+            continue
+        folds = block.get("folds") if isinstance(block, Mapping) else None
+        if not isinstance(folds, list) or not folds:
+            return f"{part} folds missing"
+        for fold in folds:
+            if not isinstance(fold, Mapping):
+                return f"{part} fold malformed"
+            dates.append(fold.get("next_list_announce_date"))
+            dates.append(fold.get("train_max_next_announce_date"))
+        gap = _fold_set_gap(part, block, folds)
+        if gap:
+            return gap
+    parsed = [_strict_iso_date(d) for d in dates]
+    if any(d is None for d in parsed):
+        return "label announcement date unknown"
+    latest = max(parsed)
+    if latest > as_of:
+        return f"labels announced up to {latest.isoformat()}, after as_of"
+    return None
+
+
 def build_marginability_bundle_payload(
     as_of: date | datetime | pd.Timestamp | str,
     *,
@@ -458,9 +656,35 @@ def build_marginability_bundle_payload(
     data_mode = str(scoring_cfg.get("data_mode", "full_market_live"))
 
     bundle = dict(model_bundle) if model_bundle is not None else load_model_bundle(model_path)
+    model_version = str(bundle.get("model_version", model_cfg.get("model_version", "0.1.0")))
+
+    # Point-in-time: a model whose training labels were announced after as_of (or whose label
+    # cutoff is unknown) must not score or describe that session; publish an explicit gap instead.
+    label_cutoff = _strict_iso_date(bundle.get("trained_max_next_announce_date"))
+    window_gap = _training_window_gap(bundle, as_of_d)
+    if window_gap is not None:
+        return {
+            "as_of": as_of_d.isoformat(),
+            "model_version": model_version,
+            "eval_summary": {},
+            "scores_top": [],
+            "data_mode": data_mode,
+            "unavailable_reason": (
+                "model label cutoff unknown"
+                if label_cutoff is None
+                else f"model trained on labels announced up to {label_cutoff.isoformat()}, after as_of"
+                if label_cutoff > as_of_d
+                else f"model training window invalid ({window_gap})"
+            ),
+        }
     if eval_payload is None:
         ep = Path(eval_path)
         eval_payload = json.loads(ep.read_text(encoding="utf-8")) if ep.exists() else {}
+    # The evaluation file is a separate artifact: publish it only if it belongs to this model and its
+    # own labels were announced by as_of; otherwise the metrics would describe the future.
+    eval_unavailable_reason = _eval_point_in_time_gap(eval_payload, bundle, as_of_d)
+    if eval_unavailable_reason:
+        eval_payload = {}
 
     scores_df = score_today(
         as_of_d,
@@ -488,8 +712,9 @@ def build_marginability_bundle_payload(
 
     return {
         "as_of": as_of_d.isoformat(),
-        "model_version": str(bundle.get("model_version", model_cfg.get("model_version", "0.1.0"))),
+        "model_version": model_version,
         "eval_summary": _compact_eval_summary(eval_payload, model_bundle=bundle),
         "scores_top": scores_top,
         "data_mode": data_mode,
+        **({"unavailable_reason": f"evaluation withheld: {eval_unavailable_reason}"} if eval_unavailable_reason else {}),
     }
