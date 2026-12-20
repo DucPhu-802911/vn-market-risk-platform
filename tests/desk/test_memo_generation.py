@@ -1029,7 +1029,7 @@ def test_decisions_scoped_to_as_of_cutoff_and_session() -> None:
         retriever=retriever,
     )
 
-    assert ctx_base.prompt_facts["decisions"] == {
+    assert ctx_base.prompt_facts["decisions"] == {"available": True,
         "total_decisions": 1,
         "approve_count": 1,
         "override_count": 0,
@@ -2264,6 +2264,24 @@ def test_small_shortfall_changes_use_exact_integer_vnd() -> None:
     assert "tăng 2000 đồng" in draft.rendered_markdown and "51000 đồng" in draft.rendered_markdown
 
 
+def test_memo_build_scales_to_a_full_loan_book() -> None:
+    """5,000+ known identifiers used to cost ~6 minutes (one regex compile per ID per string)."""
+    import time
+
+    from risk.desk.memo import _contains_account_pii, _redact_account_identifiers
+
+    rows = [_mapping_call_row(f"KH{i:05d}" if i % 2 else str(700000 + i)) for i in range(5000)]
+    started = time.monotonic()
+    ctx = _ctx_with(call_rows=rows, decisions=[])
+    draft = build_deterministic_memo(ctx)
+    assert isinstance(draft, MemoDraft) and draft.guard_meta.guard_passed
+    assert time.monotonic() - started < 30
+    # Same matching semantics as before: case-insensitive alpha IDs, whole-run numeric IDs with context.
+    ids = ("KH00001", "700002")
+    assert _redact_account_identifiers("ghi chú kh00001 và tài khoản 700002", ids) == "ghi chú [REDACTED] và tài khoản [REDACTED]"
+    assert not _contains_account_pii("giá 7000020 đồng, mã XKH00001", forbidden_ids=ids)
+
+
 # ---------------------------------------------------------------------------
 # Review round 7 follow-ups (MEDIUM/LOW)
 # ---------------------------------------------------------------------------
@@ -2281,7 +2299,7 @@ def test_official_list_coverage_gaps_are_reported() -> None:
     off = ctx.prompt_facts["official_ineligible"]
     assert off["missing_coverage_exchanges"] == ["HNX"] and off["data_status"] == "partial"
     md = build_deterministic_memo(ctx).rendered_markdown
-    assert "Thiếu dữ liệu danh sách đầy đủ của Sở" in md and "sàn HNX do thiếu dữ liệu danh sách gốc" in md
+    assert "Thiếu dữ liệu danh sách đầy đủ của Sở" in md and "sàn HNX do thiếu danh sách gốc ở phiên này hoặc phiên trước" in md
     old = build_memo_context(date(2020, 1, 6), proposals=[], decisions=[], call_rows=[],
                              official_lists=_sample_official_lists(), retriever=_offline_retriever())
     assert old.prompt_facts["official_ineligible"]["missing_coverage_exchanges"] == ["HNX", "HOSE"]
@@ -2349,3 +2367,55 @@ def test_previous_session_dates_must_precede_as_of(field: str, offset_days: int)
             retriever=_offline_retriever(),
             **kwargs,
         )
+
+
+def test_partial_official_coverage_never_states_a_complete_total() -> None:
+    """Round 9 HIGH: HNX has only a supplementary announcement, so no full total may be published."""
+    ctx = build_memo_context(
+        date(2026, 12, 11),
+        proposals=_sample_proposals(),
+        decisions=_sample_decisions(),
+        call_rows=_sample_call_rows(3),
+        disclosures=_sample_disclosures(),
+        official_lists=_sample_official_lists(),
+        retriever=_offline_retriever(),
+    )
+    draft = generate_daily_memo(ctx, use_llm=False)
+    assert isinstance(draft, MemoDraft) and draft.guard_meta.guard_passed
+    overview = next(s.body for s in draft.sections if s.id == "market_overview")
+    assert "hiện có 2 mã" not in overview and "(HNX: 1, HOSE: 1)" not in overview
+    assert "theo sàn có danh sách gốc: HOSE: 1" in overview
+    assert "tổng chưa xác định): HNX: 1" in overview
+    # Round 10: the uncovered exchange's count is what is currently recorded, not "new additions".
+    assert "thông báo bổ sung" not in overview and "mới ghi nhận" not in overview
+
+
+def test_first_session_with_a_full_list_reports_no_verified_changes() -> None:
+    """Round 10 HIGH: the previous session had no HOSE full list, so its whole list is not "new"."""
+    lists = _sample_official_lists()
+    first = lists.iloc[[0]].copy()
+    first["announce_date"] = first["effective_date"] = "2026-12-11"
+    first_list = pd.concat([first, first.assign(ticker="NEW2")], ignore_index=True)
+    ctx = build_memo_context(date(2026, 12, 11), proposals=[], decisions=[], call_rows=[],
+                             official_lists=first_list, retriever=_offline_retriever())
+    off = ctx.prompt_facts["official_ineligible"]
+    assert off["newly_added_tickers"] == [] and off["delta_official_ineligible_count"] is None
+    assert "HOSE" in off["delta_unconfirmed_exchanges"]
+    draft = generate_daily_memo(ctx, use_llm=False)
+    body = "\n".join(s.body for s in draft.sections)
+    assert "OLD1" not in body and "NEW2" not in body
+    assert "phiên này hoặc phiên trước" in body
+
+
+def test_changes_are_reported_where_both_sessions_have_a_full_list() -> None:
+    lists = _sample_official_lists()
+    added = lists.iloc[[0]].copy()
+    added["announce_date"] = added["effective_date"] = "2026-12-11"
+    added["ticker"] = "ADD1"
+    added["list_type"] = "addition"
+    ctx = build_memo_context(date(2026, 12, 11), proposals=[], decisions=[], call_rows=[],
+                             official_lists=pd.concat([lists, added], ignore_index=True),
+                             retriever=_offline_retriever())
+    off = ctx.prompt_facts["official_ineligible"]
+    assert off["newly_added_tickers"] == ["ADD1"]  # HOSE is comparable; HNX's HBS is not verified
+    assert off["delta_comparable_exchanges"] == ["HOSE"]
