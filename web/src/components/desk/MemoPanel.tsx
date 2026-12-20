@@ -90,10 +90,10 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
   const editingIdRef = useRef<string | null>(null);
   editingIdRef.current = editingId;
   const editing = editingId !== null && memo !== null && memo.id === editingId;
-  // A draft replaced while it was being edited: its unsaved text stays viewable (read-only) to copy.
-  const [orphanIds, setOrphanIds] = useState<string[]>([]);
-  const orphanIdsRef = useRef<string[]>(orphanIds);
-  orphanIdsRef.current = orphanIds;
+  // Unsaved text of an edit session whose memo stopped being an editable draft: an immutable copy
+  // (taken when the session ended) stays viewable read-only, independent of any later edit session.
+  type OrphanCopy = { key: string; memoId: string; revision: number; sections: Array<[string, string]>; note: string };
+  const [orphans, setOrphans] = useState<OrphanCopy[]>([]);
   const [editBuffer, setEditBuffer] = useState<Record<string, string>>({});
   // Edit notes belong to one memo: a replaced draft's note never travels to the next draft.
   const [editNotes, setEditNotes] = useState<Record<string, string>>({});
@@ -115,6 +115,48 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
   const editBufferRef = useRef(editBuffer);
   editBufferRef.current = editBuffer;
   const [conflictSections, setConflictSections] = useState<string[]>([]);
+
+  /** End the edit sessions of memos that are no longer editable drafts. ``rows`` are the memos just
+   *  loaded; with ``complete`` a session whose memo is missing from them ended too (replaced). */
+  const endStaleSessions = (rows: Array<Pick<MemoRow, 'id' | 'status'>>, complete: boolean) => {
+    const bases = editBasesRef.current;
+    const ended = Object.keys(bases).filter((id) => {
+      const row = rows.find((m) => m.id === id);
+      if (!row) return complete;
+      return row.status !== 'draft' && row.status !== 'rejected';
+    });
+    if (!ended.length) return;
+    const buffer = editBufferRef.current;
+    const notes = editNotesRef.current;
+    const copies: OrphanCopy[] = [];
+    for (const id of ended) {
+      const sections = Object.entries(bases[id].bodies).map(
+        ([sid, body]) => [sid, buffer[`${id}:${sid}`] ?? body] as [string, string]
+      );
+      // Sessions with nothing unsaved simply end; only real unsaved text or notes are kept.
+      if (notes[id] || sections.some(([sid, text]) => text !== bases[id].bodies[sid])) {
+        copies.push({ key: `${id}:${bases[id].revision}:${Date.now()}`, memoId: id, revision: bases[id].revision,
+          sections, note: notes[id] ?? '' });
+      }
+    }
+    // The session itself (base, buffer, note) is cleared: a later session starts from the current revision.
+    setEditBases((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !ended.includes(id))));
+    setEditBuffer((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !ended.includes(k.split(':')[0]))));
+    setEditNotes((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !ended.includes(id))));
+    if (editingIdRef.current && ended.includes(editingIdRef.current)) {
+      setEditingId(null);
+      setConflictSections([]);
+    }
+    if (copies.length) {
+      setOrphans((prev) => [...prev, ...copies]);
+      setNotice(
+        'A draft you were editing is no longer an editable live draft (replaced, submitted, approved or not ' +
+          'loadable). Your unsaved text is kept below (read-only) to copy; press "Chỉnh sửa" to edit the current draft.'
+      );
+    }
+  };
+  const endStaleSessionsRef = useRef(endStaleSessions);
+  endStaleSessionsRef.current = endStaleSessions;
 
   const idemKeys = useRef<Map<string, string>>(new Map());
   const workspaceGenRef = useRef<string>(workspaceId);
@@ -141,6 +183,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         if (gen !== requestGenRef.current || reqWs !== workspaceGenRef.current) return;
         setMemo(detail.memo);
         setRevisions(detail.revisions);
+        endStaleSessionsRef.current([detail.memo], false);
       } catch (err) {
         if (gen !== requestGenRef.current || reqWs !== workspaceGenRef.current) return;
         // Never leave another session's memo on screen (and actionable) after a failed load.
@@ -179,37 +222,8 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         setIsStaleOffline(false);
         setErrorBanner(null);
         // Every memo with an unsaved edit session (the open one or one left for another memo) whose
-        // memo is no longer an editable live draft (replaced, submitted, approved, or not loadable):
-        // end that session and keep its unsaved text and note on screen to copy.
-        const ended = Object.keys(editBasesRef.current).filter((id) => {
-          if (orphanIdsRef.current.includes(id)) return false;
-          const row = live.find((m) => m.id === id);
-          return !row || (row.status !== 'draft' && row.status !== 'rejected');
-        });
-        // Sessions with nothing unsaved simply end; only real unsaved text or notes are kept.
-        const unsaved = (id: string) =>
-          Boolean(editNotesRef.current[id]) ||
-          Object.entries(editBasesRef.current[id].bodies).some(([sid, body]) => {
-            const mine = editBufferRef.current[`${id}:${sid}`];
-            return mine !== undefined && mine !== body;
-          });
-        const lost = ended.filter(unsaved);
-        const quiet = ended.filter((id) => !unsaved(id));
-        if (quiet.length) {
-          setEditBases((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !quiet.includes(id))));
-          if (editingIdRef.current && quiet.includes(editingIdRef.current)) setEditingId(null);
-        }
-        if (lost.length) {
-          setOrphanIds((prev) => [...prev, ...lost.filter((id) => !prev.includes(id))]);
-          if (editingIdRef.current && lost.includes(editingIdRef.current)) {
-            setEditingId(null);
-            setConflictSections([]);
-          }
-          setNotice(
-            'A draft you were editing is no longer an editable live draft (replaced, submitted, approved or not ' +
-              'loadable). Your unsaved text is kept below (read-only) to copy; press "Chỉnh sửa" to edit the current draft.'
-          );
-        }
+        // memo is no longer an editable live draft (replaced, submitted, approved, or not loadable).
+        endStaleSessionsRef.current(live, true);
         const pick = (preferId && live.find((m) => m.id === preferId)) || live[0] || null;
         setSelectedId(pick?.id ?? null);
         if (pick) {
@@ -246,7 +260,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
       setEditingId(null);
       setEditBuffer({});
       setEditBases({});
-      setOrphanIds([]);
+      setOrphans([]);
       setConflictSections([]);
       setEditNotes({});
       setRejectReason('');
@@ -267,7 +281,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
     setEditingId(null);
     setEditBuffer({});
     setEditBases({});
-    setOrphanIds([]);
+    setOrphans([]);
     setConflictSections([]);
     setEditNotes({});
     setRejectReason('');
@@ -353,19 +367,9 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
     setEditingId(memo.id);
   };
 
-  const discardOrphan = (gone: string) => {
-    setEditBuffer((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith(`${gone}:`))));
-    setEditBases((prev) => {
-      const next = { ...prev };
-      delete next[gone];
-      return next;
-    });
-    setEditNotes((prev) => {
-      const next = { ...prev };
-      delete next[gone];
-      return next;
-    });
-    setOrphanIds((prev) => prev.filter((id) => id !== gone));
+  // Discarding a kept copy never touches any edit session (the copy is independent of them).
+  const discardOrphan = (key: string) => {
+    setOrphans((prev) => prev.filter((o) => o.key !== key));
     setNotice(null);
   };
 
@@ -592,35 +596,28 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         </div>
       )}
       {role === 'visitor' && <div className="desk-readonly-note">Read-only: sign in as maker or checker to act.</div>}
-      {orphanIds
-        .filter((oid) => editBases[oid])
-        .map((oid) => (
-          <div key={oid} className="memo-orphan" data-testid="memo-orphan-draft" data-memo-id={oid}>
-            <div className="memo-orphan-head">
-              <span>Unsaved text from a replaced draft (read-only, rev {editBases[oid].revision})</span>
-              <button type="button" className="btn btn-xs" onClick={() => discardOrphan(oid)}>
-                Bỏ bản cũ
-              </button>
-            </div>
-            {Object.keys(editBases[oid].bodies).map((sid) => (
-              <label key={sid} className="memo-orphan-section">
-                <span className="mono">{sid}</span>
-                <textarea
-                  readOnly
-                  className="memo-orphan-text"
-                  data-testid={`memo-orphan-${sid}`}
-                  value={editBuffer[`${oid}:${sid}`] ?? editBases[oid].bodies[sid]}
-                />
-              </label>
-            ))}
-            {editNotes[oid] && (
-              <label className="memo-orphan-section">
-                <span className="mono">edit_note</span>
-                <textarea readOnly className="memo-orphan-text" data-testid="memo-orphan-note" value={editNotes[oid]} />
-              </label>
-            )}
+      {orphans.map((o) => (
+        <div key={o.key} className="memo-orphan" data-testid="memo-orphan-draft" data-memo-id={o.memoId}>
+          <div className="memo-orphan-head">
+            <span>Unsaved text from a draft that is no longer editable (read-only, rev {o.revision})</span>
+            <button type="button" className="btn btn-xs" onClick={() => discardOrphan(o.key)}>
+              Bỏ bản cũ
+            </button>
           </div>
-        ))}
+          {o.sections.map(([sid, text]) => (
+            <label key={sid} className="memo-orphan-section">
+              <span className="mono">{sid}</span>
+              <textarea readOnly className="memo-orphan-text" data-testid={`memo-orphan-${sid}`} value={text} />
+            </label>
+          ))}
+          {o.note && (
+            <label className="memo-orphan-section">
+              <span className="mono">edit_note</span>
+              <textarea readOnly className="memo-orphan-text" data-testid="memo-orphan-note" value={o.note} />
+            </label>
+          )}
+        </div>
+      ))}
 
       {loading && !memo ? (
         <div className="desk-empty-inline">

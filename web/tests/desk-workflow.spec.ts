@@ -2240,3 +2240,86 @@ test('memo_unsaved_edit_of_a_memo_left_for_another_is_kept_when_it_is_replaced',
   await memoPanel.getByRole('button', { name: /^Refresh$/ }).click();
   await expect(memoPanel.getByTestId('memo-orphan-market_overview')).toHaveValue('- Sửa dở trên memo A.');
 });
+
+test('memo_reopened_after_submit_and_reject_starts_from_the_current_revision', async ({ page }) => {
+  const state = createInitialState();
+  await installDeskMocks(page, state);
+  await page.goto('/');
+  await page.locator('.sidebar button[title="Risk Memo [MEMO]"]').click();
+  const memoPanel = page.locator('[data-panel-id="memo"]');
+  await page.getByRole('button', { name: /Sign In as Maker/i }).click();
+  await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
+  const seed = state.memos[0];
+
+  // Session 1: opened without changes; another maker edits section 4 and submits meanwhile.
+  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  seed.sections = seed.sections.map((x: Record<string, any>) =>
+    x.id === 'disclosures_and_watch' ? { ...x, body: '- Bản của người khác.' } : x);
+  seed.status = 'submitted';
+  seed.revision += 2;
+  await memoPanel.getByRole('button', { name: /^Refresh$/ }).click();
+  await expect(memoPanel.getByTestId('memo-status')).toHaveText('submitted');
+  await expect(memoPanel.getByTestId('memo-orphan-draft')).toHaveCount(0); // nothing unsaved: no copy
+  // The checker rejects; the maker reopens: the new session starts from the current text.
+  seed.status = 'rejected';
+  seed.checker_reason = 'bổ sung';
+  seed.revision += 1;
+  await memoPanel.getByRole('button', { name: /^Refresh$/ }).click();
+  await expect(memoPanel.getByTestId('memo-status')).toHaveText('rejected');
+  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await expect(memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/)).toHaveValue('- Bản của người khác.');
+  await memoPanel.getByLabel(/Edit 1\. Bối cảnh/).fill('- Phiên ngày 2026-12-11 ghi nhận tổng 2 đề xuất (rà soát lại).');
+  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await expect(memoPanel.getByTestId('memo-section-market_overview')).toContainText('rà soát lại');
+  expect(seed.sections.find((x: Record<string, any>) => x.id === 'disclosures_and_watch').body).toBe('- Bản của người khác.');
+});
+
+test('memo_kept_copy_is_independent_of_a_new_session_on_the_same_memo', async ({ page }) => {
+  const state = createInitialState();
+  await installDeskMocks(page, state);
+  await page.goto('/');
+  await page.locator('.sidebar button[title="Risk Memo [MEMO]"]').click();
+  const memoPanel = page.locator('[data-panel-id="memo"]');
+  await page.getByRole('button', { name: /Sign In as Maker/i }).click();
+  await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
+  const seed = state.memos[0];
+  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/).fill('- Bản cũ chưa lưu.');
+  seed.status = 'submitted';
+  seed.revision += 1;
+  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await expect(memoPanel.getByTestId('memo-orphan-disclosures_and_watch')).toHaveValue('- Bản cũ chưa lưu.');
+  seed.status = 'rejected';
+  seed.revision += 1;
+  await memoPanel.getByRole('button', { name: /^Refresh$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  const editor = memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/);
+  await expect(editor).toHaveValue('- 2026-12-11 | LGC (HOSE): chậm công bố thông tin.');
+  await editor.fill('- Bản mới đang sửa.');
+  // The kept copy does not follow the new session, and discarding it keeps the new session.
+  await expect(memoPanel.getByTestId('memo-orphan-disclosures_and_watch')).toHaveValue('- Bản cũ chưa lưu.');
+  await memoPanel.getByRole('button', { name: /Bỏ bản cũ/ }).click();
+  await expect(memoPanel.getByTestId('memo-orphan-draft')).toHaveCount(0);
+  await expect(editor).toHaveValue('- Bản mới đang sửa.');
+});
+
+test('memo_switching_back_to_a_memo_submitted_meanwhile_keeps_the_unsaved_text', async ({ page }) => {
+  const state = createInitialState();
+  const first = state.memos[0];
+  state.memos.unshift(seedMemo(first.workspace_id, 'dddddddd-dddd-4ddd-8ddd-0000000000e2', { as_of: '2026-12-10' }));
+  await installDeskMocks(page, state);
+  await page.goto('/');
+  await page.locator('.sidebar button[title="Risk Memo [MEMO]"]').click();
+  const memoPanel = page.locator('[data-panel-id="memo"]');
+  await page.getByRole('button', { name: /Sign In as Maker/i }).click();
+  await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
+  await memoPanel.getByLabel('Memo session').selectOption(first.id);
+  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByLabel(/Edit 1\. Bối cảnh/).fill('- Sửa dở trên A.');
+  await memoPanel.getByLabel('Memo session').selectOption('dddddddd-dddd-4ddd-8ddd-0000000000e2');
+  first.status = 'submitted';
+  first.revision += 1;
+  await memoPanel.getByLabel('Memo session').selectOption(first.id); // detail only, no list reload
+  await expect(memoPanel.getByTestId('memo-status')).toHaveText('submitted');
+  await expect(memoPanel.getByTestId('memo-orphan-market_overview')).toHaveValue('- Sửa dở trên A.');
+});

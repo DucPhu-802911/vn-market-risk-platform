@@ -301,7 +301,8 @@ def test_bundle_payload_schema_and_no_official_list_overlap(tmp_path: Path) -> N
     eval_stub["primary"]["folds"] = [
         # training labels <= decision date < its label announcement <= as_of (2025-01-10)
         {"exchange": ex, "as_of": f"2024-{m:02d}-28", "next_list_announce_date": f"2024-{m + 1:02d}-20",
-         "train_max_next_announce_date": cutoff, "train_max_as_of": f"2024-{m:02d}-01"}
+         "train_max_next_announce_date": cutoff, "train_max_as_of": bundle["trained_as_of_max"],
+         "selection_inner_cutoff": bundle["trained_as_of_min"]}
         for ex in ("HOSE", "HNX") for m in range(1, 6)
     ]  # 10 folds, as the summary states
 
@@ -390,12 +391,17 @@ def test_bundle_payload_schema_and_no_official_list_overlap(tmp_path: Path) -> N
     assert "fingerprint" in _eval_point_in_time_gap(
         {**eval_stub, "model_artifact": {**art, "training_run_id": "0" * 32}}, nil, as_of)
     ta = bundle["trained_as_of_max"]
-    inner_ok = {"available": True, "inner_cutoff": ta, "inner_train_max_as_of": "2000-01-03",
+    t0 = bundle["trained_as_of_min"]
+    inner_ok = {"available": True, "inner_cutoff": ta, "inner_train_max_as_of": t0, "outer_train_as_of_min": t0,
                 "inner_train_max_next_announce_date": ta, "inner_val_dates": [ta], "outer_train_as_of_max": ta}
     assert _gap({**eval_stub, "model_selection": {"inner_split": inner_ok}}) is None
     for bad_inner in ({**inner_ok, "inner_val_dates": ["2026-12-31"]}, {**inner_ok, "inner_train_max_as_of": ta},
-                      {**inner_ok, "inner_cutoff": "bad"}, {**inner_ok, "outer_train_as_of_max": "2099-01-01"}):
+                      {**inner_ok, "inner_cutoff": "bad"}, {**inner_ok, "outer_train_as_of_max": "2099-01-01"},
+                      {**inner_ok, "inner_train_max_as_of": "2000-01-03"}, {**inner_ok, "inner_val_dates": [ta, ta]}):
         assert "inner split" in _gap({**eval_stub, "model_selection": {"inner_split": bad_inner}})
+    # Round 8: the fold's model selection must precede its training rows.
+    assert _gap({**eval_stub, "primary": {**eval_stub["primary"], "folds": [
+        {**f0, "selection_inner_cutoff": "2024-12-31"}, *eval_stub["primary"]["folds"][1:]]}}) is not None
     # Per-exchange statistics are required.
     assert "per-exchange" in _gap({**eval_stub, "primary": {**eval_stub["primary"], "by_exchange": {}}})
     # A conflicting top-level config hash is not masked by a matching model_artifact one.
@@ -605,6 +611,7 @@ def test_score_today_percentile_features_identical_to_training_same_as_of(tmp_pa
     rec_bundle = {
         "model": _RecordingModel(),
         "model_version": cfg["model_version"],
+        "trained_max_next_announce_date": "2024-10-01",  # labels known before as_of
         "feature_names": feature_names,
         "feature_medians": {c: 0.0 for c in feature_names},
     }
@@ -676,3 +683,16 @@ def test_bundle_payload_withholds_model_output_when_labels_postdate_as_of(cutoff
     payload = build_marginability_bundle_payload(as_of=date(2025, 1, 10), model_bundle=stub, eval_payload={})
     assert payload["scores_top"] == [] and payload["eval_summary"] == {}
     assert payload["unavailable_reason"]
+
+
+def test_score_today_withholds_scores_from_a_model_that_learned_later_labels(tmp_path: Path) -> None:
+    """Round 8 HIGH: every caller (EOD proposals included) gets no model scores before the label cutoff."""
+    bundle = _train_tiny_bundle(tmp_path)
+    cutoff = date.fromisoformat(bundle["trained_max_next_announce_date"])
+    early = score_today(cutoff - pd.Timedelta(days=1), model_bundle=bundle, ohlcv=pd.DataFrame(),
+                        lists=pd.DataFrame(), universe_history=pd.DataFrame())
+    assert early.empty and list(early.columns) == ["ticker", "exchange", "p_ineligible_next", "top_reasons"]
+    assert "after-as-of" in early.attrs["withheld_reason"]
+    unknown = score_today(cutoff, model_bundle={**bundle, "trained_max_next_announce_date": None},
+                          ohlcv=pd.DataFrame(), lists=pd.DataFrame(), universe_history=pd.DataFrame())
+    assert unknown.empty and unknown.attrs["withheld_reason"] == "label-cutoff-unknown"

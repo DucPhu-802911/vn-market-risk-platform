@@ -228,6 +228,15 @@ def score_today(
     top_reasons_count = int(scoring_cfg.get("top_reasons_count", 5))
 
     bundle = dict(model_bundle) if model_bundle is not None else load_model_bundle(model_path)
+    # Point in time for every caller (dashboard, EOD proposals, replays): a model that learned from a
+    # label announced after as_of (or whose label cutoff is unknown) never scores that session.
+    label_cutoff = _strict_iso_date(bundle.get("trained_max_next_announce_date"))
+    if label_cutoff is None or label_cutoff > as_of_d:
+        withheld = pd.DataFrame(columns=SCORE_COLUMNS)
+        withheld.attrs["withheld_reason"] = (
+            "label-cutoff-unknown" if label_cutoff is None else f"label-cutoff-{label_cutoff.isoformat()}-after-as-of"
+        )
+        return withheld
     model = bundle["model"]
     feature_names = list(bundle["feature_names"])
     feature_medians = dict(bundle.get("feature_medians") or {})
@@ -499,12 +508,15 @@ def _inner_split_gap(inner: Mapping[str, Any], art: Mapping[str, Any]) -> str | 
     train_labels = _strict_iso_date(inner.get("inner_train_max_next_announce_date"))
     outer_max = _strict_iso_date(inner.get("outer_train_as_of_max"))
     window_max = _strict_iso_date(art.get("trained_as_of_max"))
+    window_min = _strict_iso_date(art.get("trained_as_of_min"))
+    outer_min = _strict_iso_date(inner.get("outer_train_as_of_min"))
     raw_val = inner.get("inner_val_dates")
     val = [_strict_iso_date(d) for d in raw_val] if isinstance(raw_val, list) and raw_val else [None]
-    if None in (cutoff, train_max, train_labels, outer_max, window_max) or None in val:
+    if None in (cutoff, train_max, train_labels, outer_max, window_max, window_min, outer_min) or None in val:
         return "inner split dates invalid"
-    if not (train_max < cutoff and train_labels <= cutoff and outer_max <= window_max
-            and all(cutoff <= d <= outer_max for d in val)):
+    if not (window_min <= outer_min <= train_max < train_labels <= cutoff and outer_max <= window_max
+            and all(cutoff <= d <= outer_max for d in val)
+            and all(a < b for a, b in zip(val, val[1:]))):
         return "inner split dates out of order"
     return None
 
@@ -520,8 +532,9 @@ def _fold_set_gap(part: str, block: Mapping[str, Any], folds: list[Any]) -> str 
         decided, announced = _strict_iso_date(ao), _strict_iso_date(f.get("next_list_announce_date"))
         trained = _strict_iso_date(f.get("train_max_next_announce_date"))
         train_rows_max = _strict_iso_date(f.get("train_max_as_of"))
-        if (decided is None or announced is None or trained is None or train_rows_max is None
-                or not (trained <= decided < announced) or not train_rows_max < decided):
+        selected = _strict_iso_date(f.get("selection_inner_cutoff"))
+        if (decided is None or announced is None or trained is None or train_rows_max is None or selected is None
+                or not (selected <= train_rows_max < trained <= decided < announced)):
             return f"{part} fold dates invalid or out of order"
         keys.append((ex, ao))
     if len(set(keys)) != len(keys):
