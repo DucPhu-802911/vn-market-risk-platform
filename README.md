@@ -8,7 +8,7 @@
 
 [![Live App on Render](https://img.shields.io/badge/Live_App-Render-46E3B7?style=for-the-badge&logo=render&logoColor=white)](https://vn-market-risk-workspace.onrender.com/)
 [![Brief Archive on GitHub Pages](https://img.shields.io/badge/Brief_Archive-GitHub_Pages-222222?style=for-the-badge&logo=githubpages&logoColor=white)](https://ducphu-802911.github.io/vn-market-risk-platform/)
-[![Tests](https://img.shields.io/badge/tests-205_passed-0d9452?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Tests](https://img.shields.io/badge/tests-803_pytest_%2B_24_playwright-0d9452?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
 [![Cost](https://img.shields.io/badge/cost-%240%2Fmonth-0d9452?style=for-the-badge)](render.yaml)
 
 ![React](https://img.shields.io/badge/React-TypeScript-3178C6?logo=typescript&logoColor=white)
@@ -71,7 +71,7 @@ Built with strict quantitative engineering guardrails:
 | [![Stress Test](docs/screenshots/03_stress_test_workbench.png)](docs/screenshots/03_stress_test_workbench.png) | [![Morning Brief](docs/screenshots/04_morning_brief_guard.png)](docs/screenshots/04_morning_brief_guard.png) |
 | **5 · Walk-Forward Validation (`VAL`)**<br>78 monthly out-of-sample rebalances (**7,731** stock-months). The 6-factor score reaches **2.12×** lift over random, but the volatility-only baseline does better (**2.35×**). That result is reported on screen, not hidden, together with precision by exchange. | **6 · Security Deep-Dive (`SEC`): HPG**<br>Real OHLC candles with a 20-day SMA and colored volume bars (crosshair legend: O/H/L/C, % change, volume vs 20-day average). Also shows the 6-factor score decomposition (raw metric → percentile → weight → contribution), sector peers and the ticker's loan-book exposure. Beta is measured against VN-Index for HOSE names and HNX-Index for HNX names. |
 | [![Validation](docs/screenshots/05_walkforward_validation.png)](docs/screenshots/05_walkforward_validation.png) | [![Security Analysis](docs/screenshots/06_security_deepdive.png)](docs/screenshots/06_security_deepdive.png) |
-| **7 · Dark Terminal theme**<br>One-click dark mode for the trading floor. Colour is reserved for numbers, tier pills and chart lines. | **8 · `/` command bar (`cmdk`)**<br>Bloomberg/Koyfin-style function codes (`RISK`, `SCR`, `ALRT`, `STRS`, `BRF`, `VAL`, `PIPE`, `SEC`, `AI`) and ticker or sector search. An exact ticker ranks first: `PDR` + Enter opens its `SEC` page. |
+| **7 · Dark Terminal theme**<br>One-click dark mode for the trading floor. Colour is reserved for numbers, tier pills and chart lines. | **8 · `/` command bar (`cmdk`)**<br>Bloomberg/Koyfin-style function codes (`RISK`, `SCR`, `ALRT`, `STRS`, `BOOK`, `DESK`, `CALL`, `AUDIT`, `MEMO`, `MLST`, `BRF`, `VAL`, `PIPE`, `SEC`, `AI`) and ticker or sector search. An exact ticker ranks first: `PDR` + Enter opens its `SEC` page. (Screenshot captured before `BOOK` and Phases 3–4 desk panels were added.) |
 | [![Dark Terminal](docs/screenshots/07_dark_terminal.png)](docs/screenshots/07_dark_terminal.png) | [![Command Palette](docs/screenshots/08_command_palette.png)](docs/screenshots/08_command_palette.png) |
 | **9 · Risk Alerts (`ALRT`)**<br>Tier downgrades, entries into the high-risk zone, 5-day score spikes and **volume spikes** (≥3× the 20-day average, from real volume), filterable by exchange and severity. Each alert links to `SEC`. | **10 · Pipeline Health & DQ (`PIPE`)**<br>Medallion run log and a DQ quarantine inspector: OHLC-envelope failures repaired from VNDirect. An **exchange price-band audit** separates corporate actions, HNX/UPCoM→HOSE venue transfers and unadjusted outliers from genuine limit moves. |
 | [![Risk Alerts](docs/screenshots/09_risk_alerts.png)](docs/screenshots/09_risk_alerts.png) | [![Pipeline Health](docs/screenshots/10_pipeline_dq.png)](docs/screenshots/10_pipeline_dq.png) |
@@ -146,6 +146,78 @@ Details: [`docs/architecture.md`](docs/architecture.md) · [`docs/data_contract.
 | **Serving & deployment** | `scripts/build_dashboard_data.py`, `api/main.py`, `render.yaml` | Static `dashboard_bundle.json` (0.58 MB, 0.09 MB gzip) and 100 per-ticker files, served from a Render static site. FastAPI exposes `/api/bundle`, `/api/stress-test`, `/api/health`, `/api/ai/chat`, `/api/ai/agent` (`engine=custom\|langchain`), `/api/ai/committee` and `/api/rag/search`. A `Dockerfile` and `docker-compose.yml` (API + Qdrant) run the same service locally. |
 | **Regulation RAG + AI agents** | `rag/`, `scripts/build_rag_*.py`, `scripts/eval_*.py`, `mcp_server.py` | Legal-structure chunking (416 chunks), `gemini-embedding-001` vectors in Qdrant, BM25 fallback, token budgeting, three agent runtimes over 5 shared tools (`rag/agent.py` custom ReAct, `rag/langchain_agent.py` LangChain/LangGraph ReAct, `rag/autogen_committee.py` AutoGen 3-agent committee), numeric grounding guard, offline retrieval evaluation in CI and an MCP server. |
 | **Supabase + Power BI kit** | `supabase/schema.sql`, `databricks/sync_to_supabase.py`, `powerbi/` | The last Databricks task upserts the daily Gold scorecard and alerts into Supabase Postgres. Row Level Security keeps the public key out, and the secret key is stored in a Databricks secret scope. Power BI M queries and point-in-time DAX measures read those tables. |
+
+---
+
+## Risk Desk & AI Memo (Phases 1–4)
+
+Phases 1–4 extend the platform from read-only market risk monitoring into a daily margin-risk decision workflow for HOSE and HNX securities:
+
+1. **Review full-market ticker proposals (`DESK`):** after each EOD run, the system proposes `remove`, `cut_ratio`, `restore`, or `no_change` across listed HOSE + HNX common stocks, combining official exchange non-marginable lists (hard 0% rule), risk tiers, corporate disclosures, and marginability model scores.
+2. **Decide with maker/checker controls (`DESK`, `AUDIT`):** a risk analyst (maker) approves or overrides proposals with a mandatory reason, groups decisions into a batch, and submits it; a different head of risk (checker) approves or rejects. Approved batches publish a new immutable policy version and queue call-list recomputation.
+3. **Monitor early-warning accounts & export (`CALL`, `AUDIT`):** operations inspects the daily call list computed under the **last approved policy** and a 1-session exchange-band drop, and downloads CSV + JSON + SHA-256 export bundles.
+4. **Draft and approve the daily risk memo (`MEMO`) & inspect validation (`MLST`):** the desk reviews a 5-section Vietnamese daily risk memo with grounded figures and regulation citations, edits commentary notes within grounding rules, approves it under maker/checker controls, and inspects out-of-sample model validation against official exchange lists.
+
+### 1. Phase 1 — Full-Market Data, Official Lists & Disclosures
+
+- **Full-market OHLCV** (`data/full_market_audit.json`, `data_mode: "ohlcv_live_full_market"`): **711** HOSE + HNX tickers with history (**412** HOSE, **299** HNX; 2020-01-02 to 2026-12-18), **1,136,609** rows (**1,129,626** CafeF + **6,983** VNDirect gap-fill) stored across 84 monthly Parquet partitions (`data/full_market/`), and **647** quarantine rows (**640** `ohlc_envelope_violation`, **7** `weekend_session`; **607** repaired from fallback).
+- **Official non-marginable lists** (`data/margin_ineligible_lists.csv`, verified with pandas): **4,643** rows across announce dates **2018-01-05** to **2026-12-02** — HNX **34** `full_list` dates; HOSE **20** `full_list` dates plus **149** `addition` and **68** `removal` notice dates. `announce_date` is the strict point-in-time visibility key.
+- **Disclosures & PIT financials** (`data/disclosures_audit.json`): **4,144** disclosure events covering **607** unique tickers (warning, control, restriction, suspension, audit opinions, late filings, after-tax losses), backed by Vietcap IQ point-in-time financial statements covering **711** tickers (**29,463** rows, `2018Q1–2026Q3`).
+
+### 2. Phase 2 — Marginability Model (`docs/validation_report.md` §6, `data/marginability_eval.json`)
+
+The marginability model forecasts `newly_added_next` — which currently-marginable HOSE + HNX common stocks will appear on the next adjacent quarterly official non-marginable list — using strict walk-forward folds with label maturity (`row.as_of < t AND row.next_list_announce_date <= t`) and nested family/hyper-parameter selection (`logistic_regression` vs `hist_gradient_boosting`) inside each fold's matured training window.
+
+- **Test-fold coverage:** **38** test folds evaluated (**31** included in macro averages, **7** excluded `< 3` positives; **4** warmup folds skipped), **10,645** stock-quarters, **328** positives (base rate **3.08%**, included-fold base rate **3.54%**). Review budget: top **20** names per exchange per quarter.
+
+| Model / Baseline | Macro PR-AUC | Pooled PR-AUC | Macro ROC-AUC | Pooled ROC-AUC | Macro P@20 | Lift@20 | Macro R@20 | Pooled Brier |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Selected Procedure (Nested LR/HGB)** | 0.3134 | 0.1588 | 0.7981 | 0.7807 | 21.29% | 6.02x | 43.19% | 0.0291 |
+| Baseline (a): Current Tier Rule (D/E) | 0.0428 | 0.0364 | 0.5672 | 0.5758 | 4.35% | 1.23x | 8.62% | 0.6076 |
+| Baseline (b): Published-Rule Proxy | 0.0665 | 0.0347 | 0.5392 | 0.5165 | 5.30% | 1.50x | 14.36% | 0.0389 |
+| Baseline (c): Logistic Regression (Fixed) | 0.3136 | 0.1733 | 0.8074 | 0.7757 | 21.77% | 6.15x | 43.58% | 0.0293 |
+| Model: HistGradientBoosting (Fixed) | 0.2840 | 0.1708 | 0.8062 | 0.8011 | 21.45% | 6.06x | 41.93% | 0.0279 |
+
+- **Production artifact** (`models/marginability.joblib`, 84.9 KB, `model_version=0.1.0`): **HistGradientBoosting** (`hist_gradient_boosting`), selected on the latest matured training window's nested inner split (`2020-01-07..2026-07-09`, inner cutoff `2026-07-09`, inner Macro PR-AUC **0.5611** vs Logistic Regression **0.5139**), trained on **11,510** rows / **367** positives with label cutoff `2026-10-08`. Outer test folds are never used for selection.
+- **Secondary task `removed_next`** (`docs/validation_report.md` §6): **38** test folds (**29** included), **1,879** stock-quarters, **299** removals (base rate **15.91%**). Selected Procedure Macro PR-AUC **0.4446** vs Current Tier Rule **0.2065** and Published-Rule Proxy **0.2340** (Fixed Logistic Regression **0.4443**, Fixed HistGradientBoosting **0.4690**).
+
+> **Honest finding (marginability).** The headline Selected Procedure (Nested LR/HGB) achieves Macro PR-AUC **0.3134**, which is about equal to the fixed Logistic Regression baseline (**0.3136**), not better. It beats only the rule baselines: Current Tier Rule (**0.0428**) and Published-Rule Proxy (**0.0665**).
+
+### 3. Phase 3 — Maker/Checker Risk Desk on Supabase (`docs/desk_workflow.md`, `supabase/migrations/`, `api/desk_routes.py`, `api/desk_auth.py`)
+
+- **Daily proposals (`risk/desk/proposals.py`):** generates `remove`, `cut_ratio`, `restore`, or `no_change` proposals for all HOSE + HNX common stocks using config-driven thresholds (`config/desk_workflow.yml`). Any ticker on the latest official non-marginable list is a hard **0%** regulatory rule (`remove`) that cannot be overridden to a positive ratio. Unacted proposals carry over and refresh while preserving revision history.
+- **Account early warning & call list (`risk/desk/calls.py`):** computes stressed account LTV under the **last approved policy** and a 1-session exchange-band drop (`HOSE 7%`, `HNX 10%`). Call rows are precomputed in GitHub Actions (`scripts/build_desk_state.py`) and paginated inside Postgres (`desk_read_calls`) so HTTP routes stay within Render's 512 MB limit. The desk loan book is synthetic, from the same generator (`risk/loan_book.py`, `seed=42`); it is not client data.
+- **State machine, auth & audit:** `proposed -> decided (approve | override with reason) -> batched -> submitted -> approved | rejected (different checker, no self-check) -> exported`. Postgres serializes transitions per workspace, enforces UUID `Idempotency-Key` deduplication (exact replay returns `200`, payload mismatch returns `409`), and writes every state change to an append-only `audit_log` protected by immutable triggers. `api/desk_auth.py` validates bearer tokens via Supabase Auth `/auth/v1/user` and resolves roles strictly from `workspace_members` (never JWT metadata; visitors are read-only).
+- **Supabase Postgres & nightly demo sandbox:** across `supabase/migrations/20261213_desk_workflow.sql` through `20261221_desk_rotate_session_scope.sql`, the desk schema defines **19** desk tables — all **19** with Row Level Security enabled and zero `anon`/`authenticated` privileges — and **32** `desk_*` SQL functions. Pipeline runs write to the `system` workspace (unreachable from the public API, `403`); public demo writes act inside an active `demo` workspace recreated nightly at 00:17 ICT (`desk_sandbox_reset.yml` / `desk_rotate_demo`) from `system` state, with retired demo workspaces kept read-only for 7 days before `desk_purge_retired_demo` drops expired audit partitions and workspace rows.
+- **Exports:** documented CSV + JSON + manifest + **SHA-256** checksum (`export_artifacts`, `exports`), verified on download (`X-Export-Sha256`). Operational call lists under the last approved policy are exportable without checker approval; policy changes require maker + checker approval before export.
+
+### 4. Phase 4 — Grounded Daily Risk Memo & `MEMO` / `MLST` Panels (`risk/desk/memo.py`, `docs/rag_eval_report.md`, `web/src/components/desk/`)
+
+- **5-section Vietnamese memo:** covers `market_overview`, `proposals_and_decisions`, `early_warning_calls`, `disclosures_and_watch`, and `regulatory_basis` from causal session state (`<= as_of`). Early-warning inputs are strictly aggregated (account IDs are stripped and blocked from prompts and prose).
+- **Deterministic template by default & grounding guard:** `memo.llm_enabled: false` in `config/desk_workflow.yml`, so the desk runs deterministically with no `GEMINI_API_KEY` (BM25 retrieval fallback). Every figure passes `verify_numeric_grounding` (including directional sign), and regulatory statements must carry valid `[n]` citations to the regulation RAG corpus (expanded in Phase 4 to **597** chunks and **35** eval questions with `1205/QĐ-UBCK`, `96/2020/TT-BTC`, and `68/2024/TT-BTC`; `docs/rag_eval_report.md`).
+- **Maker edits & checker approval:** maker edits (`POST /api/desk/workspaces/{workspace_id}/memos/{memo_id}/edit`) are limited to verbatim generated items from revision 1 (which may be removed or reordered, never rewritten, split, or nested) plus top-level figure-free commentary notes (`Ghi chú: ...`) placed after generated items, re-validated for grounding, citations, and account-ID redaction. Revisions are stored in immutable `memo_revisions` + `audit_log` and approved or rejected by a different checker.
+- **New workspace panels (`web/src/components/CommandPalette.tsx`):** adds `DESK`, `CALL`, `AUDIT`, `MEMO`, and `MLST` (plus `BOOK`) to the `/` command bar alongside `RISK`, `SCR`, `ALRT`, `STRS`, `BRF`, `VAL`, `PIPE`, `SEC`, and `AI`. `MEMO` displays the 5-section Vietnamese draft, clickable `[n]` citation details, revision history, and maker/checker controls; `MLST` surfaces Phase 2 validation metrics vs baselines, HOSE/HNX breakdown, secondary `removed_next` results, and the top-50 watchlist.
+
+**Daily Risk Memo Evaluation** (`docs/rag_eval_report.md`, `scripts/eval_memo.py` — 6 real trading days in `data/rag/eval/memo_eval_days.jsonl`, mode **offline**):
+
+| Metric | Value |
+|---|---:|
+| Numeric grounding pass rate | 100% |
+| Citation precision (cited refs that are regulations) | 100% |
+| Expected regulation recall | 60% |
+| Section completeness | 100% |
+| Fact recall (fact in memo facts and stated in text) | 100% |
+| Fallback rate | 0% |
+| PII leaks | 0 |
+| Memo build latency median / max | 125.0 ms / 235.0 ms |
+
+> **Honest caveats (memo eval & loan book).** Evaluation covers 6 trading days using the **offline** deterministic template only; the Gemini drafting path is off by default (`memo.llm_enabled: false`), so no live LLM memo numbers exist. The committed marginability model's scores are withheld on every evaluated day because its label cutoff is `2026-10-08`. Expected regulation recall is **60%**. The desk loan book is synthetic (same generator as `STRS`, not client data) and stressed, so call figures test grounding rather than client realism.
+
+### 5. Verification, Tests & CI Process
+
+- **Python tests (`pytest --collect-only -q`):** **803** tests collected (**368** under `tests/desk/`); Postgres-backed desk persistence tests require `DESK_TEST_DATABASE_URL` and skip cleanly when unset.
+- **Web tests (`web/tests/`):** **24** Playwright E2E tests in `web/tests/desk-workflow.spec.ts` (`npx playwright test --list`) and **28** Node unit/client tests (`web/tests/desk-client.test.cjs`, `web/tests/web_utils.test.mjs`).
+- **CI & review (`.github/workflows/ci.yml`):** every PR went through cross-vendor review rounds (Gemini, ChatGPT) and 4 CI checks (`secret-scan`, `test-python`, `test-desk-postgres`, `build-web`).
 
 ---
 
@@ -274,7 +346,11 @@ For the initial seven-year backfill (about 20 minutes), run `ingestion/crawl_exp
 
 ### 3. Run the test suite
 ```powershell
+# Python suite: 803 collected tests (368 under tests/desk/; Postgres tests require DESK_TEST_DATABASE_URL)
 .\.venv\Scripts\pytest.exe -v
+
+# Web suite: 28 Node tests (web_utils + desk-client) and 24 Playwright E2E tests (web/tests/desk-workflow.spec.ts)
+Set-Location web; node --test tests/web_utils.test.mjs; npm run test:desk; Set-Location ..
 ```
 
 ### 4. Launch the FastAPI server
@@ -361,7 +437,7 @@ See [`powerbi/README.md`](powerbi/README.md).
 ## Transparent Limitations
 1. **Survivorship bias.** The universe is today's 100 VN30, HOSE mid-cap and HNX30 constituents, backfilled to 2020. Stocks delisted or dropped since then are absent.
 2. **Static listing venue.** `exchange` is each stock's current venue. Sessions a stock spent on UPCoM or HNX before moving to HOSE are judged against the HOSE band. Those moves are classified `venue_band_or_transfer` and never counted as floor closes, which can only undercount floors, never invent them.
-3. **Synthetic margin loan book.** Real client balances are confidential, so stress metrics run on a deterministic synthetic 5,000-account book (`seed=42`).
+3. **Synthetic margin loan book.** Real client balances are confidential, so both the `STRS` stress metrics and the Phase 3–4 risk desk call list run on a deterministic synthetic 5,000-account book from the same generator (`risk/loan_book.py`, `seed=42`); it is not client data.
 4. **The client-side stress engine is sampled.** The static workspace re-runs custom shocks on a fixed 400-account sample (every 12th account) scaled ×12.5. It uses the same exchange-aware formula as `risk/stress_test.py`, and on that sample the two agree to rounding. Untouched presets show the exact full-book result, and the Live API engine always runs all 5,000 accounts. Sampling error can still be material: for the Real Estate & Financials lock with a 69% call threshold, the sample shows ≈1,163 calls against 1,029 on the full book. Use the API engine when you need precise figures.
 5. **Adjusted-price precision.** `adj_close` is published with 2 decimals, which adds rounding noise to early-history returns. Floor detection uses the raw close and is unaffected.
 
@@ -370,8 +446,10 @@ See [`powerbi/README.md`](powerbi/README.md).
 ## Documentation Index
 - [Business Requirements (BRD)](docs/brd.md)
 - [System Architecture](docs/architecture.md)
+- [Risk Desk Workflow & API](docs/desk_workflow.md)
 - [Data Sources & DQ Governance](docs/data_sources.md)
 - [Data Dictionary](docs/data_dictionary.md)
 - [Shared JSON Data Contract](docs/data_contract.md)
 - [Walk-Forward Validation Report](docs/validation_report.md)
+- [RAG & Daily Risk Memo Evaluation Report](docs/rag_eval_report.md)
 - [Security Policy](SECURITY.md)

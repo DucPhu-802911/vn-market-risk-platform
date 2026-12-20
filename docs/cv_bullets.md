@@ -1,19 +1,24 @@
 # CV Bullet Pack — `vn-market-risk-platform`
 
-Every figure below is copied from a reproducible artifact. Nothing is rounded up or extrapolated. Figures are as of **2026-12-04**; the daily refresh moves the "current" counts (tiers, alerts), while the historical evaluation figures only change when new months complete.
+Every figure below is copied from a reproducible artifact. Nothing is rounded up or extrapolated. Figures in sections 1–4 are as of **2026-12-04** and those in sections 5–6 (risk desk) as of **2026-12-20**; the daily refresh moves the "current" counts (tiers, alerts), while the historical evaluation figures only change when new months complete.
 
 | Source | What it proves |
 |---|---|
 | `docs/validation_report.md` | Walk-forward precision / lift for the scorecard and both baselines, sample sizes, by-exchange breakdown, legacy-strategy audit, DQ classification |
 | `web/public/data/dashboard_bundle.json` (`meta`, `stress_test`, `pipeline`) | Universe, date range, loan-book size, stress scenario outputs, DQ quarantine counts |
 | `data/vn_market_ohlcv_audit.json` | Row counts, source mix (CafeF vs VNDirect), cross-source agreement per ticker |
-| `.\.venv\Scripts\pytest.exe -v` | Automated test count (**205 passed**) |
+| `docs/validation_report.md` §6, `data/marginability_eval.json` | Marginability forecast: walk-forward metrics, baselines, selected production model |
+| `data/full_market_audit.json`, `data/margin_ineligible_lists.csv`, `data/disclosures_audit.json` | Full-market coverage, official list and disclosure counts |
+| `docs/rag_eval_report.md` | Retrieval evaluation (35 questions) and daily risk memo evaluation (6 days, offline) |
+| `.\.venv\Scripts\pytest.exe --collect-only -q`, `npx playwright test --list` | Automated test count: **803** Python tests (368 of them desk tests; the PostgreSQL ones need `DESK_TEST_DATABASE_URL`) and **24** Playwright browser tests |
 
 > **Honesty guardrails for interviews**
 > - The 6-factor scorecard did **not** beat the volatility-only baseline on the walk-forward test (lift **2.12x** vs **2.35x**). Both beat random selection (**1.00x**). Present this as a measured finding, not as a win.
 > - The 5,000-account margin book is **synthetic** (`seed=42`). Do not describe it as real client data.
 > - The universe is the 100 *current* VN30 / HOSE mid-cap / HNX30 constituents backfilled to 2020, so survivorship bias applies (disclosed in the validation report).
 > - The walk-forward Low-Beta CAGR is **not investable**: its most-held names are illiquid (HGM: 53.9% zero-volume sessions). Mention it only together with that caveat.
+> - The marginability "selected procedure" (nested LR/HGB choice) scores Macro PR-AUC **0.3134**, essentially equal to a fixed logistic regression (**0.3136**). Its edge is over the rule baselines (**0.0428** / **0.0665**), not over simple ML.
+> - The daily risk memo was evaluated **offline only** on 6 days with the deterministic template. The Gemini path is off by default, so there are no live LLM memo numbers.
 
 ---
 
@@ -123,14 +128,14 @@ Every figure below is copied from a reproducible artifact. Nothing is rounded up
 
 Sources: `docs/rag_eval_report.md` (offline retrieval and live agent evaluation), `data/rag/sources.json`, `rag/`.
 
-> **Honesty guardrails:** the corpus texts are the original promulgated versions, not consolidated with later amendments; the citations say so. On the 31-question set, hybrid retrieval (equal-weight RRF) **lost** to pure vector search, so present the choice of vector search as an evaluation-driven decision. The live agent evaluation covers only 10 questions.
+> **Honesty guardrails:** the corpus texts are the original promulgated versions, not consolidated with later amendments; the citations say so. On the 35-question set, hybrid retrieval (equal-weight RRF) **lost** to pure vector search, so present the choice of vector search as an evaluation-driven decision. The live agent evaluation covers only 10 questions.
 
 ### English
-- Built a **RAG pipeline over Vietnamese securities regulations**: the Securities Law 54/2019, Circulars 120/121-2020, margin-trading rules 87/QĐ-UBCK and HOSE/HNX trading rules.
+- Built a **RAG pipeline over Vietnamese securities regulations**: **10** regulation documents (the Securities Law 54/2019; Circulars 120/121-2020, 96/2020 and 68/2024; margin-trading rules 87/QĐ-UBCK and amendment 1205/QĐ-UBCK; HOSE/HNX trading rules) plus 4 internal methodology documents.
   - **Parsing:** PDF and HTML.
-  - **Chunking:** **416** chunks that follow the legal structure (one Điều per chunk, long articles split by khoản) and carry exact citations, such as "87/QĐ-UBCK, Quy chế, Điều 9".
+  - **Chunking:** **597** chunks that follow the legal structure (one Điều per chunk, long articles split by khoản) and carry exact citations, such as "87/QĐ-UBCK, Quy chế, Điều 9".
   - **Embedding and search:** `gemini-embedding-001` vectors, served from an in-process **Qdrant** collection inside **FastAPI**.
-- Evaluated retrieval offline in CI on **31** labelled VI/EN questions. Dense vectors reached **100% hit@5 / MRR 0.93**, against **71% / 0.61** for BM25 and **87% / 0.73** for equal-weight RRF hybrid. I chose dense retrieval with a BM25 fallback from this evaluation, and did not tune fusion weights on the test set.
+- Evaluated retrieval offline in CI on **35** labelled VI/EN questions. Dense vectors reached **100% hit@5 / MRR 0.938**, against **74.3% / 0.681** for BM25 and **88.6% / 0.767** for equal-weight RRF hybrid. I chose dense retrieval with a BM25 fallback from this evaluation, and did not tune fusion weights on the test set.
 - Built **three AI agent runtimes** sharing the same 5 tools (scorecard, top risk, 5,000-account stress test, alerts, regulation RAG) and numeric anti-hallucination guard:
   - **Custom ReAct** (`rag/agent.py`): native Gemini function calling with step/token budgets, structured JSON logs, 10/10 guard pass & tool accuracy on live eval (2.9 s median).
   - **LangChain / LangGraph ReAct** (`rag/langchain_agent.py`): Pydantic `StructuredTool` wrappers inside `create_react_agent` with `ChatGoogleGenerativeAI` (`POST /api/ai/agent`, `engine="langchain"`).
@@ -140,13 +145,17 @@ Sources: `docs/rag_eval_report.md` (offline retrieval and live agent evaluation)
   - **AutoGen + Gemini OpenAI-compat 400:** Gemini rejected AutoGen's internal `reflect_on_tool_use` turn when `thought_signature` was omitted. Fixed via `reflect_on_tool_use=False`, which also halved LLM calls per committee run (5 → 3).
   - **Guard false positive:** an escaped newline in the JSON dump hid a "200%" from the guard. Fixed with value-level number extraction and a regression test.
 - Exposed the same tools through an **MCP server** and shipped a **Dockerfile + docker-compose** (API + Qdrant). The whole stack runs on free tiers.
+- Built a **grounded daily risk memo** for the margin desk (`risk/desk/memo.py`): 5 fixed Vietnamese sections built only from the session's point-in-time facts, citing regulation passages retrieved from the corpus.
+  - A deterministic template writes the memo by default; an optional Gemini draft must pass the same numeric-grounding and citation guards or falls back to the template.
+  - Maker edits are restricted to deleting or reordering generated items and adding labelled notes without figures or risk claims, so a human edit cannot change a reported number. A checker approves the memo.
+  - Offline evaluation on **6** real sessions against facts recomputed independently from the committed CSVs: **100%** numeric grounding, **100%** citation precision, **100%** fact recall, **0** PII leaks, **60%** expected-regulation recall, median build **125 ms** (`docs/rag_eval_report.md`).
 
 ### Tiếng Việt
-- Xây dựng **pipeline RAG trên văn bản pháp luật chứng khoán Việt Nam**: Luật Chứng khoán 54/2019, Thông tư 120/121-2020, Quy chế ký quỹ 87/QĐ-UBCK và quy chế giao dịch HOSE/HNX.
+- Xây dựng **pipeline RAG trên văn bản pháp luật chứng khoán Việt Nam**: **10** văn bản (Luật Chứng khoán 54/2019; Thông tư 120/121-2020, 96/2020 và 68/2024; Quy chế ký quỹ 87/QĐ-UBCK và Quyết định sửa đổi 1205/QĐ-UBCK; quy chế giao dịch HOSE/HNX) cùng 4 tài liệu phương pháp nội bộ.
   - **Đọc tài liệu:** PDF và HTML.
-  - **Chia đoạn:** **416** đoạn theo cấu trúc pháp lý (mỗi đoạn một Điều, Điều dài thì tách theo khoản), mỗi đoạn có trích dẫn chính xác, ví dụ "87/QĐ-UBCK, Quy chế, Điều 9".
+  - **Chia đoạn:** **597** đoạn theo cấu trúc pháp lý (mỗi đoạn một Điều, Điều dài thì tách theo khoản), mỗi đoạn có trích dẫn chính xác, ví dụ "87/QĐ-UBCK, Quy chế, Điều 9".
   - **Embedding và tìm kiếm:** vector `gemini-embedding-001`, lưu trên **Qdrant** chạy ngay trong **FastAPI**.
-- Đánh giá truy hồi offline trong CI trên **31** câu hỏi Việt/Anh có gán nhãn. Tìm kiếm vector đạt **100% hit@5 / MRR 0,93**, so với **71% / 0,61** của BM25 và **87% / 0,73** của hybrid RRF trọng số đều. Từ kết quả này, tôi chọn tìm kiếm vector, có BM25 dự phòng, và không tinh chỉnh trọng số trên chính tập đánh giá.
+- Đánh giá truy hồi offline trong CI trên **35** câu hỏi Việt/Anh có gán nhãn. Tìm kiếm vector đạt **100% hit@5 / MRR 0,938**, so với **74,3% / 0,681** của BM25 và **88,6% / 0,767** của hybrid RRF trọng số đều. Từ kết quả này, tôi chọn tìm kiếm vector, có BM25 dự phòng, và không tinh chỉnh trọng số trên chính tập đánh giá.
 - Xây dựng **ba runtime AI agent** dùng chung 5 tool (scorecard, top rủi ro, stress test 5.000 tài khoản, cảnh báo, tra cứu quy định) và bộ kiểm tra số liệu chống bịa:
   - **Custom ReAct** (`rag/agent.py`): function calling trực tiếp trên Gemini, có giới hạn bước/token, log JSON có cấu trúc; đánh giá trực tiếp 10 câu đạt 100% qua bộ kiểm tra, chọn đúng tool và có trích dẫn (độ trễ trung vị 2,9 giây).
   - **LangChain / LangGraph ReAct** (`rag/langchain_agent.py`): bọc 5 tool thành `StructuredTool` (Pydantic) chạy trong `create_react_agent` với `ChatGoogleGenerativeAI` (`POST /api/ai/agent`, `engine="langchain"`).
@@ -156,3 +165,81 @@ Sources: `docs/rag_eval_report.md` (offline retrieval and live agent evaluation)
   - **Lỗi HTTP 400 giữa AutoGen và Gemini OpenAI-compat:** Gemini từ chối lượt `reflect_on_tool_use` nội bộ của AutoGen khi thiếu `thought_signature`. Đã sửa bằng `reflect_on_tool_use=False`, đồng thời giảm số lượt gọi LLM mỗi phiên hội đồng từ 5 xuống 3.
   - **Bộ kiểm tra báo nhầm:** ký tự xuống dòng bị escape trong chuỗi JSON làm bộ kiểm tra không thấy "200%". Đã sửa bằng cách trích số theo từng giá trị, kèm test hồi quy.
 - Cung cấp cùng bộ tool qua **MCP server**, kèm **Dockerfile + docker-compose** (API + Qdrant). Toàn bộ chạy trên gói miễn phí.
+- Xây dựng **memo rủi ro hằng ngày có kiểm chứng** cho bàn ký quỹ (`risk/desk/memo.py`): 5 phần tiếng Việt cố định, chỉ dựng từ dữ liệu của phiên tại thời điểm đó, trích dẫn các đoạn quy định truy hồi từ corpus.
+  - Mặc định memo do template tất định viết; bản nháp Gemini (tùy chọn) phải qua cùng bộ kiểm tra số liệu và trích dẫn, nếu không sẽ quay về template.
+  - Người lập (maker) chỉ được xóa hoặc đổi thứ tự các mục hệ thống sinh ra và thêm ghi chú có nhãn, không chứa số liệu hay nhận định rủi ro, nên chỉnh sửa của người không thể làm sai số đã báo cáo. Người kiểm soát (checker) duyệt memo.
+  - Đánh giá offline trên **6** phiên thật, đối chiếu với dữ kiện tính lại độc lập từ các file CSV đã commit: **100%** số liệu có căn cứ, **100%** độ chính xác trích dẫn, **100%** độ bao phủ dữ kiện, **0** rò rỉ thông tin cá nhân, **60%** độ bao phủ văn bản quy định kỳ vọng, thời gian dựng trung vị **125 ms** (`docs/rag_eval_report.md`).
+
+---
+
+## 5. Data Scientist (marginability forecast)
+
+Sources: `docs/validation_report.md` section 6, `data/marginability_eval.json`, `data/full_market_audit.json`, `data/margin_ineligible_lists.csv`.
+
+> **Honesty guardrails:** the nested model-selection procedure is roughly equal to a fixed logistic regression (Macro PR-AUC **0.3134** vs **0.3136**). Present the result as "ML clearly beats rule baselines; the family choice adds little". **7** of 38 primary folds have fewer than 3 positives and are excluded from macro averages, all on HNX.
+
+### English
+- Built a model forecasting which currently marginable HOSE/HNX stocks the exchanges will **newly add to the next quarterly non-marginable list**.
+  - Ground truth comes only from official exchange lists: **4,643** list rows announced 2018-01-05 → 2026-12-02, each with its source URL.
+  - Features come from full-market OHLCV: **711** tickers, **1,136,609** rows.
+- Designed a walk-forward evaluation that cannot see future labels.
+  - A training row is usable at fold `t` only if its decision date is before `t` **and** its next list was announced by `t`.
+  - The model family (logistic regression vs HistGradientBoosting) and HGB hyper-parameters are chosen by a nested chronological split inside each fold's training window.
+  - Scale: **38** folds (31 included), **10,645** stock-quarters, **328** positives (base rate **3.08%**).
+- Results with a review budget of 20 names per exchange per quarter:
+  - Precision@20 **21.29%** (**6.02x** lift over the base rate), recall@20 **43.19%**, Macro PR-AUC **0.3134**.
+  - Rule baselines: Macro PR-AUC **0.0428** (current tier rule) and **0.0665** (published-rule proxy).
+  - The secondary task (which ineligible stocks will be removed) reaches Macro PR-AUC **0.4446** versus **0.2065 / 0.2340** for the rule baselines.
+- Shipped HistGradientBoosting, chosen by the same nested rule on the latest matured window, as an **84.9 KB** artifact.
+  - Scoring is withheld (not guessed) when the model's training labels were announced after the scoring date, or when its training window is inconsistent.
+  - The evaluation report and the model carry a shared training-run id, so the web panel never shows metrics from a different model.
+
+### Tiếng Việt
+- Xây dựng mô hình dự báo những mã HOSE/HNX đang được cho vay ký quỹ sẽ bị Sở **đưa vào danh sách không đủ điều kiện ký quỹ kỳ tới**.
+  - Nhãn chỉ lấy từ danh sách chính thức của Sở: **4.643** dòng công bố từ 05/01/2018 đến 02/12/2026, mỗi dòng kèm đường dẫn nguồn.
+  - Đặc trưng lấy từ dữ liệu OHLCV toàn thị trường: **711** mã, **1.136.609** dòng.
+- Thiết kế đánh giá walk-forward không thể nhìn thấy nhãn tương lai.
+  - Một dòng huấn luyện chỉ được dùng ở fold `t` nếu ngày quyết định trước `t` **và** danh sách kỳ sau đã công bố trước hoặc đúng `t`.
+  - Họ mô hình (hồi quy logistic hay HistGradientBoosting) và siêu tham số HGB được chọn bằng một phép chia theo thời gian lồng bên trong cửa sổ huấn luyện của từng fold.
+  - Quy mô: **38** fold (31 fold được tính), **10.645** cặp mã-quý, **328** mẫu dương (tỷ lệ gốc **3,08%**).
+- Kết quả với ngân sách rà soát 20 mã mỗi sàn mỗi quý:
+  - Precision@20 **21,29%** (gấp **6,02** lần tỷ lệ gốc), recall@20 **43,19%**, Macro PR-AUC **0,3134**.
+  - Các baseline theo luật: Macro PR-AUC **0,0428** (quy tắc phân hạng hiện tại) và **0,0665** (mô phỏng tiêu chí công bố).
+  - Bài toán phụ (mã nào sẽ được đưa ra khỏi danh sách) đạt Macro PR-AUC **0,4446**, so với **0,2065 / 0,2340** của các baseline theo luật.
+- Triển khai HistGradientBoosting, được chọn theo đúng quy tắc lồng nhau trên cửa sổ dữ liệu mới nhất đã đủ nhãn, thành file mô hình **84,9 KB**.
+  - Hệ thống không chấm điểm (thay vì đoán) khi nhãn huấn luyện của mô hình được công bố sau ngày chấm, hoặc khi cửa sổ huấn luyện không nhất quán.
+  - Báo cáo đánh giá và mô hình dùng chung một mã lượt huấn luyện, nên giao diện không bao giờ hiển thị số liệu của một mô hình khác.
+
+---
+
+## 6. Backend Engineer (maker/checker risk desk)
+
+Sources: `supabase/migrations/2026121*.sql` and `2026122*.sql`, `api/desk_routes.py`, `api/desk_auth.py`, `docs/desk_workflow.md`, `config/desk_workflow.yml`.
+
+> **Honesty guardrails:** the account book behind the call list is **synthetic** (same generator as the stress test). The desk is a working demo with a public sandbox, not a system used by a real securities firm. The export format is the project's own documented schema; no vendor core-system format is claimed.
+
+### English
+- Built a daily **margin-list risk desk** on Supabase Postgres and FastAPI.
+  - Each evening the pipeline proposes `remove` / `cut ratio` / `restore` per ticker from model probability, tier rules and disclosures.
+  - A ticker on the latest official list is a hard 0% that nobody can override.
+  - The account early-warning call list always uses the last approved policy.
+- Implemented a **maker → checker** workflow in **19** tables and **32** `desk_*` SQL functions across 7 migrations.
+  - Row-level security is on for every table, and state changes go only through `SECURITY DEFINER` functions owned by a dedicated role.
+  - Every mutation carries an idempotency key and an expected revision; a stale write is rejected with 409 instead of overwriting.
+  - Every transition writes to an append-only audit log.
+  - Approved policy changes export as CSV + JSON with a SHA-256 checksum.
+- Made the public demo safe: visitors act inside a sandbox workspace rebuilt nightly from the system's state, with per-user rate limits enforced in Postgres. The system workspace is never writable from the browser.
+- Applied and verified the migrations on the live Supabase project, and tested the SQL on PostgreSQL 16 in CI. The suite has **803** Python tests (368 for the desk) and **24** Playwright tests.
+
+### Tiếng Việt
+- Xây dựng **bàn rủi ro danh mục ký quỹ** hằng ngày trên Supabase Postgres và FastAPI.
+  - Mỗi tối pipeline đề xuất `loại bỏ` / `hạ tỷ lệ` / `khôi phục` cho từng mã, dựa trên xác suất mô hình, quy tắc phân hạng và thông tin công bố.
+  - Mã nằm trong danh sách chính thức mới nhất của Sở bị đặt 0%, không ai ghi đè được.
+  - Danh sách tài khoản cần gọi ký quỹ luôn dùng chính sách đã được duyệt gần nhất.
+- Triển khai quy trình **maker → checker** với **19** bảng và **32** hàm SQL `desk_*` qua 7 migration.
+  - Bật bảo mật theo dòng (RLS) cho mọi bảng; mọi thay đổi trạng thái chỉ đi qua các hàm `SECURITY DEFINER` thuộc một role riêng.
+  - Mỗi thao tác ghi đều có khóa idempotency và số revision kỳ vọng; thao tác dựa trên dữ liệu cũ bị từ chối (409) thay vì ghi đè.
+  - Mọi chuyển trạng thái được ghi vào nhật ký kiểm toán chỉ-thêm.
+  - Thay đổi chính sách đã duyệt được xuất ra CSV + JSON kèm checksum SHA-256.
+- Bảo đảm bản demo công khai an toàn: khách thao tác trong một workspace sandbox được dựng lại mỗi đêm từ trạng thái hệ thống, có giới hạn tần suất theo người dùng ngay trong Postgres. Workspace hệ thống không bao giờ ghi được từ trình duyệt.
+- Áp dụng và kiểm tra các migration trên project Supabase thật; SQL được kiểm thử trên PostgreSQL 16 trong CI. Bộ kiểm thử gồm **803** test Python (368 test cho bàn rủi ro) và **24** test Playwright.
