@@ -736,9 +736,12 @@ def test_demo_clone_counts_every_copied_row_but_the_memo_covers_the_session(memo
 
 
 @pytest.mark.parametrize("evidence", [
-    {},  # rotated from a source run whose snapshot was published without a proposal refresh
-    {"source_refresh_row_count": None, "source_session_row_count": 0},
-    {"source_refresh_row_count": 3, "source_session_row_count": 2},  # source lost a row since
+    {"cloned_session_count": 2},  # rotated from a source run published without a proposal refresh
+    {"source_refresh_row_count": None, "source_session_row_count": 0, "cloned_session_count": 2},
+    {"source_refresh_row_count": 3, "source_session_row_count": 2, "cloned_session_count": 2},  # source lost a row
+    # Round 8: the source recorded and holds 3 session rows but only 2 could be cloned.
+    {"source_refresh_row_count": 3, "source_session_row_count": 3, "cloned_session_count": 2},
+    {"source_refresh_row_count": 2, "source_session_row_count": 2},  # cloned session count missing
 ])
 def test_demo_clone_without_source_refresh_evidence_is_unverifiable(memo_env, evidence) -> None:
     """Round 6 HIGH: the clone's own count is never the only basis of completeness."""
@@ -831,6 +834,10 @@ def test_edit_amount_after_a_parenthetical_keeps_its_unit(memo_env) -> None:
     lambda b: b + "\n- Không tài khoản nào thuộc diện gọi ký quỹ.",
     lambda b: b.replace("- Tổng hợp danh mục", "- Riêng sàn HNX:\n  Tổng hợp danh mục"),
     lambda b: b + "\n- Riêng sàn HNX:",
+    # Round 8: amounts in words, "không còn ... nào", a verbatim statement nested under a new parent
+    lambda b: b + "\n- Tổng thiếu hụt ký quỹ là hai tỷ đồng.",
+    lambda b: b + "\n- Không còn tài khoản nào thuộc diện gọi ký quỹ.",
+    lambda b: "- Riêng sàn Hà Nội\n" + "\n".join("  " + ln for ln in b.splitlines()),
 ])
 def test_edit_cannot_rewrite_or_add_figure_statements(memo_env, mutate) -> None:
     client, repo = memo_env
@@ -851,7 +858,8 @@ def test_edit_may_remove_reorder_and_annotate_figure_statements(memo_env) -> Non
     calls = _calls_section(sections)
     lines = calls["body"].splitlines()
     calls["body"] = "\n".join([*reversed(lines), "- Bàn rủi ro sẽ liên hệ khách hàng trong phiên tới.",
-                               "- Cần liên hệ nhà đầu tư thuộc diện gọi ký quỹ."])
+                               "- Cần liên hệ nhà đầu tư thuộc diện gọi ký quỹ.",
+                               "- Cần liên hệ các khách hàng trong phiên tới."])
     sections[0]["body"] = sections[0]["body"].splitlines()[0]  # drop the other overview statements
     r = _edit(client, repo, memo["id"], sections, 1)
     assert r.status_code == 200, r.text
@@ -863,3 +871,41 @@ def test_a_row_of_another_date_never_stands_in_for_a_session_proposal(memo_env) 
     repo.proposals[1]["as_of"] = "2026-12-10"
     r = _draft(client, repo)
     assert r.status_code == 409 and r.json()["detail"]["code"] == "proposal_set_incomplete"
+
+
+def test_clone_with_a_verified_empty_session_is_complete(memo_env) -> None:
+    """A session whose source refresh recorded 0 rows is verified empty, not unverifiable."""
+    client, repo = memo_env
+    repo.audit_log.clear()
+    repo.proposals.clear()
+    repo.audit_log.append({
+        "workspace_id": str(repo.demo_ws_id), "event_id": 900004, "entity_type": "workspace",
+        "entity_id": str(repo.demo_ws_id), "action": "workspace_rotated_from_system",
+        "after_state": {"cloned_run_id": str(repo.run_id), "cloned_proposal_count": 0, "cloned_session_count": 0,
+                        "source_refresh_row_count": 0, "source_session_row_count": 0},
+        "created_at": _NOW,
+    })
+    r = _draft(client, repo)
+    assert r.status_code == 201, r.text
+
+
+def test_decision_paging_follows_vietnam_business_dates(memo_env, monkeypatch) -> None:
+    """Round 8 HIGH: decisions of 00:00-07:00 ICT carry the previous UTC date; paging must not stop there."""
+    client, repo = memo_env
+    original = repo.page
+    pages_read: list[str | None] = []
+
+    def page(table, *args, **kwargs):
+        if table != "decisions":
+            return original(table, *args, **kwargs)
+        cursor = kwargs.get("cursor")
+        pages_read.append(cursor)
+        if cursor is None:  # 01:30 ICT on the session day = 18:30 UTC the day before
+            return {"items": [{"id": str(uuid.uuid4()), "created_at": "2026-12-10T18:30:00+00:00"}],
+                    "next_cursor": "page-2"}
+        return {"items": [{"id": str(uuid.uuid4()), "created_at": "2026-12-10T16:00:00+00:00"}], "next_cursor": None}
+
+    monkeypatch.setattr(repo, "page", page)
+    r = _draft(client, repo)
+    assert r.status_code == 201, r.text
+    assert pages_read == [None, "page-2"]

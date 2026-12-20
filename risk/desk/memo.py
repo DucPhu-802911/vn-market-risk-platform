@@ -2155,21 +2155,37 @@ _FIGURE_RE = re.compile(r"\d")
 # negated count ("không tài khoản nào", "không có đề xuất"), is a figure written in words.
 _COUNT_UNIT = (
     r"(?:tài\s*khoản|mã(?:\s*chứng\s*khoán)?|đề\s*xuất|lượt(?:\s*xử\s*lý)?|sự\s*kiện|cổ\s*phiếu|khách\s*hàng|"
-    r"hợp\s*đồng|khoản\s*vay|trường\s*hợp|danh\s*mục|sàn|phiên)"
+    r"hợp\s*đồng|khoản\s*vay|trường\s*hợp|danh\s*mục|sàn|phiên|"
+    r"tỷ|tỉ|triệu|nghìn|ngàn|đồng|vnd|vnđ|usd|đô(?:\s*la)?|phần\s*trăm)"
 )
 _QUANTITY = (
     r"(?:một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín|mười|mươi|chục|trăm|nghìn|ngàn|vạn|triệu|tỷ|tỉ|lăm|mốt|"
-    r"nửa|vài|dăm|đôi|các|những|tất\s+cả(?:\s+các)?|toàn\s+bộ(?:\s+các)?|mọi|mỗi|từng|số|nhiều|ít)"
+    r"nửa|vài|dăm|đôi|tất\s+cả(?:\s+các)?|toàn\s+bộ(?:\s+các)?|mọi|mỗi|số|nhiều|ít)"
 )
 _WORD_FIGURE_RE = re.compile(
     rf"(?<!\w)(?:{_QUANTITY}(?:\s+{_QUANTITY})*\s+{_COUNT_UNIT}"
-    rf"|(?:không|chưa|chẳng)\s+(?:hề\s+)?(?:có\s+)?(?:một\s+|bất\s+kỳ\s+)?{_COUNT_UNIT}(?:\s+nào)?"
+    rf"|(?:không|chưa|chẳng)\s+(?:hề\s+)?(?:còn\s+)?(?:có\s+)?(?:còn\s+)?(?:một\s+|bất\s+kỳ\s+)?{_COUNT_UNIT}(?:\s+nào)?"
     rf"|{_COUNT_UNIT}\s+(?:nào|gì)\s+(?:cũng\s+)?(?:không|chưa))(?!\w)",
     re.IGNORECASE | re.UNICODE,
 )
 # A qualifier that scopes the statements around it (an exchange, an introducing colon) is part of
 # those statements, not free commentary.
-_SCOPE_QUALIFIER_RE = re.compile(r"(?<![A-Za-z])(?:HOSE|HSX|HNX|UPCOM)(?![A-Za-z])|:\s*$", re.IGNORECASE)
+_SCOPE_QUALIFIER_RE = re.compile(
+    r"(?<![A-Za-z])(?:HOSE|HSX|HNX|UPCOM)(?![A-Za-z])|:\s*$"
+    r"|(?<!\w)(?:sàn|sở\s+giao\s+dịch|hà\s+nội|hồ\s+chí\s+minh|tp\.?\s*hcm|riêng)(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+# Everyday phrases whose words double as quantity words ("nhà đầu tư", "tỷ lệ") are masked before
+# the measure + quantity check.
+_NON_QUANTITY_PHRASE_RE = re.compile(
+    r"(?<!\w)(?:nhà\s+đầu\s+tư|đầu\s+tư|tỷ\s+lệ|tỉ\s+lệ|năm\s+nay|hằng\s+năm|thứ\s+(?:hai|ba|tư|năm|sáu|bảy))(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
+_MEASURE_QUANTITY_RE = re.compile(
+    r"(?<!\w)(?:một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín|mười|mươi|chục|trăm|nghìn|ngàn|vạn|triệu|tỷ|tỉ|lăm|"
+    r"nửa|vài|dăm|tất\s+cả|toàn\s+bộ|mọi|không\s+có|không\s+còn|chưa\s+có|chẳng\s+có|không\s+(?:\w+\s+){1,3}nào)(?!\w)",
+    re.IGNORECASE | re.UNICODE,
+)
 _BULLET_RE = re.compile(r"^[-*•\u2013\u2014]\s*")
 
 
@@ -2181,10 +2197,14 @@ def _figure_key(unit: str) -> str:
 
 
 def _figure_units(body: str) -> list[str]:
-    """Claim units of a section with continuation lines joined to their item: a line that does not
-    start a new bullet continues the previous line of the same paragraph."""
-    items: list[str] = []
-    current: str | None = None
+    """Claim units of a section, keeping the Markdown structure that scopes them.
+
+    A line that does not start a new bullet continues the previous item of the same paragraph; a
+    nested (indented) item's units carry their parent items as a "parent › child" prefix, so a
+    verbatim statement placed under a new parent never equals the baseline's top-level statement.
+    """
+    items: list[tuple[int, str]] = []  # (indent, text)
+    current: tuple[int, str] | None = None
     for raw_line in _nfc(body).splitlines():
         line = raw_line.strip()
         if not line:
@@ -2192,19 +2212,37 @@ def _figure_units(body: str) -> list[str]:
                 items.append(current)
             current = None
             continue
+        indent = len(raw_line.expandtabs(4)) - len(raw_line.expandtabs(4).lstrip())
         if current is None or _BULLET_RE.match(line):
             if current is not None:
                 items.append(current)
-            current = line
+            current = (indent, line)
         else:
-            current = f"{current} {line}"
+            current = (current[0], f"{current[1]} {line}")
     if current is not None:
         items.append(current)
-    return [u for item in items for u in _split_claim_units(item)]
+    units: list[str] = []
+    parents: list[tuple[int, str]] = []
+    for indent, text in items:
+        while parents and parents[-1][0] >= indent:
+            parents.pop()
+        prefix = " › ".join(_figure_key(p) for _, p in parents)
+        units.extend(f"{prefix} › {u}" if prefix else u for u in _split_claim_units(text))
+        parents.append((indent, text))
+    return units
 
 
 def _states_figure(key: str) -> bool:
-    return bool(_FIGURE_RE.search(key) or _WORD_FIGURE_RE.search(key) or _SCOPE_QUALIFIER_RE.search(key))
+    if _FIGURE_RE.search(key) or _WORD_FIGURE_RE.search(key) or _SCOPE_QUALIFIER_RE.search(key):
+        return True
+    if " › " in key:
+        return True  # a nested item is scoped by its parent: never free commentary
+    if not _ANY_BOUND_KW_RE.search(key):
+        return False
+    # A measure named with a quantity word anywhere in the unit ("thiếu hụt ... là hai tỷ đồng").
+    masked = _NON_QUANTITY_PHRASE_RE.sub(lambda m: " " * len(m.group(0)), key)
+    masked = _ANY_BOUND_KW_RE.sub(lambda m: " " * len(m.group(0)), masked)
+    return bool(_MEASURE_QUANTITY_RE.search(masked))
 
 
 def figure_statement_changes(

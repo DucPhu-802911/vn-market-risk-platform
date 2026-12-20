@@ -1321,10 +1321,22 @@ def _expected_proposal_count(repo: Any, workspace_id: UUID, run_id: Any) -> tupl
         # without a proposal refresh (no record) never yields a "verified" empty set.
         recorded, held = _count(after.get("source_refresh_row_count")), _count(after.get("source_session_row_count"))
         total, session = _count(after.get("cloned_proposal_count")), _count(after.get("cloned_session_count"))
-        if recorded is None or held is None or recorded != held or total is None or session is None:
+        # Source refresh record, source session rows and cloned session rows must all agree: a clone that
+        # could not copy every recorded session row (e.g. already decided in the source) is not complete.
+        if None in (recorded, held, total, session) or not recorded == held == session:
             return None
         return total, session
     return None
+
+
+def _decision_vn_date(row: dict[str, Any]) -> date:
+    from risk.desk.memo import _to_vn_business_date
+
+    try:
+        d = _to_vn_business_date(row.get("created_at"))
+    except (TypeError, ValueError):
+        d = None
+    return d or date.max  # an unreadable timestamp never stops the read early
 
 
 def _latest_call_meta(repo: Any, workspace_id: UUID) -> dict[str, Any]:
@@ -1470,7 +1482,8 @@ def draft_memo(
     decisions = _page_all(
         repo, "decisions", workspace_id, filters=None, max_pages=_MAX_MEMO_DECISION_PAGES,
         # newest first: once a page reaches decisions older than the memo date, stop reading
-        stop=lambda row: str(row.get("created_at") or "")[:10] < as_of.isoformat(),
+        # Sessions are Vietnam business days: 00:00-07:00 ICT decisions carry the previous UTC date.
+        stop=lambda row: _decision_vn_date(row) < as_of,
     )
     # A run published while we read (EOD re-dates carried-over proposals in the same transaction as the
     # new snapshot) would leave a partial proposal set: re-check the session before building anything.
