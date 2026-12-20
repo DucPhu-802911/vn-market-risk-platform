@@ -1384,7 +1384,8 @@ def test_pg_rotation_never_clones_tickers_a_same_day_rerun_dropped(desk_pg_db: s
             # AAA: re-issued by the late run. BBB: same session, only the early run proposed it (dropped).
             # CCC: an earlier session's still-open proposal.
             for ticker, as_of, rid in (("AAA", "2026-12-11", run_late), ("BBB", "2026-12-11", run_early),
-                                       ("CCC", "2026-12-10", run_early)):
+                                       ("CCC", "2026-12-10", run_early),
+                                       ("DDD", "2026-12-10", run_late)):  # the source run, another date
                 cur.execute(
                     "INSERT INTO public.proposals (workspace_id, id, ticker, exchange, as_of, revision, base_policy_id, "
                     "run_id, action, current_ratio_pct, proposed_ratio_pct, reasons, status) VALUES (%s, %s, %s, 'HOSE', "
@@ -1411,14 +1412,16 @@ def test_pg_rotation_never_clones_tickers_a_same_day_rerun_dropped(desk_pg_db: s
             cur.execute("SELECT public.desk_rotate_demo(%s)", (datetime(2026, 12, 13, 17, 17, 0, tzinfo=timezone.utc),))
             demo_ws = cur.fetchone()[0]
             cur.execute("SELECT ticker FROM public.proposals WHERE workspace_id = %s ORDER BY ticker", (demo_ws,))
-            assert [r[0] for r in cur.fetchall()] == ["AAA", "CCC"]
+            assert [r[0] for r in cur.fetchall()] == ["AAA", "CCC", "DDD"]
             cur.execute("SELECT after_state->>'cloned_proposal_count' FROM public.audit_log "
                         "WHERE workspace_id = %s AND action = 'workspace_rotated_from_system'", (demo_ws,))
-            assert cur.fetchone()[0] == "2"
+            assert cur.fetchone()[0] == "3"
             cur.execute("SELECT after_state FROM public.audit_log "
                         "WHERE workspace_id = %s AND action = 'workspace_rotated_from_system'", (demo_ws,))
             after = cur.fetchone()[0]
+            # Session-scoped evidence: DDD (source run, other date) is neither a session row nor counted.
             assert after["source_refresh_row_count"] == 1 and after["source_session_row_count"] == 1
+            assert after["cloned_session_count"] == 1
             # The early run's snapshot is never paired with the late run's proposals.
             assert after["source_call_snapshot_id"] is None
             cur.execute("SELECT count(*) FROM public.call_snapshots WHERE workspace_id = %s", (demo_ws,))

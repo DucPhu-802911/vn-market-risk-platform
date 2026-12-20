@@ -117,7 +117,8 @@ class _InMemoryMemoRepo(_InMemoryDeskRepo):
             current = next((s for s in self.call_snapshots if s["policy_id"] == ws["current_policy_id"]), None)
             p = params["p_payload"]
             if current is None or str(current["id"]) != str(params["p_expected_snapshot_id"]) \
-                    or str(current["run_id"]) != str(p["run_id"]) or str(current["as_of"]) != str(p["as_of"]):
+                    or str(current["run_id"]) != str(p["run_id"]) or str(current["as_of"]) != str(p["as_of"]) \
+                    or (ws.get("source_run_id") and str(ws["source_run_id"]) != str(current["run_id"])):
                 raise DeskRepositoryError("[DESK_CONFLICT] session_changed", status_code=400, code="55000")
             return self._publish_memo(str(params["p_workspace_id"]), p)
         if name == "desk_memo_transition":
@@ -365,6 +366,7 @@ def test_daily_memo_step_publishes_deterministic_memo_and_respects_edits() -> No
     rerun_id = str(uuid.uuid4())  # a same-day re-run published its own (now current) snapshot
     rerun_snap = {**snap, "id": str(uuid.uuid4()), "run_id": rerun_id}
     repo.call_snapshots.insert(0, rerun_snap)
+    repo.workspaces[str(repo.demo_ws_id)]["source_run_id"] = rerun_id  # desk_publish_run moves the pointer
     other_run = dict(kwargs, run_id=rerun_id, expected_snapshot_id=rerun_snap["id"])
     protected = publish_daily_memo(repo=repo, **other_run)
     assert protected["status"] == "skipped" and protected["skip_reason"] == "existing_demo_memo_protected"
@@ -506,6 +508,7 @@ def test_eod_memo_of_a_superseded_run_never_replaces_the_newer_runs_memo() -> No
     new_run = str(uuid.uuid4())
     new_snap = {**old_snap, "id": str(uuid.uuid4()), "run_id": new_run}
     repo.call_snapshots.insert(0, new_snap)
+    repo.workspaces[str(repo.demo_ws_id)]["source_run_id"] = new_run  # desk_publish_run moves the pointer
     newer = publish_daily_memo(repo=repo, run_id=new_run, expected_snapshot_id=new_snap["id"], **base)
     assert newer["status"] == "published"
     # Run A (older) finishes building its memo afterwards: refused, the newer memo stays.
@@ -723,7 +726,8 @@ def test_demo_clone_counts_every_copied_row_but_the_memo_covers_the_session(memo
         "workspace_id": str(repo.demo_ws_id), "event_id": 900002, "entity_type": "workspace",
         "entity_id": str(repo.demo_ws_id), "action": "workspace_rotated_from_system",
         "after_state": {"cloned_run_id": str(repo.run_id), "cloned_proposal_count": 3,
-                        "source_refresh_row_count": 2, "source_session_row_count": 2}, "created_at": _NOW,
+                        "source_refresh_row_count": 2, "source_session_row_count": 2,
+                        "cloned_session_count": 2}, "created_at": _NOW,
     })
     r = _draft(client, repo)
     assert r.status_code == 201, r.text
@@ -822,6 +826,11 @@ def test_edit_amount_after_a_parenthetical_keeps_its_unit(memo_env) -> None:
     lambda b: b.replace("1 tài khoản gọi ký quỹ", "một tài khoản gọi ký quỹ, 1 tài khoản mới"),
     lambda b: b + "\n- Có hai tài khoản thuộc diện gọi ký quỹ.",  # quantity in words
     lambda b: b + "\n- Không có tài khoản nào phải giải chấp.",
+    # Round 7: counts in words for any measure, negated counts, scope on a continuation line
+    lambda b: b + "\n- Có hai tài khoản mới vượt ngưỡng.",
+    lambda b: b + "\n- Không tài khoản nào thuộc diện gọi ký quỹ.",
+    lambda b: b.replace("- Tổng hợp danh mục", "- Riêng sàn HNX:\n  Tổng hợp danh mục"),
+    lambda b: b + "\n- Riêng sàn HNX:",
 ])
 def test_edit_cannot_rewrite_or_add_figure_statements(memo_env, mutate) -> None:
     client, repo = memo_env
@@ -841,7 +850,16 @@ def test_edit_may_remove_reorder_and_annotate_figure_statements(memo_env) -> Non
     sections = _sections(memo)
     calls = _calls_section(sections)
     lines = calls["body"].splitlines()
-    calls["body"] = "\n".join([*reversed(lines), "- Bàn rủi ro sẽ liên hệ khách hàng trong phiên tới."])
+    calls["body"] = "\n".join([*reversed(lines), "- Bàn rủi ro sẽ liên hệ khách hàng trong phiên tới.",
+                               "- Cần liên hệ nhà đầu tư thuộc diện gọi ký quỹ."])
     sections[0]["body"] = sections[0]["body"].splitlines()[0]  # drop the other overview statements
     r = _edit(client, repo, memo["id"], sections, 1)
     assert r.status_code == 200, r.text
+
+
+def test_a_row_of_another_date_never_stands_in_for_a_session_proposal(memo_env) -> None:
+    """Round 7 HIGH: the run's total matches its record, but one row is not of the session."""
+    client, repo = memo_env
+    repo.proposals[1]["as_of"] = "2026-12-10"
+    r = _draft(client, repo)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "proposal_set_incomplete"

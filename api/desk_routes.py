@@ -1295,8 +1295,9 @@ def _memo_account_ids(repo: Any, workspace_id: UUID, memo: dict[str, Any]) -> li
                    if isinstance(r, dict) and str(r.get("account_id") or "").strip()})
 
 
-def _expected_proposal_count(repo: Any, workspace_id: UUID, run_id: Any) -> int | None:
-    """Rows the run's proposal refresh wrote (or a demo clone copied), from the audit trail."""
+def _expected_proposal_count(repo: Any, workspace_id: UUID, run_id: Any) -> tuple[int, int] | None:
+    """(rows the run holds, rows of its own session) as the audit trail records them: what the run's
+    proposal refresh wrote, or what a demo clone copied from a verified source run."""
     def _audit(filters: dict[str, Any]) -> list[dict[str, Any]]:
         try:
             return repo.page("audit_log", workspace_id, cursor=None, limit=20, filters=filters).get("items") or []
@@ -1307,7 +1308,7 @@ def _expected_proposal_count(repo: Any, workspace_id: UUID, run_id: Any) -> int 
     for ev in _audit({"entity_type": "desk_run", "entity_id": run_id, "action": "proposal_refresh_completed"}):
         count = (ev.get("after_state") or {}).get("row_count")
         if isinstance(count, int) and not isinstance(count, bool):
-            return count
+            return count, count  # a refresh writes only rows of its own session
     def _count(v: Any) -> int | None:
         return v if isinstance(v, int) and not isinstance(v, bool) else None
 
@@ -1319,9 +1320,10 @@ def _expected_proposal_count(repo: Any, workspace_id: UUID, run_id: Any) -> int 
         # row count, and the source run must still hold exactly that many rows. A snapshot published
         # without a proposal refresh (no record) never yields a "verified" empty set.
         recorded, held = _count(after.get("source_refresh_row_count")), _count(after.get("source_session_row_count"))
-        if recorded is None or held is None or recorded != held:
+        total, session = _count(after.get("cloned_proposal_count")), _count(after.get("cloned_session_count"))
+        if recorded is None or held is None or recorded != held or total is None or session is None:
             return None
-        return _count(after.get("cloned_proposal_count"))
+        return total, session
     return None
 
 
@@ -1456,13 +1458,15 @@ def draft_memo(
     ]
     # Completeness is checked on everything the run holds (a refresh writes only session rows; a demo
     # clone copies every active system row, some with older dates). The memo covers the session's rows.
-    expected_count = _expected_proposal_count(repo, workspace_id, meta["run_id"])
-    if expected_count is None:
+    expected = _expected_proposal_count(repo, workspace_id, meta["run_id"])
+    if expected is None:
         raise _memo_conflict("The run's proposal refresh record was not found; the proposal set cannot be "
                              "verified.", "proposal_completeness_unverifiable")
-    if len(run_rows) != expected_count:
-        raise _memo_conflict("The proposal set is incomplete for the snapshot's run.", "proposal_set_incomplete")
     proposals = [p for p in run_rows if str(p.get("as_of") or "")[:10] == as_of.isoformat()]
+    # Both the run's whole set and the session's own rows must match the record: a row of another
+    # date can never stand in for a missing session proposal.
+    if len(run_rows) != expected[0] or len(proposals) != expected[1]:
+        raise _memo_conflict("The proposal set is incomplete for the snapshot's run.", "proposal_set_incomplete")
     decisions = _page_all(
         repo, "decisions", workspace_id, filters=None, max_pages=_MAX_MEMO_DECISION_PAGES,
         # newest first: once a page reaches decisions older than the memo date, stop reading

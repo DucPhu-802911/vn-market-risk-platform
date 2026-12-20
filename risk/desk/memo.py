@@ -2151,13 +2151,25 @@ def bound_measure_values_from_sections(
 
 
 _FIGURE_RE = re.compile(r"\d")
-# Quantities written in words ("hai tài khoản", "không có tài khoản nào ...", "toàn bộ") next to a
-# measure are figure statements too.
-_QUANTITY_WORD_RE = re.compile(
-    r"(?<!\w)(?:một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín|mười|mươi|chục|trăm|nghìn|ngàn|vạn|triệu|tỷ|tỉ|lăm|"
-    r"nửa|vài|đôi|tất\s+cả|toàn\s+bộ|mọi|không\s+có|không\s+còn|chẳng\s+có|zero|none)(?!\w)",
+# Units the memo counts in. A quantity word right before one ("hai tài khoản", "toàn bộ mã"), or a
+# negated count ("không tài khoản nào", "không có đề xuất"), is a figure written in words.
+_COUNT_UNIT = (
+    r"(?:tài\s*khoản|mã(?:\s*chứng\s*khoán)?|đề\s*xuất|lượt(?:\s*xử\s*lý)?|sự\s*kiện|cổ\s*phiếu|khách\s*hàng|"
+    r"hợp\s*đồng|khoản\s*vay|trường\s*hợp|danh\s*mục|sàn|phiên)"
+)
+_QUANTITY = (
+    r"(?:một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín|mười|mươi|chục|trăm|nghìn|ngàn|vạn|triệu|tỷ|tỉ|lăm|mốt|"
+    r"nửa|vài|dăm|đôi|các|những|tất\s+cả(?:\s+các)?|toàn\s+bộ(?:\s+các)?|mọi|mỗi|từng|số|nhiều|ít)"
+)
+_WORD_FIGURE_RE = re.compile(
+    rf"(?<!\w)(?:{_QUANTITY}(?:\s+{_QUANTITY})*\s+{_COUNT_UNIT}"
+    rf"|(?:không|chưa|chẳng)\s+(?:hề\s+)?(?:có\s+)?(?:một\s+|bất\s+kỳ\s+)?{_COUNT_UNIT}(?:\s+nào)?"
+    rf"|{_COUNT_UNIT}\s+(?:nào|gì)\s+(?:cũng\s+)?(?:không|chưa))(?!\w)",
     re.IGNORECASE | re.UNICODE,
 )
+# A qualifier that scopes the statements around it (an exchange, an introducing colon) is part of
+# those statements, not free commentary.
+_SCOPE_QUALIFIER_RE = re.compile(r"(?<![A-Za-z])(?:HOSE|HSX|HNX|UPCOM)(?![A-Za-z])|:\s*$", re.IGNORECASE)
 _BULLET_RE = re.compile(r"^[-*•\u2013\u2014]\s*")
 
 
@@ -2168,25 +2180,43 @@ def _figure_key(unit: str) -> str:
     return " ".join(_BULLET_RE.sub("", text.strip()).split())
 
 
+def _figure_units(body: str) -> list[str]:
+    """Claim units of a section with continuation lines joined to their item: a line that does not
+    start a new bullet continues the previous line of the same paragraph."""
+    items: list[str] = []
+    current: str | None = None
+    for raw_line in _nfc(body).splitlines():
+        line = raw_line.strip()
+        if not line:
+            if current is not None:
+                items.append(current)
+            current = None
+            continue
+        if current is None or _BULLET_RE.match(line):
+            if current is not None:
+                items.append(current)
+            current = line
+        else:
+            current = f"{current} {line}"
+    if current is not None:
+        items.append(current)
+    return [u for item in items for u in _split_claim_units(item)]
+
+
 def _states_figure(key: str) -> bool:
-    if _FIGURE_RE.search(key):
-        return True
-    if not _ANY_BOUND_KW_RE.search(key):
-        return False
-    # Measure keywords themselves can contain quantity words ("hạ tỷ lệ"): mask them first.
-    masked = _ANY_BOUND_KW_RE.sub(lambda m: " " * len(m.group(0)), key)
-    return bool(_QUANTITY_WORD_RE.search(masked))
+    return bool(_FIGURE_RE.search(key) or _WORD_FIGURE_RE.search(key) or _SCOPE_QUALIFIER_RE.search(key))
 
 
 def figure_statement_changes(
     sections: Sequence[MemoSection | Mapping[str, Any]],
     baseline_sections: Sequence[MemoSection | Mapping[str, Any]],
 ) -> list[str]:
-    """Edited claim units that state a figure but are not verbatim statements of the baseline section.
+    """Edited claim units that state (or scope) a figure but are not verbatim units of the baseline section.
 
     Human edits may remove or reorder the generated memo's figure statements and add prose without
-    figures; any statement carrying a digit (outside ``[n]`` markers) must equal one the guarded
-    baseline made in the same section. Returns "section#unit" labels, never the text itself.
+    figures; any unit carrying a digit (outside ``[n]`` markers), a count written in words, or an
+    exchange/colon qualifier must equal a unit the guarded baseline made in the same section.
+    Returns "section#unit" labels, never the text itself.
     """
     def _get(sec: Any, key: str) -> Any:
         return sec.get(key) if isinstance(sec, Mapping) else getattr(sec, key, None)
@@ -2194,11 +2224,11 @@ def figure_statement_changes(
     allowed: dict[str, set[str]] = {}
     for sec in baseline_sections:
         sid = str(_get(sec, "id") or "")
-        allowed.setdefault(sid, set()).update(_figure_key(u) for u in _split_claim_units(str(_get(sec, "body") or "")))
+        allowed.setdefault(sid, set()).update(_figure_key(u) for u in _figure_units(str(_get(sec, "body") or "")))
     changed: list[str] = []
     for sec in sections:
         sid = str(_get(sec, "id") or "")
-        for idx, unit in enumerate(_split_claim_units(str(_get(sec, "body") or "")), start=1):
+        for idx, unit in enumerate(_figure_units(str(_get(sec, "body") or "")), start=1):
             key = _figure_key(unit)
             if _states_figure(key) and key not in allowed.get(sid, set()):
                 changed.append(f"{sid}#{idx}")

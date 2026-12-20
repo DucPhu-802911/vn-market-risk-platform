@@ -45,6 +45,7 @@ declare
   v_cloned_props       integer := 0;
   v_src_refresh_rows   integer := null;
   v_src_session_rows   integer := 0;
+  v_cloned_session     integer := 0;
 begin
   -- Serialize concurrent demo rotations and retention purges across transactions.
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('desk_demo_lifecycle'));
@@ -219,6 +220,7 @@ begin
   from public.proposals p
   where p.workspace_id = v_sys_ws.id
     and p.run_id = v_sys_run.id
+    and p.as_of = v_sys_run.as_of
     and p.status <> 'superseded';
 
   -- Clone active system proposals as fresh 'proposed' revision 1 rows (no falsified demo decisions).
@@ -264,6 +266,13 @@ begin
     -- later same-day refresh: it is stale and never enters the demo (rows of earlier sessions stay).
     and (p.run_id = v_sys_run.id or p.as_of < v_sys_run.as_of);
   get diagnostics v_cloned_props = row_count;
+  -- The cloned rows of the source run's own session (what the demo memo covers).
+  select count(*)::integer
+  into v_cloned_session
+  from public.proposals p
+  where p.workspace_id = v_new_ws_id
+    and p.run_id = v_new_run_id
+    and p.as_of = v_sys_run.as_of;
 
   -- Clone system call snapshot + matching frozen synthetic loan book (if present).
   select *
@@ -549,6 +558,7 @@ begin
         'cloned_proposal_count', v_cloned_props,
         'source_refresh_row_count', v_src_refresh_rows,
         'source_session_row_count', v_src_session_rows,
+        'cloned_session_count', v_cloned_session,
         'previous_demo_workspace_id', case when v_has_old_demo then v_old_demo.id::text else null end
       ),
       'reason', 'nightly demo sandbox rotation from system state',
