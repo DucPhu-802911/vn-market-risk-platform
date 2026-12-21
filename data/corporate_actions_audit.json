@@ -1,29 +1,29 @@
 {
-  "generated_at_utc": "2026-12-21T19:11:14Z",
+  "generated_at_utc": "2026-12-21T22:29:11Z",
   "mode": "incremental",
   "as_of": "2026-12-21",
   "lookback_days": 30,
-  "all_tickers": false,
+  "all_tickers": true,
   "source": "cafef_corporate_actions",
   "endpoint": "https://cafef.vn/du-lieu/Ajax/Events_RelatedNews_New.aspx",
   "since": "2018-01-01",
   "max_rps": 1.0,
   "max_pages": 5,
-  "tickers_requested": 121,
+  "tickers_requested": 711,
   "tickers_with_actions": 667,
-  "fetched_live_pages": 121,
-  "new_rows": 0,
-  "total_rows": 5854,
+  "fetched_live_pages": 711,
+  "new_rows": 14,
+  "total_rows": 5868,
   "unique_tickers": 667,
   "date_range": [
     "2018-01-04",
     "2027-01-04"
   ],
   "by_action_type": {
-    "bonus": 339,
-    "cash_dividend": 4284,
-    "rights": 272,
-    "stock_dividend": 959
+    "bonus": 342,
+    "cash_dividend": 4292,
+    "rights": 273,
+    "stock_dividend": 961
   },
   "failures_count": 0,
   "failures": [],
@@ -444,5 +444,5 @@
       }
     ]
   },
-  "crawl_seconds": 121.2
+  "crawl_seconds": 711.4
 }

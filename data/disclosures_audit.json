@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-21T19:08:37Z",
+  "generated_at_utc": "2026-12-21T22:04:52Z",
   "mode": "daily",
   "issuer_since": "2026-12-07",
   "violations_since": "2026-12-07",
@@ -28,8 +28,8 @@
     "hsx_issuer_news": 0,
     "hsx_violations": 4,
     "hsx_stock_status": 48,
-    "ssi_iboard": 80,
-    "vietcap_iq": 0
+    "ssi_iboard": 0,
+    "vietcap_iq": 2978
   },
   "hsx_news_query_meta": {
     "issuer_warning": {
@@ -115,7 +115,7 @@
   },
   "ssi_snapshot": {
     "snapshot_date": "2026-12-21",
-    "tickers_captured": 714,
+    "tickers_captured": 0,
     "written": false,
     "path": "",
     "latest_snapshot": "data/status_snapshots/2026-12-15.json"
@@ -124,8 +124,8 @@
     "tickers_requested": 711,
     "tickers_with_statements": 711,
     "tickers_no_data": 0,
-    "cached_hits": 711,
-    "fetched_live": 0,
+    "cached_hits": 0,
+    "fetched_live": 711,
     "total_statement_rows": 29463,
     "quarterly_rows": 23895,
     "annual_rows": 5568,
@@ -135,7 +135,25 @@
     "max_year": "2025",
     "loss_event_rows": 2978
   },
-  "failures_count": 0,
-  "failures": [],
-  "warnings": []
+  "failures_count": 2,
+  "failures": [
+    {
+      "source": "ssi_iboard",
+      "exchange": "HOSE",
+      "url": "https://iboard-query.ssi.com.vn/stock/exchange/hose",
+      "http_status": 403,
+      "reason": "http_403"
+    },
+    {
+      "source": "ssi_iboard",
+      "exchange": "HNX",
+      "url": "https://iboard-query.ssi.com.vn/stock/exchange/hnx",
+      "http_status": 403,
+      "reason": "http_403"
+    }
+  ],
+  "warnings": [
+    "GET returned HTTP 403 (https://iboard-query.ssi.com.vn/stock/exchange/hose)",
+    "GET returned HTTP 403 (https://iboard-query.ssi.com.vn/stock/exchange/hnx)"
+  ]
 }

@@ -222,11 +222,11 @@ ABT,2019Q1,2019-04-22,103358820092.0,11218285237.0,11218285237.0,https://iq.viet
 ABT,2019Q2,2019-08-22,111055496790.0,15266482681.0,15266482681.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/ABT/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
 ABT,2019Q3,2019-10-18,85350251938.0,18761667388.0,18761667388.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/ABT/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
 ABT,2019Q4,2020-01-21,61385820036.0,3453174272.0,3453174272.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/ABT/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
-ABT,2020,2021-04-05,318110066173.0,14288053557.0,13850533114.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/ABT/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
+ABT,2020,2021-04-05,318110066173.0,14288053557.0,14288053557.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/ABT/financial-statement?section=INCOME_STATEMENT,2026-12-21T22:04:52Z
 ABT,2020Q1,2020-04-17,75347062692.0,711124279.0,712896838.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/ABT/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
 ABT,2020Q2,2020-07-20,88892645088.0,9846118706.0,9844346147.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/ABT/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
 ABT,2020Q3,2020-10-20,76316661657.0,2418764036.0,2283130578.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/ABT/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
-ABT,2020Q4,2021-01-26,77553696736.0,1514860580.0,1413447748.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/ABT/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
+ABT,2020Q4,2021-01-26,77553696736.0,1514860580.0,1514860580.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/ABT/financial-statement?section=INCOME_STATEMENT,2026-12-21T22:04:52Z
 ABT,2021,2022-03-25,341647434418.0,33793208794.0,33793208794.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/ABT/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
 ABT,2021Q1,2021-05-07,62149456762.0,16844047429.0,16755310696.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/ABT/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
 ABT,2021Q2,2021-08-13,77678626775.0,1104128039.0,1104128039.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/ABT/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
@@ -18639,7 +18639,7 @@ PTL,2020Q1,2020-05-04,13374654215.0,-866437255.0,-725191360.0,https://iq.vietcap
 PTL,2020Q2,2020-08-03,10602470362.0,858823729.0,941263118.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/PTL/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
 PTL,2020Q3,2020-10-30,11853036043.0,2987825577.0,2987825577.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/PTL/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
 PTL,2020Q4,2021-02-01,14103911992.0,-969051509.0,-783692389.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/PTL/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
-PTL,2021,2022-03-30,96427398337.0,28081795774.0,27159186119.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/PTL/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
+PTL,2021,2022-03-30,83262319876.0,15417009728.0,15824072998.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/PTL/financial-statement?section=INCOME_STATEMENT,2026-12-21T22:04:52Z
 PTL,2021Q1,2021-05-07,10686605417.0,-3160911683.0,-3038869077.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/PTL/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
 PTL,2021Q2,2021-08-27,42058813597.0,20158902273.0,20245313947.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/PTL/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
 PTL,2021Q3,2021-10-29,10729454106.0,1699412812.0,1758168488.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/PTL/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
@@ -26709,7 +26709,7 @@ VDP,2020Q4,2021-01-25,237927284391.0,16828186308.0,16828186308.0,https://iq.viet
 VDP,2021,2022-03-30,785355576822.0,60217022265.0,60217022265.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/VDP/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
 VDP,2021Q1,2021-04-20,187844544797.0,12729799843.0,12729799843.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/VDP/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
 VDP,2021Q2,2021-08-17,173251506579.0,17404791953.0,17404791953.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/VDP/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
-VDP,2021Q3,2021-10-20,171167952334.0,9975439010.0,9975439010.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/VDP/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
+VDP,2021Q3,2021-10-20,180432829975.0,15385587153.0,15385587153.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/VDP/financial-statement?section=INCOME_STATEMENT,2026-12-21T22:04:52Z
 VDP,2021Q4,2022-01-19,243234922501.0,15285712413.0,15285712413.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/VDP/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
 VDP,2022,2023-03-31,1007796143797.0,73548373765.0,73548373765.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/VDP/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
 VDP,2022Q1,2022-04-20,257485339634.0,19657008857.0,19657008857.0,https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/VDP/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
