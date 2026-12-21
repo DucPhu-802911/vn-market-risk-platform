@@ -1,7 +1,7 @@
 {
-  "generated_at_utc": "2026-12-18T18:26:37Z",
+  "generated_at_utc": "2026-12-21T19:11:14Z",
   "mode": "incremental",
-  "as_of": "2026-12-18",
+  "as_of": "2026-12-21",
   "lookback_days": 30,
   "all_tickers": false,
   "source": "cafef_corporate_actions",
@@ -9,9 +9,9 @@
   "since": "2018-01-01",
   "max_rps": 1.0,
   "max_pages": 5,
-  "tickers_requested": 130,
+  "tickers_requested": 121,
   "tickers_with_actions": 667,
-  "fetched_live_pages": 130,
+  "fetched_live_pages": 121,
   "new_rows": 0,
   "total_rows": 5854,
   "unique_tickers": 667,
@@ -30,8 +30,8 @@
   "adjustment_check": {
     "ohlcv_path": "data/vn_market_ohlcv.csv.gz",
     "tol_pct": 0.75,
-    "evaluated_ex_dates": 730,
-    "matches_count": 706,
+    "evaluated_ex_dates": 731,
+    "matches_count": 707,
     "mismatches_count": 24,
     "mismatches": [
       {
@@ -444,5 +444,5 @@
       }
     ]
   },
-  "crawl_seconds": 130.7
+  "crawl_seconds": 121.2
 }
