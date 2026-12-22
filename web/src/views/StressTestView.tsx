@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw, Sliders } from 'lucide-react';
 import { DashboardBundle, StressScenario } from '../types/market';
 import { TierBadge } from '../components/TickerBadges';
+import { Panel } from '../components/ui';
 import { BrokerMarginPanel } from '../components/BrokerMarginPanel';
 import { fmtBn, fmtInt, fmtNum } from '../utils/format';
 import {
@@ -382,12 +383,12 @@ export const StressTestView: React.FC<StressTestViewProps> = ({
             >
               <div className="panel-header">
                 <span className="panel-title">{sc.name}</span>
-                <span className="mono" style={{ fontSize: 10, color: 'var(--neg)', fontWeight: 700 }}>
+                <span className="mono" style={{ fontSize: 12, color: 'var(--neg)', fontWeight: 700 }}>
                   {sc.shock_pct}%
                 </span>
               </div>
               <div className="panel-body panel-body-pad">
-                <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 8 }}>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 8 }}>
                   {sc.description}
                 </div>
                 <div
@@ -396,21 +397,21 @@ export const StressTestView: React.FC<StressTestViewProps> = ({
                     display: 'grid',
                     gridTemplateColumns: 'repeat(3, 1fr)',
                     gap: 6,
-                    fontSize: 11,
+                    fontSize: 12,
                     borderTop: '1px solid var(--panel-border-subtle)',
                     paddingTop: 6,
                   }}
                 >
                   <div>
-                    <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>CALLS</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>CALLS</div>
                     <strong>{fmtInt(sc.accounts_called)}</strong>
                   </div>
                   <div>
-                    <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>FORCE SELL</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>FORCE SELL</div>
                     <strong className="num-neg">{fmtInt(sc.accounts_force_sell)}</strong>
                   </div>
                   <div>
-                    <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>SHORTFALL</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>SHORTFALL</div>
                     <strong className="num-neg">{fmtBn(sc.shortfall_bn_vnd, 2)}</strong>
                   </div>
                 </div>
@@ -436,7 +437,7 @@ export const StressTestView: React.FC<StressTestViewProps> = ({
                 <span>
                   Equity Collateral Shock
                   {tickerShocks && (
-                    <span style={{ color: 'var(--text-muted)', fontSize: 10.5 }}>
+                    <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
                       {' '}· per-ticker 2022 replay ({Object.keys(tickerShocks).length} tickers, avg)
                     </span>
                   )}
@@ -463,7 +464,7 @@ export const StressTestView: React.FC<StressTestViewProps> = ({
                 <strong className="mono">{floorLockDays} sessions</strong>
               </div>
               {floorLockDays > 0 && (
-                <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>
+                <div className="mono" style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                   Floor path:{' '}
                   {Object.entries(priceBands)
                     .filter(([ex]) => ex === 'HOSE' || ex === 'HNX')
@@ -702,11 +703,15 @@ export const StressTestView: React.FC<StressTestViewProps> = ({
         </div>
       </div>
 
-      <BrokerMarginPanel
-        data={bundle.broker_margin_debt}
-        scorecardTickers={new Set(bundle.scorecard.map((r) => r.ticker))}
-        onSelectTicker={onSelectTicker}
-      />
+      {bundle.broker_margin_debt && (
+        <Panel id="broker_debt" title="Broker margin loans" level="supporting" autoHeight>
+          <BrokerMarginPanel
+            data={bundle.broker_margin_debt}
+            scorecardTickers={new Set(bundle.scorecard.map((r) => r.ticker))}
+            onSelectTicker={onSelectTicker}
+          />
+        </Panel>
+      )}
     </div>
   );
 };

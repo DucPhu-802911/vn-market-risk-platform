@@ -1874,7 +1874,8 @@ test('desk_and_risk_reset_counters_are_isolated', async ({ page }) => {
   await expect(page.locator('.topbar')).toBeVisible();
 
   // Select a RISK preset and reset RISK grid — DESK saved layout MUST remain untouched when DESK next mounts
-  await page.locator('.sidebar').getByRole('button', { name: /Compact Monitor/i }).click();
+  await page.locator('.sidebar').getByRole('button', { name: 'Demo workspace' }).click();
+  await page.locator('.sidebar').getByRole('menuitemradio', { name: /Compact Monitor/i }).click();
   const riskAfterPreset = await page.evaluate(() => localStorage.getItem('vn_risk_layout_v4'));
   expect(riskAfterPreset).not.toBe(customRiskLayout);
 

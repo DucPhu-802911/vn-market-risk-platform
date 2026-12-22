@@ -133,7 +133,7 @@ export const AlertsView: React.FC<AlertsViewProps> = ({ bundle, onSelectTicker }
         </div>
         <div className="kpi-card">
           <span className="kpi-label">High Severity</span>
-          <span className="kpi-value" style={{ color: '#ea580c' }}>{counts.HIGH}</span>
+          <span className="kpi-value" style={{ color: 'var(--change)' }}>{counts.HIGH}</span>
           <span className="kpi-sub">Tier downgrade / spike</span>
         </div>
         <div className="kpi-card">
@@ -190,7 +190,7 @@ export const AlertsView: React.FC<AlertsViewProps> = ({ bundle, onSelectTicker }
                     <td>
                       <SeverityBadge severity={al.severity} />
                     </td>
-                    <td className="mono" style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+                    <td className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                       {al.alert_type}
                     </td>
                     <td style={{ whiteSpace: 'nowrap' }}>

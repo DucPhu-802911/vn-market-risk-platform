@@ -1,14 +1,5 @@
 import { PricePoint, RiskTier, TimeframeKey } from '../types/market';
 
-export const CHART_SERIES_COLORS = [
-  '#7c3aed', // Violet
-  '#2563eb', // Institutional Blue
-  '#ea580c', // Burnt Orange
-  '#0d9452', // Emerald
-  '#db2777', // Magenta
-  '#0891b2', // Cyan
-];
-
 export function fmtPct(val: number | null | undefined, digits = 2, showSign = true): string {
   if (val === null || val === undefined || Number.isNaN(val)) return '—';
   const sign = showSign && val > 0 ? '+' : '';
@@ -47,21 +38,9 @@ export function signClass(val: number | null | undefined): string {
   return val > 0 ? 'num-pos' : 'num-neg';
 }
 
+/** CSS value; only for `style`, a canvas needs `token()` from utils/chartTheme.ts. */
 export function tierColor(tier: RiskTier | string): string {
-  switch (tier) {
-    case 'A':
-      return '#0d9452';
-    case 'B':
-      return '#2563eb';
-    case 'C':
-      return '#d97706';
-    case 'D':
-      return '#ea580c';
-    case 'E':
-      return '#d9383a';
-    default:
-      return '#64748b';
-  }
+  return /^[A-E]$/.test(tier) ? `var(--tier-${tier.toLowerCase()})` : 'var(--ink-3)';
 }
 
 export function filterSeriesByTimeframe<T extends { time: string }>(

@@ -1,6 +1,8 @@
 import React, { useEffect, useRef } from 'react';
-import { ColorType, CrosshairMode, LineStyle, Time, createChart } from 'lightweight-charts';
+import { LineStyle, Time, createChart } from 'lightweight-charts';
 import { DashboardBundle, ThemeMode } from '../types/market';
+import { TradingViewCredit } from '../components/ui';
+import { chartOptions, seriesColor, seriesVar } from '../utils/chartTheme';
 import { fmtInt, fmtNum, fmtPct } from '../utils/format';
 
 interface ValidationViewProps {
@@ -16,29 +18,8 @@ export const ValidationView: React.FC<ValidationViewProps> = ({ bundle, theme })
     const el = chartContainerRef.current;
     if (!el || !monthly_series.length) return;
 
-    const isDark = theme === 'dark';
     const chart = createChart(el, {
-      layout: {
-        background: { type: ColorType.Solid, color: isDark ? '#161b26' : '#ffffff' },
-        textColor: isDark ? '#8892a6' : '#6b7280',
-        fontFamily: "'JetBrains Mono', monospace",
-        fontSize: 10,
-      },
-      grid: {
-        vertLines: { color: isDark ? '#1f2636' : '#eff2f6' },
-        horzLines: { color: isDark ? '#1f2636' : '#eff2f6' },
-      },
-      crosshair: {
-        mode: CrosshairMode.Normal,
-        vertLine: { style: LineStyle.Dashed, width: 1, color: isDark ? '#4b5563' : '#94a3b8' },
-        horzLine: { style: LineStyle.Dashed, width: 1, color: isDark ? '#4b5563' : '#94a3b8' },
-      },
-      rightPriceScale: {
-        borderColor: isDark ? '#262e3f' : '#e2e6ee',
-      },
-      timeScale: {
-        borderColor: isDark ? '#262e3f' : '#e2e6ee',
-      },
+      ...chartOptions(),
       localization: {
         priceFormatter: (v: number) => `${v.toFixed(1)}%`,
       },
@@ -47,20 +28,20 @@ export const ValidationView: React.FC<ValidationViewProps> = ({ bundle, theme })
     });
 
     const scorecardSeries = chart.addLineSeries({
-      color: '#2563eb',
+      color: seriesColor(0),
       lineWidth: 2,
       title: '6-Factor Scorecard',
     });
     const volSeries = chart.addLineSeries({
-      color: '#ea580c',
+      color: seriesColor(2),
       lineWidth: 2,
       lineStyle: LineStyle.Dashed,
       title: 'Vol-Only Baseline',
     });
     const baseRateSeries = chart.addAreaSeries({
-      lineColor: '#94a3b8',
-      topColor: isDark ? 'rgba(148,163,184,0.18)' : 'rgba(148,163,184,0.22)',
-      bottomColor: 'rgba(148,163,184,0.01)',
+      lineColor: seriesColor(5),
+      topColor: `${seriesColor(5)}38`,
+      bottomColor: `${seriesColor(5)}03`,
       lineWidth: 1,
       title: 'Universe Bad-Event Rate',
     });
@@ -242,14 +223,15 @@ export const ValidationView: React.FC<ValidationViewProps> = ({ bundle, theme })
       <div className="panel">
         <div className="panel-header">
           <span className="panel-title">Rolling Monthly Precision@K vs Universe Bad-Event Rate</span>
-          <div style={{ display: 'flex', gap: 12, fontSize: 10.5 }} className="mono">
-            <span style={{ color: '#2563eb' }}>■ 6-Factor Scorecard</span>
-            <span style={{ color: '#ea580c' }}>┅ Vol-Only Baseline</span>
-            <span style={{ color: '#94a3b8' }}>▤ Bad-Event Rate</span>
+          <div style={{ display: 'flex', gap: 12, fontSize: 12 }} className="mono">
+            <span style={{ color: seriesVar(0) }}>■ 6-Factor Scorecard</span>
+            <span><span style={{ color: seriesVar(2) }}>┅</span> Vol-Only Baseline</span>
+            <span><span style={{ color: seriesVar(5) }}>▤</span> Bad-Event Rate</span>
           </div>
         </div>
         <div className="panel-body">
           <div ref={chartContainerRef} style={{ width: '100%', height: 260 }} />
+          <TradingViewCredit />
         </div>
       </div>
 
@@ -307,7 +289,7 @@ export const ValidationView: React.FC<ValidationViewProps> = ({ bundle, theme })
           </div>
           <div
             className="panel-body panel-body-pad"
-            style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}
+            style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.55 }}
           >
             <p style={{ marginBottom: 7 }}>
               <strong style={{ color: 'var(--text-primary)' }}>Bad-Event Label:</strong>{' '}

@@ -355,7 +355,7 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
             <div style={{ fontWeight: 700 }}>
               Recomputing call list for approved Policy v{callPage?.policy_version ?? '?'}…
             </div>
-            <div className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+            <div className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               HTTP 202 · Job status: {callPage?.job_status ?? 'queued'}
               {callPage?.job_id ? ` · ${callPage.job_id.slice(0, 8)}` : ''}. Previous policy rows
               are withheld until the matching snapshot completes.

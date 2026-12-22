@@ -47,7 +47,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ bundle, onSelectTicker }) 
             Deterministic Gold-layer dispatch with numeric anti-hallucination guard
           </span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div className="view-header-actions">
           <div className="segmented">
             <button
               type="button"
@@ -102,14 +102,14 @@ export const BriefView: React.FC<BriefViewProps> = ({ bundle, onSelectTicker }) 
                       marginBottom: 3,
                     }}
                   >
-                    <span className="mono" style={{ fontWeight: 700, fontSize: 11.5 }}>
+                    <span className="mono" style={{ fontWeight: 700, fontSize: 12 }}>
                       {item.date}
                     </span>
                     <span className={`tag-pill ${item.status === 'FRESH' ? 'pass' : 'fail'}`}>
                       {item.status}
                     </span>
                   </div>
-                  <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.35 }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.35 }}>
                     {item.headline}
                   </div>
                 </div>
@@ -167,7 +167,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ bundle, onSelectTicker }) 
               >
                 <div
                   style={{
-                    fontSize: 10,
+                    fontSize: 12,
                     fontWeight: 700,
                     textTransform: 'uppercase',
                     letterSpacing: '0.05em',
@@ -191,7 +191,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ bundle, onSelectTicker }) 
                     justifyContent: 'space-between',
                     flexWrap: 'wrap',
                     gap: 6,
-                    fontSize: 10.5,
+                    fontSize: 12,
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
@@ -252,31 +252,31 @@ export const BriefView: React.FC<BriefViewProps> = ({ bundle, onSelectTicker }) 
                     }}
                   >
                     <div>
-                      <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>ADV</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>ADV</div>
                       <div className="num-pos" style={{ fontSize: 16, fontWeight: 700 }}>
                         {brief.breadth.advances}
                       </div>
                     </div>
                     <div>
-                      <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>DEC</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>DEC</div>
                       <div className="num-neg" style={{ fontSize: 16, fontWeight: 700 }}>
                         {brief.breadth.declines}
                       </div>
                     </div>
                     <div>
-                      <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>FLAT</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>FLAT</div>
                       <div style={{ fontSize: 16, fontWeight: 700 }}>
                         {brief.breadth.unchanged}
                       </div>
                     </div>
                     <div>
-                      <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>CEIL</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>CEIL</div>
                       <div className="num-pos" style={{ fontSize: 16, fontWeight: 700 }}>
                         {brief.breadth.ceiling}
                       </div>
                     </div>
                     <div>
-                      <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>FLOOR</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>FLOOR</div>
                       <div className="num-neg" style={{ fontSize: 16, fontWeight: 700 }}>
                         {brief.breadth.floor}
                       </div>
@@ -302,7 +302,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ bundle, onSelectTicker }) 
                     <tbody>
                       {brief.top_sectors.map((s) => (
                         <tr key={`top-${s.sector}`}>
-                          <td className="mono num-pos" style={{ fontSize: 10 }}>TOP</td>
+                          <td className="mono num-pos" style={{ fontSize: 12 }}>TOP</td>
                           <td style={{ fontWeight: 600 }}>{s.sector}</td>
                           <td className="right">
                             <SignedPct value={s.change_pct} />
@@ -311,7 +311,7 @@ export const BriefView: React.FC<BriefViewProps> = ({ bundle, onSelectTicker }) 
                       ))}
                       {brief.bottom_sectors.map((s) => (
                         <tr key={`bot-${s.sector}`}>
-                          <td className="mono num-neg" style={{ fontSize: 10 }}>LAG</td>
+                          <td className="mono num-neg" style={{ fontSize: 12 }}>LAG</td>
                           <td style={{ fontWeight: 600 }}>{s.sector}</td>
                           <td className="right">
                             <SignedPct value={s.change_pct} />
@@ -382,8 +382,8 @@ export const BriefView: React.FC<BriefViewProps> = ({ bundle, onSelectTicker }) 
                             onClick={() => onSelectTicker(u.ticker)}
                           >
                             <td className="ticker-sym">{u.ticker}</td>
-                            <td className="mono" style={{ fontSize: 10 }}>{u.signal}</td>
-                            <td style={{ whiteSpace: 'normal', fontSize: 11 }}>{u.detail}</td>
+                            <td className="mono" style={{ fontSize: 12 }}>{u.signal}</td>
+                            <td style={{ whiteSpace: 'normal', fontSize: 12 }}>{u.detail}</td>
                           </tr>
                         ))
                       )}
@@ -418,8 +418,8 @@ export const BriefView: React.FC<BriefViewProps> = ({ bundle, onSelectTicker }) 
                             onClick={() => onSelectTicker(r.ticker)}
                           >
                             <td className="ticker-sym">{r.ticker}</td>
-                            <td className="mono" style={{ fontSize: 10 }}>{r.alert_type}</td>
-                            <td style={{ whiteSpace: 'normal', fontSize: 11 }}>{r.detail}</td>
+                            <td className="mono" style={{ fontSize: 12 }}>{r.alert_type}</td>
+                            <td style={{ whiteSpace: 'normal', fontSize: 12 }}>{r.detail}</td>
                           </tr>
                         ))
                       )}

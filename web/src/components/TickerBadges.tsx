@@ -1,10 +1,9 @@
 import React from 'react';
 import { AlertSeverity, RiskTier } from '../types/market';
-import { fmtPct, signClass, tierColor } from '../utils/format';
+import { fmtPct, signClass } from '../utils/format';
+import { TierBadge } from './ui/display';
 
-export const TierBadge: React.FC<{ tier: RiskTier | string }> = ({ tier }) => (
-  <span className={`tier-badge tier-${tier}`}>{tier}</span>
-);
+export { TierBadge };
 
 export const SeverityBadge: React.FC<{ severity: AlertSeverity | string }> = ({ severity }) => (
   <span className={`sev-badge sev-${severity}`}>{severity}</span>
@@ -25,17 +24,9 @@ export const RiskScoreBar: React.FC<{ score: number; tier: RiskTier | string }> 
   return (
     <span className="risk-bar-wrap">
       <span className="risk-bar-track">
-        <span
-          className="risk-bar-fill"
-          style={{
-            width: `${clamped}%`,
-            backgroundColor: tierColor(tier),
-          }}
-        />
+        <span className={`risk-bar-fill tier-${tier}`} style={{ width: `${clamped}%` }} />
       </span>
-      <span className="mono tabular" style={{ minWidth: 34, textAlign: 'right', fontWeight: 600 }}>
-        {score.toFixed(1)}
-      </span>
+      <span className="risk-bar-score">{score.toFixed(1)}</span>
     </span>
   );
 };

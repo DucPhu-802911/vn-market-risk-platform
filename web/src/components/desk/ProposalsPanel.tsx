@@ -1006,7 +1006,7 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
                     </td>
                     <td className="mono">
                       <span>{p.as_of}</span>{' '}
-                      <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>r{p.revision}</span>
+                      <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>r{p.revision}</span>
                     </td>
                     <td className="cell-wrap">
                       <div className="desk-reasons-list">
@@ -1014,7 +1014,7 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
                           <div key={idx} className="desk-reason-item">
                             <span>{reason.text}</span>
                             {reason.date && (
-                              <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 10 }}>
+                              <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 12 }}>
                                 ({reason.date})
                               </span>
                             )}
@@ -1193,7 +1193,7 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
                                 <input
                                   type="text"
                                   className="k-input"
-                                  style={{ width: 150, height: 21, fontSize: 10.5 }}
+                                  style={{ width: 150, height: 21, fontSize: 12 }}
                                   placeholder="Checker note (optional)"
                                   aria-label="Checker review reason"
                                   value={reviewReasons[b.id] ?? ''}
@@ -1359,7 +1359,7 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
                                           </td>
                                           <td className="mono">
                                             <span>{prop.as_of}</span>{' '}
-                                            <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>
+                                            <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
                                               r{dec.proposal_revision}
                                             </span>
                                           </td>
@@ -1373,7 +1373,7 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
                                                       className="mono"
                                                       style={{
                                                         color: 'var(--text-muted)',
-                                                        fontSize: 10,
+                                                        fontSize: 12,
                                                       }}
                                                     >
                                                       ({reason.date})

@@ -432,7 +432,7 @@ export const AuditPanel: React.FC<AuditPanelProps> = ({
                       <td className="cell-wrap">
                         {ev.reason ? ev.reason : <span className="num-flat">—</span>}
                       </td>
-                      <td className="mono cell-wrap" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                      <td className="mono cell-wrap" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                         {summarizeState(ev.after_state)}
                       </td>
                     </tr>
@@ -639,7 +639,7 @@ export const AuditPanel: React.FC<AuditPanelProps> = ({
                             {mf.filename}
                           </td>
                           <td className="right mono">{mf.byte_count.toLocaleString('en-US')}</td>
-                          <td className="mono" style={{ fontSize: 10.5 }}>
+                          <td className="mono" style={{ fontSize: 12 }}>
                             {mf.sha256}
                           </td>
                         </tr>

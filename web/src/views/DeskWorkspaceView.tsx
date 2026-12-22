@@ -96,6 +96,10 @@ export interface DeskWorkspaceViewProps {
   onSelectTicker: (ticker: string) => void;
   marginability?: MarginabilityBundle | null;
   secTickers?: ReadonlySet<string>;
+  /** Ticker clicked on Today's Risk; the desk should open its proposal. */
+  focusTicker?: string | null;
+  /** Tells the shell who is signed in. */
+  onSessionPublished?: (session: DeskSession | null) => void;
 }
 
 export const DeskWorkspaceView: React.FC<DeskWorkspaceViewProps> = ({
@@ -105,6 +109,7 @@ export const DeskWorkspaceView: React.FC<DeskWorkspaceViewProps> = ({
   onSelectTicker,
   marginability = null,
   secTickers,
+  onSessionPublished,
 }) => {
   const [layouts, setLayouts] = useState<Layouts>(() => {
     try {
@@ -167,6 +172,10 @@ export const DeskWorkspaceView: React.FC<DeskWorkspaceViewProps> = ({
     policyVersion: null,
     status: 'ready',
   });
+
+  useEffect(() => {
+    if (session) onSessionPublished?.(session);
+  }, [session, onSessionPublished]);
 
   const focusedPanelId = fnToPanelId(activePanel);
 
@@ -407,7 +416,7 @@ export const DeskWorkspaceView: React.FC<DeskWorkspaceViewProps> = ({
           <AlertTriangle size={18} />
           <div>
             <div style={{ fontWeight: 700 }}>Desk workflow backend unavailable</div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               Could not initialize an active demo workspace from <code>/api/desk/session</code>.
               No writes are permitted while offline.
             </div>

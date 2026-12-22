@@ -260,7 +260,7 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
           return (
             <span
               style={{
-                fontSize: 10.5,
+                fontSize: 12,
                 color: 'var(--text-secondary)',
                 maxWidth: 114,
                 display: 'inline-block',
@@ -497,7 +497,7 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
               <div className="popover-menu">
                 <div
                   style={{
-                    fontSize: 10,
+                    fontSize: 12,
                     fontWeight: 700,
                     textTransform: 'uppercase',
                     color: 'var(--text-muted)',
@@ -513,7 +513,7 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
                       display: 'flex',
                       alignItems: 'center',
                       gap: 6,
-                      fontSize: 11,
+                      fontSize: 12,
                       padding: '2px 0',
                       cursor: 'pointer',
                     }}
@@ -593,11 +593,11 @@ export const ScorecardView: React.FC<ScorecardViewProps> = ({
                               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                                 {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                                 <span>{groupKey}</span>
-                                <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                                <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                                   ({rows.length} securities)
                                 </span>
                               </span>
-                              <span className="mono" style={{ fontSize: 10.5, display: 'inline-flex', gap: 14 }}>
+                              <span className="mono" style={{ fontSize: 12, display: 'inline-flex', gap: 14 }}>
                                 <span>
                                   Avg 1D: <SignedPct value={avg1d} />
                                 </span>

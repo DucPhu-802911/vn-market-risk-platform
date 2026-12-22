@@ -206,7 +206,7 @@ export const MlstPanel: React.FC<MlstPanelProps> = ({ marginability, onSelectTic
         <AlertTriangle size={18} />
         <div>
           <div style={{ fontWeight: 700 }}>Marginability model output unavailable</div>
-          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{unavailableNote}</div>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{unavailableNote}</div>
         </div>
       </div>
     );

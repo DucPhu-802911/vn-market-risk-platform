@@ -92,15 +92,15 @@ export const PipelineView: React.FC<PipelineViewProps> = ({ bundle }) => {
         </div>
         <div className="lineage-strip">
           <div className="lineage-node">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 11 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 12 }}>
               <Server size={12} /> 1. Ingestion Source
             </div>
-            <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
               {bundle.meta.data_mode === 'ohlcv_live'
                 ? 'CafeF OHLCV (primary) · VNDirect cross-check & gap fill'
                 : 'CafeF EOD API / Historical CSV Fallback'}
             </div>
-            <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+            <div className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               {bundle.meta.total_tickers} tickers · {bundle.meta.date_range.trading_days}d
             </div>
           </div>
@@ -110,13 +110,13 @@ export const PipelineView: React.FC<PipelineViewProps> = ({ bundle }) => {
           </div>
 
           <div className="lineage-node">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 11 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 12 }}>
               <GitBranch size={12} /> 2. Orchestration
             </div>
-            <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
               GitHub Actions Cron (16:15 &amp; 07:30 ICT)
             </div>
-            <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+            <div className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               Idempotent MERGE / UPSERT
             </div>
           </div>
@@ -126,13 +126,13 @@ export const PipelineView: React.FC<PipelineViewProps> = ({ bundle }) => {
           </div>
 
           <div className="lineage-node">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 11 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 12 }}>
               <Layers size={12} /> 3. Databricks Medallion
             </div>
-            <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
               Bronze Raw → Silver Validated → Gold Risk
             </div>
-            <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+            <div className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
               DQ Quarantine: {fmtInt(summary.total_quarantined)} rows
             </div>
           </div>
@@ -142,13 +142,13 @@ export const PipelineView: React.FC<PipelineViewProps> = ({ bundle }) => {
           </div>
 
           <div className="lineage-node">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 11 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 12 }}>
               <Database size={12} /> 4. Serving Layer
             </div>
-            <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
               Static JSON on Render · Supabase Postgres (Power BI)
             </div>
-            <div className="mono" style={{ fontSize: 10, color: viewIsStale ? 'var(--warn)' : 'var(--text-muted)' }}>
+            <div className="mono" style={{ fontSize: 12, color: viewIsStale ? 'var(--warn)' : 'var(--text-muted)' }}>
               As of {bundle.meta.as_of_date} · {viewIsStale ? `STALE (expected ${expectedSession})` : 'FRESH'}
             </div>
           </div>
@@ -268,7 +268,7 @@ export const PipelineView: React.FC<PipelineViewProps> = ({ bundle }) => {
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <select
               className="k-select"
-              style={{ height: 21, fontSize: 10.5 }}
+              style={{ height: 21, fontSize: 12 }}
               value={checkFilter}
               onChange={(e) => setCheckFilter(e.target.value)}
             >

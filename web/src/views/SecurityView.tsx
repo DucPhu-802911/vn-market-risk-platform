@@ -133,7 +133,7 @@ export const SecurityView: React.FC<SecurityViewProps> = ({
         background: { type: ColorType.Solid, color: isDark ? '#161b26' : '#ffffff' },
         textColor: isDark ? '#8892a6' : '#6b7280',
         fontFamily: "'JetBrains Mono', monospace",
-        fontSize: 10,
+        fontSize: 12,
       },
       grid: {
         vertLines: { color: isDark ? '#1f2636' : '#eff2f6' },
@@ -441,7 +441,7 @@ export const SecurityView: React.FC<SecurityViewProps> = ({
         >
           <span
             style={{
-              fontSize: 10,
+              fontSize: 12,
               fontWeight: 700,
               textTransform: 'uppercase',
               color: 'var(--text-muted)',
@@ -516,7 +516,7 @@ export const SecurityView: React.FC<SecurityViewProps> = ({
                 )}
                 <span style={{ color: '#7c3aed' }}>— SMA20</span>
               </div>
-              <span className="mono" style={{ fontSize: 9.5, color: 'var(--text-faint)' }}>
+              <span className="mono" style={{ fontSize: 12, color: 'var(--text-faint)' }}>
                 RAW TRADED PRICE · '000 VND
               </span>
             </div>
@@ -524,7 +524,7 @@ export const SecurityView: React.FC<SecurityViewProps> = ({
 
           {effectiveMode === 'price' && (
             <div className="chart-toolbar">
-              <span className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+              <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                 EOD ADJUSTED CLOSE ({timeframe})
               </span>
               <div className="segmented">
@@ -593,7 +593,7 @@ export const SecurityView: React.FC<SecurityViewProps> = ({
                               style={{ width: `${Math.min(100, f.pct)}%`, background: barColor }}
                             />
                           </div>
-                          <span className="mono" style={{ width: 28, textAlign: 'right', fontSize: 10.5 }}>
+                          <span className="mono" style={{ width: 28, textAlign: 'right', fontSize: 12 }}>
                             {f.pct.toFixed(0)}
                           </span>
                         </div>
@@ -625,7 +625,7 @@ export const SecurityView: React.FC<SecurityViewProps> = ({
                   display: 'grid',
                   gridTemplateColumns: 'repeat(4, 1fr)',
                   gap: 8,
-                  fontSize: 11,
+                  fontSize: 12,
                 }}
               >
                 <div>
@@ -717,7 +717,7 @@ export const SecurityView: React.FC<SecurityViewProps> = ({
           </div>
           <div className="panel-body">
             {tickerAlerts.length === 0 ? (
-              <div style={{ padding: 14, color: 'var(--text-muted)', fontSize: 11.5 }}>
+              <div style={{ padding: 14, color: 'var(--text-muted)', fontSize: 12 }}>
                 No active risk alerts triggered for {row.ticker} as of {bundle.meta.as_of_date}.
               </div>
             ) : (

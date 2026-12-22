@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Activity, AlertTriangle, RefreshCw } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import {
   DashboardBundle,
   FunctionCode,
@@ -9,6 +9,12 @@ import {
 } from './types/market';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
+import { BottomBar } from './components/BottomBar';
+import { ShellProvider } from './components/DataStatus';
+import { SCREEN_TITLES } from './components/nav';
+import { Button, PageHeader } from './components/ui';
+import { publishDeskSession, markDeskOverviewDirty, useDeskOverview } from './utils/deskOverview';
+import { PHONE, useMediaQuery } from './utils/useMediaQuery';
 import { CommandPalette } from './components/CommandPalette';
 import { TodayRiskView } from './views/TodayRiskView';
 import { ScorecardView } from './views/ScorecardView';
@@ -35,7 +41,14 @@ export const App: React.FC = () => {
   const [scorecardSectorFilter, setScorecardSectorFilter] = useState<string>('ALL');
   const [stressPresetId, setStressPresetId] = useState<string | null>(null);
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
+  // `null` follows the window width until the user chooses.
+  const [collapseChoice, setCollapseChoice] = useState<boolean | null>(null);
+  const narrow = useMediaQuery('(max-width: 1180px)');
+  const sidebarCollapsed = collapseChoice ?? narrow;
+  const phone = useMediaQuery(PHONE);
+  const [menuOpen, setMenuOpen] = useState<boolean>(false);
+  const [deskTicker, setDeskTicker] = useState<string | null>(null);
+  const deskRole = useDeskOverview().role;
   const [paletteOpen, setPaletteOpen] = useState<boolean>(false);
   const [gridLocked, setGridLocked] = useState<boolean>(true);
   const [workspacePreset, setWorkspacePreset] = useState<WorkspacePreset>('default');
@@ -119,7 +132,13 @@ export const App: React.FC = () => {
     if (fn === 'SCR') {
       setScorecardSectorFilter('ALL');
     }
+    setDeskTicker(null);
     setActiveFn(fn);
+  };
+
+  const handleOpenDesk = (ticker?: string) => {
+    setDeskTicker(ticker ?? null);
+    setActiveFn('DESK');
   };
 
   const handleSelectTicker = (ticker: string, subTab: SecuritySubTab = 'snapshot') => {
@@ -138,6 +157,17 @@ export const App: React.FC = () => {
   const isDeskView =
     activeFn === 'DESK' || activeFn === 'CALL' || activeFn === 'AUDIT' || activeFn === 'MEMO' || activeFn === 'MLST';
 
+  // Decisions may have been taken on the Risk Desk: Today's Risk reads them again.
+  useEffect(() => {
+    if (isDeskView) markDeskOverviewDirty();
+  }, [isDeskView]);
+
+  // Each screen starts at its top.
+  const mainRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!isDeskView) mainRef.current?.scrollTo(0, 0);
+  }, [activeFn, isDeskView]);
+
   const handleSelectPreset = (preset: WorkspacePreset) => {
     setWorkspacePreset(preset);
     setRiskResetSignal((n) => n + 1);
@@ -152,6 +182,8 @@ export const App: React.FC = () => {
     }
   };
 
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+
   const handleToggleTheme = () => {
     setTheme((prev) => (prev === 'classic' ? 'dark' : 'classic'));
   };
@@ -163,83 +195,78 @@ export const App: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="center-screen">
-        <Activity size={26} style={{ color: '#a5b4cf' }} />
-        <div className="mono" style={{ fontSize: 13, fontWeight: 600 }}>
-          VN MARKET RISK PLATFORM · INITIALIZING WORKSPACE...
-        </div>
-        <div style={{ fontSize: 11.5, color: '#8b93a7' }}>
-          Loading Gold-layer risk scorecard, price series &amp; stress book
-        </div>
+      <div className="center-screen" role="status">
+        <h1>VN Market Risk</h1>
+        <p>Loading scores, prices and the stress book…</p>
       </div>
     );
   }
 
   if (error || !bundle) {
     return (
-      <div className="center-screen">
-        <AlertTriangle size={28} style={{ color: '#f59e0b' }} />
-        <div className="mono" style={{ fontSize: 13, fontWeight: 700 }}>
-          DATA BUNDLE UNAVAILABLE
-        </div>
-        <div style={{ fontSize: 12, color: '#9ca3af', maxWidth: 460 }}>
-          {error || 'Could not load ./data/dashboard_bundle.json.'}
-          <br />
-          Run <code>python scripts/build_dashboard_data.py</code> to generate the static market risk
-          bundle into <code>web/public/data/dashboard_bundle.json</code>.
-        </div>
-        <button
-          type="button"
-          className="btn"
-          style={{ marginTop: 6 }}
-          onClick={fetchBundle}
-        >
-          <RefreshCw size={12} /> Retry Load
-        </button>
+      <div className="center-screen" role="alert">
+        <h1>Market data did not load</h1>
+        <p>{error || 'The data file is missing.'} Check the connection and try again.</p>
+        <p>
+          Running locally? Build the file with <code>python scripts/build_dashboard_data.py</code>.
+        </p>
+        <Button variant="primary" icon={<RefreshCw size={16} />} onClick={fetchBundle}>Try again</Button>
       </div>
     );
   }
 
   return (
+    <ShellProvider meta={bundle.meta}>
+    <a className="skip-link" href="#content">Skip to content</a>
     <div className="app-shell">
-      <TopBar
-        meta={bundle.meta}
+      <Sidebar
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={() => setCollapseChoice(!sidebarCollapsed)}
+        phone={phone}
+        open={menuOpen}
+        onClose={closeMenu}
         activeFn={activeFn}
-        sidebarCollapsed={sidebarCollapsed}
-        onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
-        onOpenPalette={() => setPaletteOpen(true)}
-        theme={theme}
-        onToggleTheme={handleToggleTheme}
-        gridLocked={gridLocked}
-        onToggleGridLock={() => setGridLocked((l) => !l)}
-        onResetGrid={handleResetGrid}
         onNavigateFn={handleNavigateFn}
+        activePreset={workspacePreset}
+        onSelectPreset={handleSelectPreset}
+        onResetGrid={handleResetGrid}
+        selectedTicker={selectedTicker}
+        onSelectTicker={handleSelectTicker}
       />
 
-      <div className="app-body">
-        <Sidebar
-          collapsed={sidebarCollapsed}
+      <div className="app-main">
+        <TopBar
           activeFn={activeFn}
-          onNavigateFn={handleNavigateFn}
-          activePreset={workspacePreset}
-          onSelectPreset={handleSelectPreset}
+          menuOpen={menuOpen}
+          onOpenMenu={() => setMenuOpen(true)}
+          onOpenPalette={() => setPaletteOpen(true)}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          gridTools={isDeskView}
+          gridLocked={gridLocked}
+          onToggleGridLock={() => setGridLocked((l) => !l)}
           onResetGrid={handleResetGrid}
-          scorecard={bundle.scorecard}
-          selectedTicker={selectedTicker}
-          onSelectTicker={handleSelectTicker}
-          activeSecSubTab={secSubTab}
-          alertCount={bundle.alerts.length}
+          onNavigateFn={handleNavigateFn}
+          role={deskRole}
         />
 
-        <main className="workspace-main">
+        <main className="workspace-main" id="content" tabIndex={-1} ref={mainRef}>
+          {/* For screens without their own PageHeader; shell.css hides it as soon as one renders. */}
+          <div className="shell-header">
+            <PageHeader className="is-shell" title={SCREEN_TITLES[activeFn]} />
+          </div>
+
           {activeFn === 'RISK' && (
             <TodayRiskView
               bundle={bundle}
               theme={theme}
               gridLocked={gridLocked}
+              onToggleGridLock={setGridLocked}
               preset={workspacePreset}
+              onSelectPreset={handleSelectPreset}
               resetSignal={riskResetSignal}
               onNavigateFn={handleNavigateFn}
+              onOpenDesk={handleOpenDesk}
               onSelectTicker={handleSelectTicker}
               onFilterSectorInScorecard={handleFilterSectorInScorecard}
             />
@@ -277,6 +304,8 @@ export const App: React.FC = () => {
               onSelectTicker={handleSelectTicker}
               marginability={bundle?.marginability ?? null}
               secTickers={secTickers}
+              focusTicker={deskTicker}
+              onSessionPublished={publishDeskSession}
             />
           )}
 
@@ -301,6 +330,8 @@ export const App: React.FC = () => {
             />
           )}
         </main>
+
+        <BottomBar activeFn={activeFn} onNavigateFn={handleNavigateFn} menuOpen={menuOpen} onOpenMenu={() => setMenuOpen(true)} />
       </div>
 
       <CommandPalette
@@ -316,6 +347,7 @@ export const App: React.FC = () => {
         onRunQuickStress={handleRunQuickStress}
       />
     </div>
+    </ShellProvider>
   );
 };
 

@@ -255,13 +255,13 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
             </button>
           )}
           {fileName && (
-            <span className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)', marginLeft: 4 }}>
+            <span className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)', marginLeft: 4 }}>
               Loaded: {fileName}
             </span>
           )}
         </div>
         {exportErr && (
-          <div style={{ padding: '0 12px 10px', color: 'var(--neg)', fontSize: 11.5 }}>
+          <div style={{ padding: '0 12px 10px', color: 'var(--neg)', fontSize: 12 }}>
             {exportErr}
           </div>
         )}
@@ -366,7 +366,7 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
                     <tr key={sc.id}>
                       <td>
                         <div style={{ fontWeight: 600 }}>{sc.name}</div>
-                        <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>{sc.target_sector}</div>
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{sc.target_sector}</div>
                       </td>
                       <td className="right mono num-neg">{fmtNum(sc.shock_pct, 1)}%</td>
                       <td className="right mono">{sc.floor_lock_days}d</td>
@@ -495,14 +495,14 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
                 <input
                   type="text"
                   className="k-input"
-                  style={{ height: 21, fontSize: 11, width: 150 }}
+                  style={{ height: 21, fontSize: 12, width: 150 }}
                   placeholder="Filter account or ticker…"
                   value={searchAcc}
                   onChange={(e) => setSearchAcc(e.target.value)}
                 />
                 <select
                   className="k-select"
-                  style={{ height: 21, fontSize: 10.5 }}
+                  style={{ height: 21, fontSize: 12 }}
                   value={statusFilter}
                   onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'FORCE_SELL' | 'MARGIN_CALL' | 'OK')}
                 >

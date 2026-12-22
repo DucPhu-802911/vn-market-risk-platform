@@ -7,7 +7,6 @@ import {
   RotateCcw,
   Search,
   Sun,
-  Terminal,
 } from 'lucide-react';
 import {
   DashboardBundle,
@@ -30,8 +29,8 @@ interface CommandPaletteProps {
 }
 
 const FUNCTIONS: { code: FunctionCode; title: string; desc: string }[] = [
-  { code: 'RISK', title: "Today's Risk", desc: 'Multi-panel drag-and-drop risk workspace' },
-  { code: 'SCR', title: 'Risk Scorecard', desc: 'Perspective-style sortable & groupable universe table' },
+  { code: 'RISK', title: "Today's Risk", desc: 'Margin cuts to review, alerts and market context' },
+  { code: 'SCR', title: 'Risk Scorecard', desc: 'Sortable and groupable table of all tickers' },
   { code: 'ALRT', title: 'Risk Alerts Center', desc: 'Tier downgrades, floor streaks, score spikes' },
   { code: 'STRS', title: 'Margin Stress Test', desc: 'Interactive 5,000-account margin shock simulator (HOSE ±7% / HNX ±10% bands)' },
   { code: 'BOOK', title: 'Loan Book Upload', desc: 'In-memory CSV margin book analyzer, LTV, concentration & 3-scenario stress test' },
@@ -50,7 +49,7 @@ const FUNCTIONS: { code: FunctionCode; title: string; desc: string }[] = [
 const FN_CODES = new Set<string>(FUNCTIONS.map((f) => f.code));
 
 /**
- * Bloomberg/Koyfin-style ranking on top of cmdk's fuzzy scorer:
+ * Ranking on top of cmdk's fuzzy scorer:
  *   1. exact function code (`STRS`, `SEC`)   -> pinned to the top, Enter jumps instantly
  *   2. exact ticker symbol (`SHS`)
  *   3. function-code / ticker prefix (`ST` -> STRS)
@@ -117,6 +116,52 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     !FUNCTIONS.some((f) => f.code.startsWith(q)) &&
     bundle.scorecard.some((r) => r.ticker.startsWith(q));
 
+  const securities = (
+    <Command.Group key="securities" value="securities" heading={`Tickers (${bundle.scorecard.length}, ${bundle.meta.universe_name})`}>
+      {bundle.scorecard.map((row) => (
+        <Command.Item
+          key={row.ticker}
+          value={`${row.ticker} ${row.company_name} ${row.exchange} ${row.sector} Tier ${row.risk_tier}`}
+          onSelect={() => {
+            onSelectTicker(row.ticker);
+            onClose();
+          }}
+        >
+          <div className="cmdk-row">
+            <span className="ticker">{row.ticker}</span>
+            <span className="cmdk-name">{row.company_name}</span>
+            <span className="cmdk-sub nowrap">{row.sector}</span>
+          </div>
+          <div className="cmdk-row">
+            <TierBadge tier={row.risk_tier} />
+            <SignedPct value={row.change_1d_pct} />
+          </div>
+        </Command.Item>
+      ))}
+    </Command.Group>
+  );
+
+  const functions = (
+    <Command.Group key="functions" heading="Screens" value="functions">
+      {FUNCTIONS.map((f) => (
+        <Command.Item
+          key={f.code}
+          value={`${f.code} ${f.title} ${f.desc}`}
+          onSelect={() => {
+            onNavigateFn(f.code);
+            onClose();
+          }}
+        >
+          <div>
+            <div>{f.title}</div>
+            <div className="cmdk-sub">{f.desc}</div>
+          </div>
+          <span className="fn-code">{f.code}</span>
+        </Command.Item>
+      ))}
+    </Command.Group>
+  );
+
   return (
     <div
       className="cmdk-overlay"
@@ -127,143 +172,23 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       <div className="cmdk-dialog" role="dialog" aria-modal="true" aria-label="Command palette">
         <Command label="Command Palette" filter={terminalFilter} loop>
           <div className="cmdk-input-wrap">
-            <Search size={15} style={{ color: '#7c879e' }} />
+            <Search size={20} />
             <Command.Input
               autoFocus
               value={search}
               onValueChange={setSearch}
               className="cmdk-input"
-              placeholder="Function code (RISK, DESK, CALL, AUDIT, MEMO, MLST, SCR…), ticker (SHS), or sector"
+              placeholder="Ticker, screen, function code or sector"
             />
-            <span className="kbd-cap">ESC</span>
+            <span className="kbd-cap">Esc</span>
           </div>
 
           <Command.List ref={listRef}>
-            <Command.Empty>No matching ticker, sector, or terminal function found.</Command.Empty>
+            <Command.Empty>No ticker, screen or sector matches that. Try a symbol such as SHS.</Command.Empty>
 
-            {tickerFirst ? (
-              <>
-            <Command.Group value="securities" heading={`Securities (${bundle.scorecard.length} tickers · ${bundle.meta.universe_name})`}>
-              {bundle.scorecard.map((row) => (
-                <Command.Item
-                  key={row.ticker}
-                  value={`${row.ticker} ${row.company_name} ${row.exchange} ${row.sector} Tier ${row.risk_tier}`}
-                  onSelect={() => {
-                    onSelectTicker(row.ticker);
-                    onClose();
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    <span className="mono" style={{ fontWeight: 700, width: 42, color: '#ffffff' }}>
-                      {row.ticker}
-                    </span>
-                    <span
-                      style={{
-                        color: '#a1aab8',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                        maxWidth: 260,
-                      }}
-                    >
-                      {row.company_name}
-                    </span>
-                    <span style={{ fontSize: 10, color: '#6b768e' }}>{row.sector}</span>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                    <TierBadge tier={row.risk_tier} />
-                    <SignedPct value={row.change_1d_pct} />
-                  </div>
-                </Command.Item>
-              ))}
-            </Command.Group>
+            {tickerFirst ? [securities, functions] : [functions, securities]}
 
-            <Command.Group heading="Terminal Functions" value="functions">
-              {FUNCTIONS.map((f) => (
-                <Command.Item
-                  key={f.code}
-                  value={`${f.code} ${f.title} ${f.desc}`}
-                  onSelect={() => {
-                    onNavigateFn(f.code);
-                    onClose();
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                    <Terminal size={13} style={{ color: '#8b93a7' }} />
-                    <div>
-                      <div style={{ fontWeight: 600 }}>{f.title}</div>
-                      <div style={{ fontSize: 10.5, color: '#7c879e' }}>{f.desc}</div>
-                    </div>
-                  </div>
-                  <span className="fn-code">{f.code}</span>
-                </Command.Item>
-              ))}
-            </Command.Group>
-
-              </>
-            ) : (
-              <>
-            <Command.Group heading="Terminal Functions" value="functions">
-              {FUNCTIONS.map((f) => (
-                <Command.Item
-                  key={f.code}
-                  value={`${f.code} ${f.title} ${f.desc}`}
-                  onSelect={() => {
-                    onNavigateFn(f.code);
-                    onClose();
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                    <Terminal size={13} style={{ color: '#8b93a7' }} />
-                    <div>
-                      <div style={{ fontWeight: 600 }}>{f.title}</div>
-                      <div style={{ fontSize: 10.5, color: '#7c879e' }}>{f.desc}</div>
-                    </div>
-                  </div>
-                  <span className="fn-code">{f.code}</span>
-                </Command.Item>
-              ))}
-            </Command.Group>
-
-            <Command.Group value="securities" heading={`Securities (${bundle.scorecard.length} tickers · ${bundle.meta.universe_name})`}>
-              {bundle.scorecard.map((row) => (
-                <Command.Item
-                  key={row.ticker}
-                  value={`${row.ticker} ${row.company_name} ${row.exchange} ${row.sector} Tier ${row.risk_tier}`}
-                  onSelect={() => {
-                    onSelectTicker(row.ticker);
-                    onClose();
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                    <span className="mono" style={{ fontWeight: 700, width: 42, color: '#ffffff' }}>
-                      {row.ticker}
-                    </span>
-                    <span
-                      style={{
-                        color: '#a1aab8',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                        maxWidth: 260,
-                      }}
-                    >
-                      {row.company_name}
-                    </span>
-                    <span style={{ fontSize: 10, color: '#6b768e' }}>{row.sector}</span>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                    <TierBadge tier={row.risk_tier} />
-                    <SignedPct value={row.change_1d_pct} />
-                  </div>
-                </Command.Item>
-              ))}
-            </Command.Group>
-
-              </>
-            )}
-
-            <Command.Group heading="ICB Sectors" value="sectors">
+            <Command.Group heading="Sectors" value="sectors">
               {bundle.sectors.map((sec) => (
                 <Command.Item
                   key={sec.sector}
@@ -274,11 +199,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     onClose();
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Layers size={13} style={{ color: '#8b93a7' }} />
+                  <div className="cmdk-row">
+                    <Layers size={16} />
                     <span>{sec.sector}</span>
-                    <span style={{ fontSize: 10.5, color: '#6b768e' }}>
-                      ({sec.ticker_count} tickers · Top risk: {sec.top_risk_ticker})
+                    <span className="cmdk-sub">
+                      ({sec.ticker_count} tickers, top risk: {sec.top_risk_ticker})
                     </span>
                   </div>
                   <SignedPct value={sec.change_1d_pct} />
@@ -286,7 +211,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               ))}
             </Command.Group>
 
-            <Command.Group heading="Quick Actions" value="actions">
+            <Command.Group heading="Actions" value="actions">
               <Command.Item
                 value="THEME toggle dark terminal classic light"
                 onSelect={() => {
@@ -294,10 +219,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   onClose();
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  {theme === 'classic' ? <Moon size={13} /> : <Sun size={13} />}
+                <div className="cmdk-row">
+                  {theme === 'classic' ? <Moon size={16} /> : <Sun size={16} />}
                   <span>
-                    Switch to {theme === 'classic' ? 'Dark Terminal' : 'Koyfin Classic'} Theme
+                    Switch to {theme === 'classic' ? 'dark' : 'light'} theme
                   </span>
                 </div>
                 <span className="fn-code">THEME</span>
@@ -310,9 +235,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   onClose();
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <RotateCcw size={13} />
-                  <span>Reset Today&apos;s Risk Grid Layout</span>
+                <div className="cmdk-row">
+                  <RotateCcw size={16} />
+                  <span>Reset panel layout</span>
                 </div>
                 <span className="fn-code">RESET</span>
               </Command.Item>
@@ -325,9 +250,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     onClose();
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Flame size={13} />
-                    <span>Run Stress Test: {quickScenario.name}</span>
+                  <div className="cmdk-row">
+                    <Flame size={16} />
+                    <span>Run stress test: {quickScenario.name}</span>
                   </div>
                   <span className="fn-code">SHOCK</span>
                 </Command.Item>
@@ -336,8 +261,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           </Command.List>
 
           <div className="cmdk-footer">
-            <span>↑↓ Navigate · ↵ Select · ESC Close</span>
-            <span className="mono">VN MARKET RISK PLATFORM</span>
+            Up and Down to move, Enter to open, Esc to close
           </div>
         </Command>
       </div>
