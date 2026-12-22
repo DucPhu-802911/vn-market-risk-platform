@@ -2509,9 +2509,26 @@ select {
   color: var(--text-primary);
 }
 
+/* Koyfin discipline: neutral text and border; the error state itself is carried by a red pill. */
 .desk-alert-error {
-  border-left: 3px solid var(--neg);
+  border-left: 3px solid var(--text-primary);
+  color: var(--text-primary);
+}
+
+.desk-alert-error::before {
+  content: 'ERROR';
+  display: inline-flex;
+  align-items: center;
+  height: 15px;
+  padding: 0 4px;
+  border: 1px solid rgba(217, 56, 58, 0.35);
+  border-radius: 2px;
+  background: var(--neg-bg);
   color: var(--neg);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
 }
 
 .desk-alert-warn {
@@ -2978,7 +2995,23 @@ select {
 }
 
 .memo-editor-conflict {
-  border-color: var(--warn);
+  border: 1px dashed var(--text-primary);
+}
+
+.memo-conflict-pill {
+  margin-left: 6px;
+}
+
+.desk-offline-mlst {
+  margin: 4px;
+  height: 560px;
+  display: flex;
+  flex-direction: column;
+}
+
+.desk-offline-mlst > * {
+  flex: 1;
+  min-height: 0;
 }
 
 .memo-orphan {

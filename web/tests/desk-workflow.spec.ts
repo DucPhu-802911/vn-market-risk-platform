@@ -2494,3 +2494,68 @@ test('memo_save_in_flight_at_sign_out_never_reaches_the_next_person', async ({ p
   await expect(memoPanel.getByTestId('memo-orphan-draft')).toHaveCount(0);
 });
 
+test('mlst_keeps_valid_scores_when_only_the_evaluation_is_withheld', async ({ page }) => {
+  const state = createInitialState();
+  await installDeskMocks(page, state);
+  const bundle = JSON.parse(readFileSync(resolve(process.cwd(), 'public/data/dashboard_bundle.json'), 'utf-8'));
+  test.skip(!bundle.marginability?.scores_top?.length, 'dashboard bundle has no marginability scores');
+  const top = bundle.marginability.scores_top;
+  await page.route('**/data/dashboard_bundle.json', async (route) => {
+    const res = await route.fetch();
+    const json = await res.json();
+    json.marginability = { ...json.marginability, eval_summary: {},
+      unavailable_reason: 'evaluation withheld: evaluation labels announced after as_of' };
+    await route.fulfill({ response: res, json });
+  });
+  await page.goto('/');
+  await page.locator('.sidebar button[title="Marginability [MLST]"]').click();
+  const panel = page.locator('[data-panel-id="mlst"]');
+  await expect(panel.getByTestId('mlst-eval-unavailable')).toContainText('evaluation labels announced after as_of');
+  await expect(panel.getByTestId('mlst-unavailable')).toHaveCount(0);
+  const table = panel.getByTestId('mlst-scores-table');
+  await expect(table.locator('tbody tr')).toHaveCount(top.length);
+  // Without the evaluation block the calibration is unknown: no probability is claimed.
+  await expect(table.locator('thead')).toContainText('Risk score (calibration unknown)');
+  const ordered = top.slice().sort((a: { p_ineligible_next: number }, b: { p_ineligible_next: number }) => b.p_ineligible_next - a.p_ineligible_next);
+  const cells = table.locator('tbody tr').first().locator('td');
+  await expect(cells.nth(1)).toHaveText(ordered[0].ticker);
+  await expect(cells.nth(3)).toHaveText(ordered[0].p_ineligible_next.toFixed(3));
+});
+
+test('mlst_uncalibrated_scores_are_not_shown_as_probabilities', async ({ page }) => {
+  const state = createInitialState();
+  await installDeskMocks(page, state);
+  const bundle = JSON.parse(readFileSync(resolve(process.cwd(), 'public/data/dashboard_bundle.json'), 'utf-8'));
+  test.skip(!bundle.marginability?.eval_summary?.models?.length || !bundle.marginability?.scores_top?.length,
+    'dashboard bundle has no marginability evaluation');
+  const top = bundle.marginability.scores_top;
+  await page.route('**/data/dashboard_bundle.json', async (route) => {
+    const res = await route.fetch();
+    const json = await res.json();
+    json.marginability.eval_summary = { ...json.marginability.eval_summary, score_semantics: 'uncalibrated_score',
+      probability_calibrated: false };
+    await route.fulfill({ response: res, json });
+  });
+  await page.goto('/');
+  await page.locator('.sidebar button[title="Marginability [MLST]"]').click();
+  const table = page.locator('[data-panel-id="mlst"]').getByTestId('mlst-scores-table');
+  await expect(table.locator('thead')).toContainText('Risk score (uncalibrated)');
+  await expect(table.locator('thead')).not.toContainText('P(ineligible');
+  const best = Math.max(...top.map((r: { p_ineligible_next: number }) => r.p_ineligible_next));
+  await expect(table.locator('tbody tr').first().locator('td').nth(3)).toHaveText(best.toFixed(3));
+});
+
+test('mlst_stays_available_read_only_when_the_desk_session_fails', async ({ page }) => {
+  const state = createInitialState();
+  state.forceSessionVisitor503 = true;
+  await installDeskMocks(page, state);
+  const bundle = JSON.parse(readFileSync(resolve(process.cwd(), 'public/data/dashboard_bundle.json'), 'utf-8'));
+  test.skip(!bundle.marginability, 'dashboard bundle has no marginability block');
+  await page.goto('/');
+  await page.locator('.sidebar button[title="Risk Desk [DESK]"]').click();
+  await expect(page.getByText('Desk workflow backend unavailable')).toBeVisible();
+  const offline = page.getByTestId('desk-offline-mlst');
+  await expect(offline).toBeVisible();
+  await expect(offline.getByTestId('mlst-scores-table').locator('tbody tr')).toHaveCount(bundle.marginability.scores_top.length);
+  await expect(page.locator('[data-panel-id="memo"]')).toHaveCount(0);
+});
