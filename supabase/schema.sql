@@ -8930,7 +8930,13 @@ begin
     v_count := null;
   end;
   if v_count is not null then
-    perform public.desk_capture_proposal_snapshot(new.workspace_id, new.entity_id, v_count, 'refresh');
+    -- The snapshot only feeds memo comparisons: it must never block a publish. Any error here rolls back
+    -- this sub-block only (no snapshot = no comparison, fail closed) and the publish continues.
+    begin
+      perform public.desk_capture_proposal_snapshot(new.workspace_id, new.entity_id, v_count, 'refresh');
+    exception when others then
+      raise warning 'desk proposal snapshot skipped for run %: %', new.entity_id, sqlerrm;
+    end;
   end if;
   return null;
 end;

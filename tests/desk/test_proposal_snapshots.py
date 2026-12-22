@@ -520,3 +520,25 @@ def test_pg_api_draft_without_snapshot_has_no_proposal_comparison(desk_pg_db: st
     props = ctx.prompt_facts["proposals"]
     assert props["has_previous_session"] is False
     assert props["delta_cut_ratio_count"] is None and props["new_restore_tickers"] == []
+
+
+def test_pg_a_failing_snapshot_capture_never_blocks_the_publish(desk_pg_db: str) -> None:
+    """The snapshot only feeds memo comparisons: if capturing it fails, the run still publishes (no snapshot)."""
+    import psycopg
+
+    repo = _PgRepo(desk_pg_db)
+    ws, _maker = _setup_demo(desk_pg_db)
+    d1, _d2, _d3 = _sessions()
+    pol = _bootstrap_policy_id(ws, d1.isoformat())
+    with psycopg.connect(desk_pg_db, autocommit=True) as conn:
+        conn.execute("ALTER FUNCTION public.desk_capture_proposal_snapshot(uuid, uuid, integer, text) RENAME TO desk_capture_proposal_snapshot_real")
+        conn.execute("""CREATE FUNCTION public.desk_capture_proposal_snapshot(p_ws uuid, p_run uuid, p_count integer, p_kind text)
+                        RETURNS void LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'simulated capture failure'; END $$""")
+    try:
+        res = _publish(repo, ws, 1, d1, pol, None)
+        assert res["run_id"]
+        assert _snapshots(desk_pg_db, ws) == []
+    finally:
+        with psycopg.connect(desk_pg_db, autocommit=True) as conn:
+            conn.execute("DROP FUNCTION public.desk_capture_proposal_snapshot(uuid, uuid, integer, text)")
+            conn.execute("ALTER FUNCTION public.desk_capture_proposal_snapshot_real(uuid, uuid, integer, text) RENAME TO desk_capture_proposal_snapshot")
