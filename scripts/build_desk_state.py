@@ -1423,7 +1423,7 @@ def _write_github_output(values: Mapping[str, str]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build and publish Phase 3 Risk Desk state.")
-    parser.add_argument("--as-of", default=None, help="Business date YYYY-MM-DD (default: today Asia/Ho_Chi_Minh)")
+    parser.add_argument("--as-of", default=None, help="Session date YYYY-MM-DD (default: the last session closed in Asia/Ho_Chi_Minh)")
     parser.add_argument("--workspace-id", default=None, help="Target workspace UUID (omit for daily EOD system+demo)")
     parser.add_argument("--job-id", default=None, help="Specific committed desk_jobs UUID to claim and execute")
     parser.add_argument("--claim-next-job", action="store_true", help="Claim and drain queued jobs (recovery worker)")
@@ -1467,9 +1467,9 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"drained_count": len(drained), "jobs": drained}, indent=2, sort_keys=True))
         return 0
 
-    from risk.desk.contracts import today_vn
+    from risk.desk.contracts import latest_closed_session_vn
 
-    as_of_d = _to_date(args.as_of) if args.as_of else today_vn()
+    as_of_d = _to_date(args.as_of) if args.as_of else latest_closed_session_vn()
     if args.dry_run:
         ws_id = UUID(args.workspace_id) if args.workspace_id else uuid5(NAMESPACE_URL, f"desk:dry-run:{as_of_d.isoformat()}")
         res = build_desk_state(as_of_d, workspace_id=ws_id, dry_run=True, memo_use_llm=args.memo_llm)
