@@ -420,7 +420,25 @@ export const DeskWorkspaceView: React.FC<DeskWorkspaceViewProps> = ({
             <RefreshCw size={11} /> Retry
           </button>
         </div>
-      ) : (
+      ) : null}
+
+      {!workspaceId && marginability && (
+        // MLST reads only the dashboard bundle: it stays available (read-only) while the desk API is down.
+        <div className="desk-offline-mlst" data-panel-id="mlst" data-testid="desk-offline-mlst">
+          <GridPanel
+            id="mlst"
+            title="MLST · Marginability Model vs Baselines (read-only, desk offline)"
+            meta={`As of ${marginability.as_of}`}
+            isLocked
+            isMaximized={maximizedId === 'mlst'}
+            onToggleMaximize={toggleMaximize}
+          >
+            <MlstPanel marginability={marginability} onSelectTicker={onSelectTicker} secTickers={secTickers} />
+          </GridPanel>
+        </div>
+      )}
+
+      {!workspaceId ? null : (
         containerWidth > 0 && (
           <Responsive
             className="layout"

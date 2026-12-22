@@ -1,5 +1,10 @@
 # Desk workflow API (Phase 3, Task 4)
 
+> **Scope:** this page documents the Phase 3 Task 4 proposal/decision/batch transition API only.
+> Job dispatch, nightly demo rotation, exports and the desk UI were added later: see
+> `docs/data_contract.md` (export contract, lifecycle and demo sandbox), `docs/architecture.md` §4,
+> and the README Phase 4 section for the memo API (`/api/desk/workspaces/{workspace_id}/memos...`).
+
 Apply `supabase/migrations/20261214_desk_transitions.sql` after the existing
 `20261213_desk_workflow.sql` migration. The earlier migration and schema bootstrap
 are unchanged. A deployment bootstrapped from `supabase/schema.sql` also needs the
@@ -59,7 +64,7 @@ original decisions; the next proposal refresh creates linked revisions.
 Call rows are sliced in PostgreSQL, never recomputed in HTTP requests. Cursors
 bind to a snapshot; a changed snapshot returns 409 so pagination can restart.
 An approval with no matching snapshot returns 202 without older account rows.
-Job dispatch, nightly rotation, export registration and UI are later tasks.
+Job dispatch, nightly rotation, export registration and UI were added in later tasks (see the scope note above).
 
 Tests use disposable PostgreSQL databases through `DESK_TEST_DATABASE_URL`.
 The existing CI `test-desk-postgres` job runs `pytest tests/desk -v` against its
