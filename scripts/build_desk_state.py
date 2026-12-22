@@ -927,9 +927,8 @@ def build_desk_state(
         publish_payload["job_id"] = str(job_uuid)
 
     if memo_eligible:
-        # The previous session's proposal set exists only until this publish re-dates carried rows to
-        # the new run: read (and verify) it now for the memo's session-over-session comparison.
-        prev_rows, prev_rows_as_of = _read_prev_session_proposals(
+        # Must run BEFORE desk_publish_run: the fallback reads live rows this publish re-dates.
+        prev_rows, prev_rows_as_of = _prev_session_proposals_for_memo(
             active_repo, ws_uuid, resolved_expected_source_run_id, call_snapshot.as_of
         )
         memo_kwargs.update(prev_proposals=prev_rows, prev_proposals_as_of=prev_rows_as_of)
@@ -1039,6 +1038,24 @@ def _read_prev_session_proposals(
     if prev_date is None or prev_date >= as_of:
         return None, None
     return rows, prev_date
+
+
+def _prev_session_proposals_for_memo(
+    repo: Any, workspace_id: UUID, source_run_id: UUID | None, as_of: date,
+) -> tuple[list[dict[str, Any]] | None, date | None]:
+    """The previous session's proposal set for the memo comparison.
+
+    First the immutable snapshot stored when that session was published (``desk_proposal_snapshots``,
+    latest session strictly before ``as_of``). Sessions published before the snapshot migration have
+    none: their live rows still carry their session until this run's publish re-dates carried rows, so
+    the verified pre-publish read is the fallback. Neither -> ``(None, None)`` (no comparison).
+    """
+    from risk.desk.snapshots import read_prev_proposal_snapshot
+
+    rows, rows_as_of = read_prev_proposal_snapshot(repo, workspace_id, as_of)
+    if rows is not None:
+        return rows, rows_as_of
+    return _read_prev_session_proposals(repo, workspace_id, source_run_id, as_of)
 
 
 def _read_prev_call_rows(

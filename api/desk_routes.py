@@ -57,6 +57,7 @@ from risk.desk.repository import (
     decode_cursor,
     encode_cursor,
 )
+from risk.desk.snapshots import read_prev_proposal_snapshot
 from risk.desk.workflow import (
     DeskConflictError,
     DeskForbiddenError,
@@ -1557,9 +1558,12 @@ def draft_memo(
     # current run, of the same session, or a run that only refreshed proposals would be missed.
     _require_current_run(repo, workspace_id, meta)
     events, lists = _load_memo_feeds()
-    # Previous-session call comparison (G6 / 6.5). The previous session's proposal set cannot be
-    # reconstructed here: carried rows are re-dated to each new run, so prev_proposals stays unavailable.
+    # Previous-session comparisons (G6 / 6.5): the previous weekday's call snapshot, and the previous
+    # session's proposal set from the immutable snapshot stored when that session was published (live
+    # rows are re-dated to each new run, so they cannot be used). Absent or unverifiable -> no comparison.
     prev_call_rows, prev_call_rows_as_of = _load_prev_call_rows(repo, workspace_id, as_of, meta["policy_id"])
+    prev_proposals, prev_proposals_as_of = read_prev_proposal_snapshot(repo, workspace_id, as_of)
+    has_prev = prev_call_rows is not None or prev_proposals is not None
     retriever = _memo_retriever()
 
     def _context(with_prev: bool) -> Any:
@@ -1567,6 +1571,8 @@ def draft_memo(
             as_of,
             proposals=proposals,
             decisions=decisions,
+            prev_proposals=prev_proposals if with_prev else None,
+            prev_proposals_as_of=prev_proposals_as_of if with_prev else None,
             call_rows=call_rows,
             call_rows_as_of=as_of,
             prev_call_rows=prev_call_rows if with_prev else None,
@@ -1578,9 +1584,9 @@ def draft_memo(
 
     try:
         try:
-            ctx = _context(prev_call_rows is not None)
+            ctx = _context(has_prev)
         except ValueError:
-            if prev_call_rows is None:
+            if not has_prev:
                 raise
             ctx = _context(False)  # an unusable previous snapshot never blocks the session's memo
     except ValueError as exc:
