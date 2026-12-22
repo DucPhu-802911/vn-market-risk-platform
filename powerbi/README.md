@@ -23,7 +23,7 @@ Expected Shortfall, Floor-Lock Alert Rate, Walk-Forward Precision@K) as governed
 
 | Power BI table | Source | Grain | Refreshed by |
 |---|---|---|---|
-| `FactRiskScorecard` | Supabase `public.margin_risk_scorecard` | `as_of_date × ticker` | `databricks/sync_to_supabase.py` (daily job) |
+| `FactRiskScorecard` | Supabase `public.margin_risk_scorecard` | `as_of_date × ticker` | `databricks/sync_to_supabase.py` (daily GitHub Actions run; also the last Databricks task) |
 | `FactRiskAlerts` | Supabase `public.margin_risk_alerts` | alert `id` | same |
 | `ValidationSummary`, `ValidationMonthly`, `ValidationMethodology` | `web/public/data/dashboard_bundle.json` → `validation` | model / rebalance month | `scripts/build_dashboard_data.py` |
 | `StressScenarios`, `StressBook` | bundle → `stress_test` | scenario / book | same |
