@@ -575,3 +575,64 @@ def test_attached_regulation_keeps_its_first_chapter_after_distribution_block() 
         assert first and all((c.chapter or "").startswith("Chương I QUY ĐỊNH CHUNG") for c in first), doc
     tt121 = [c for c in chunks if c.doc_id == "tt121_2020" and c.article == "Điều 26"]
     assert tt121 and tt121[0].chapter.startswith("Chương IV QUY ĐỊNH VỀ TÀI CHÍNH")
+
+
+# -- vn-p4-t1 follow-up (dot review_16): line-wrap and quote-style variants of the real sources ----------
+def _source_text(doc_id: str) -> str:
+    return (REPO_ROOT / "data" / "rag" / "text" / f"{doc_id}.txt").read_text(encoding="utf-8")
+
+
+def _cites(doc_id: str, number: str, text: str) -> List[str]:
+    return [c.citation for c in chunk_legal(doc_id, number, text, number)]
+
+
+def test_wrapped_annex_reference_keeps_the_article_tt68() -> None:
+    text = _source_text("tt68_2024")
+    assert "vào sau Phụ lục XVI." in text
+    wrapped = text.replace("vào sau Phụ lục XVI.", "vào sau\nPhụ lục XVI.")
+    base, cites = _cites("tt68_2024", "68/2024/TT-BTC", text), _cites("tt68_2024", "68/2024/TT-BTC", wrapped)
+    assert [c for c in cites if "Điều 5" in c] == [c for c in base if "Điều 5" in c] and any("Điều 5" in c for c in cites)
+    assert not any(c.endswith("Phụ lục XVI") for c in cites)
+
+
+def test_wrapped_annex_reference_keeps_later_articles_tt96() -> None:
+    text = _source_text("tt96_2020")
+    old = "quy định tại Phụ lục IV ban hành kèm theo Thông tư này"
+    assert old in text
+    wrapped = text.replace(old, "quy định tại Phụ lục IV\nban hành kèm theo Thông tư này", 1)
+    cites = _cites("tt96_2020", "96/2020/TT-BTC", wrapped)
+    for art in (11, 25, 41):
+        assert any(re.search(rf"Điều {art}(?:,|$)", c) for c in cites), art
+
+
+def test_multi_line_lead_in_is_repeated_in_every_item_chunk() -> None:
+    text = _source_text("tt96_2020")
+    old = "phải công bố thông tin bất thường trong thời hạn 24 giờ"
+    assert old in text
+    wrapped = text.replace(old, "phải công bố thông tin bất thường\ntrong thời hạn 24 giờ", 1)
+    parts = [c for c in chunk_legal("tt96_2020", "96/2020/TT-BTC", wrapped, "96/2020/TT-BTC")
+             if c.article == "Điều 11" and (c.clauses or "").startswith("khoản 1")]
+    assert len(parts) >= 2
+    assert all("trong thời hạn 24 giờ" in c.text for c in parts)
+
+
+@pytest.mark.parametrize("straight", [False, True])
+def test_quoted_article_clauses_are_nested_with_either_quote_style(straight: bool) -> None:
+    text = _source_text("tt68_2024")
+    if straight:
+        text = text.replace("“", '"').replace("”", '"')
+    chunks = chunk_legal("tt68_2024", "68/2024/TT-BTC", text, "68/2024/TT-BTC")
+    k8 = [c for c in chunks if c.article == "Điều 4" and "Bổ sung khoản 8 vào sau khoản 7 Điều 25" in c.text]
+    assert k8 and all(re.fullmatch(r"khoản (?:1–)?2", c.clauses or "") for c in k8), [c.citation for c in k8]
+
+
+def test_annex_with_chapter_before_restarted_articles_keeps_its_label() -> None:
+    lines = ["Điều 1. Phạm vi", "Nội dung quyết định ban hành.", "Điều 2. Hiệu lực", "Có hiệu lực kể từ ngày ký.",
+             "PHỤ LỤC II", "Chương I", "QUY ĐỊNH CHUNG", "Điều 1. Đối tượng áp dụng",
+             "Công ty chứng khoán thành viên của Sở.", "Điều 2. Giải thích từ ngữ", "Các từ ngữ dưới đây."]
+    chunks = chunk_legal("d", "5/QĐ-DEMO", "\n".join(lines), "5/QĐ-DEMO")
+    restarted = [c for c in chunks if c.citation.startswith("5/QĐ-DEMO, Phụ lục II, Điều")]
+    assert {c.citation for c in restarted} == {"5/QĐ-DEMO, Phụ lục II, Điều 1", "5/QĐ-DEMO, Phụ lục II, Điều 2"}
+    assert all(c.chapter == "Chương I QUY ĐỊNH CHUNG" for c in restarted)
+    assert not any("Quy định, Điều" in c.citation for c in chunks)
+

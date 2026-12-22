@@ -31,6 +31,9 @@ _ANNEX_NUMBERED = r"Phụ lục\s+số\s+\d+\s*(?:[:.]|$)"
 _ANNEX_START = re.compile(rf"^\s*(?:Nơi nhận:|{_ANNEX_NUMBERED}|Phụ lục\s+[IVXLCDM\d]+\s*(?:[:.\-–]|$)|PHỤ LỤC\b)")
 _ANNEX_LABEL = re.compile(r"^\s*(?:Phụ lục|PHỤ LỤC)\s*(?:số\s+)?([IVXLCDM]+|\d+)?\b")
 _LETTER_ITEM = re.compile(r"^\s*[a-zđ]\)\s")
+# A line that ends mid-sentence on a lower-case word ("... vào sau", "... quy định tại") continues on the
+# next line: an annex label there ("Phụ lục XVI.") is a wrapped in-text reference, not an annex heading.
+_OPEN_SENTENCE_END = re.compile(r"(?<![.:;!?…”\"')\]])\b[a-zàáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ]+\s*$")
 _LEADIN_MAX = 500      # lead-ins up to this size fit the normal budget
 _LEADIN_EXTRA = 150    # longer lead-ins (e.g. TT96 Điều 33 khoản 1, ~1500 chars) may stretch the chunk by this much
 _LEADIN_MIN_ITEM = 250
@@ -78,8 +81,11 @@ def _split_articles(lines: Sequence[str]) -> Tuple[List[str], List[Article], Lis
     last_no = 0
     chapter = pending_chapter = ""
     part, part_label, pending_part = 0, "", ""
+    prev_line = ""
     for line in lines:
-        if articles and _ANNEX_START.match(line):
+        wrapped_reference = bool(_OPEN_SENTENCE_END.search(prev_line)) and not in_annex
+        prev_line = line
+        if articles and _ANNEX_START.match(line) and not wrapped_reference:
             lm = _ANNEX_LABEL.match(line)
             if not lm and in_annex and annexes and annexes[-1][0] != "Nơi nhận":
                 # "Nơi nhận:" inside an annex belongs to that annex's form (recipients, signature
@@ -102,9 +108,10 @@ def _split_articles(lines: Sequence[str]) -> Tuple[List[str], List[Article], Lis
             in_annex = True
             continue
         if in_annex:
-            # Once an attached regulation has begun (part title seen), its chapter headings are
-            # structure, not annex text: keep them for the restarted articles.
-            if pending_part and not pending_part.startswith("Phụ lục"):
+            # Once an attached regulation has begun (part title seen) or an annex label is pending, its
+            # chapter headings are structure, not annex text: keep them for the restarted articles (a
+            # chapter title such as "QUY ĐỊNH CHUNG" is then never taken for a new part title).
+            if pending_part:
                 cm_a = _CHAPTER.match(line)
                 if cm_a and len(line) < 160:
                     pending_chapter = " ".join(p for p in (cm_a.group(1).strip(), cm_a.group(2).strip()) if p)
@@ -214,8 +221,10 @@ def _split_with_leadin(lines: List[str], budget: int) -> List[str]:
     lists events with no deadline.
     """
     full = "\n".join(lines).strip()
-    lead = lines[0].strip()
-    rest = lines[1:]
+    # The lead-in is everything before the first lettered item: it may wrap over several lines.
+    first_item = next((i for i, l in enumerate(lines) if i and _LETTER_ITEM.match(l)), 1)
+    lead = "\n".join(l.strip() for l in lines[:first_item])
+    rest = lines[first_item:]
     # The lead-in states the conditions the items depend on (thresholds, scope), so it is repeated even
     # when long; such chunks may exceed the normal budget by _LEADIN_EXTRA (still <= MAX_CHARS + 200).
     lead_budget = budget if len(lead) <= _LEADIN_MAX else budget + _LEADIN_EXTRA
@@ -272,22 +281,26 @@ def _clause_parts(body: List[str], budget: int) -> List[Tuple[str, str]]:
     parts: List[Tuple[str, List[str]]] = []
     expected = 1
     quote_depth = 0
+    straight_open = False  # straight quotes ("...") are symmetric: an odd count toggles the state
     in_annex = False
     for line in body:
         if parts and _ANNEX_START.match(line):
             in_annex = True
         m = _CLAUSE.match(line)
         is_amend = bool(_AMEND_CLAUSE.match(line))
-        if not in_annex and m and int(m.group(1)) == expected and (quote_depth == 0 or is_amend):
+        if not in_annex and m and int(m.group(1)) == expected and ((quote_depth == 0 and not straight_open) or is_amend):
             parts.append((m.group(1), [line]))
             expected += 1
             if is_amend:
                 quote_depth = 0
+                straight_open = False
         elif not parts:
             parts.append(("0", [line]))
         else:
             parts[-1][1].append(line)
         quote_depth = max(0, quote_depth + line.count("“") - line.count("”"))
+        if line.count('"') % 2:
+            straight_open = not straight_open
     out: List[Tuple[str, str]] = []
     for label, lines in parts:
         for piece in _split_nested_amendment(lines, budget):

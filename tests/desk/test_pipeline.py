@@ -4322,3 +4322,82 @@ def test_pg_v3_recompute_after_v2_recompute_and_same_day_eod_unchanged_inputs(de
             assert batch_exp["policy_id"] == pol_v3_id
             assert batch_exp["package_kind"] == "approved_batch"
         conn.commit()
+
+
+# ---------------------------------------------------------------------------
+# Deferred review findings (follow-up): EOD memo inputs
+# ---------------------------------------------------------------------------
+def test_eod_memo_inputs_distinguish_missing_sources_from_verified_empty_ones(monkeypatch, tmp_path) -> None:
+    import ingestion.margin_lists.store as store
+    from scripts.build_desk_state import build_desk_state
+
+    monkeypatch.setattr(store, "DEFAULT_LISTS_PATH", tmp_path / "missing_lists.csv")
+    base = _make_minimal_market_inputs(last_session=date(2026, 12, 11))
+
+    missing = {k: v for k, v in base.items() if k not in {"lists", "events"}}
+    captured: dict[str, Any] = {}
+    build_desk_state(date(2026, 12, 11), workspace_id=uuid.uuid4(), dry_run=True, inputs=missing,
+                     memo_capture=captured)
+    assert captured["lists"] is None and captured["events"] is None  # unavailable, never "verified empty"
+
+    empty_events = pd.DataFrame(columns=["ticker", "event_type"])
+    present = {**base, "events": empty_events}
+    captured = {}
+    build_desk_state(date(2026, 12, 11), workspace_id=uuid.uuid4(), dry_run=True, inputs=present,
+                     memo_capture=captured)
+    assert captured["events"] is empty_events  # verified empty table stays a table
+    assert captured["lists"] is not None and len(captured["lists"]) == len(base["lists"])
+
+
+def test_eod_reads_the_previous_session_proposals_before_publishing(monkeypatch) -> None:
+    import scripts.build_desk_state as bds
+
+    ws_id = uuid.uuid4()
+    inputs = _make_minimal_market_inputs(last_session=date(2026, 12, 11))
+    repo = _InMemoryLifecycleRepo()
+    repo.add_workspace(ws_id, "demo")
+    bds.build_desk_state(date(2026, 12, 11), workspace_id=ws_id, repo=repo, inputs=inputs)
+    first_run = repo.workspaces[str(ws_id)]["source_run_id"]
+
+    seen: dict[str, Any] = {}
+    prev_rows = [{"ticker": "AAA", "exchange": "HOSE", "as_of": "2026-12-11", "action": "cut_ratio"}]
+
+    def fake_prev(repo_arg, ws_arg, source_run_id, as_of):
+        seen["source_run_id"] = str(source_run_id)
+        seen["publishes_before"] = sum(1 for n, _ in repo.rpc_calls if n == "desk_publish_run")
+        return prev_rows, date(2026, 12, 11)
+
+    def fake_memo(**kwargs):
+        seen["memo_kwargs"] = kwargs
+        return {"status": "published"}
+
+    monkeypatch.setattr(bds, "_read_prev_session_proposals", fake_prev)
+    monkeypatch.setattr(bds, "publish_daily_memo", fake_memo)
+    nxt = _make_minimal_market_inputs(last_session=date(2026, 12, 14))
+    bds.build_desk_state(date(2026, 12, 14), workspace_id=ws_id, repo=repo, inputs=nxt)
+    assert seen["source_run_id"] == str(first_run)
+    assert seen["publishes_before"] == 1  # read before this run's desk_publish_run re-dated carried rows
+    assert seen["memo_kwargs"]["prev_proposals"] is prev_rows
+    assert seen["memo_kwargs"]["prev_proposals_as_of"] == date(2026, 12, 11)
+
+
+def test_previous_session_proposals_are_verified_against_the_refresh_record() -> None:
+    import importlib.util
+
+    from scripts.build_desk_state import _read_prev_session_proposals
+
+    spec = importlib.util.spec_from_file_location("_memo_api_tests", Path(__file__).with_name("test_memo_api.py"))
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(mod)
+    repo = mod._InMemoryMemoRepo()  # two 2026-12-11 proposals of run_id, refresh recorded 2 rows
+
+    rows, prev = _read_prev_session_proposals(repo, repo.demo_ws_id, repo.run_id, date(2026, 12, 14))
+    assert prev == date(2026, 12, 11) and sorted(r["ticker"] for r in rows) == ["AAA", "HBS"]
+    # Same session (or later) is never a "previous" session.
+    assert _read_prev_session_proposals(repo, repo.demo_ws_id, repo.run_id, date(2026, 12, 11)) == (None, None)
+    # Count differs from the refresh record -> unverifiable.
+    repo.audit_log[-1]["after_state"]["row_count"] = 3
+    assert _read_prev_session_proposals(repo, repo.demo_ws_id, repo.run_id, date(2026, 12, 14)) == (None, None)
+    # No source run -> nothing to compare.
+    assert _read_prev_session_proposals(repo, repo.demo_ws_id, None, date(2026, 12, 14)) == (None, None)

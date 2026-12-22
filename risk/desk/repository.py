@@ -87,6 +87,8 @@ ALLOWED_RPCS: frozenset[str] = frozenset(
         "desk_check_rate_limit",
         "desk_publish_memo",
         "desk_publish_memo_checked",
+        "desk_publish_memo_requested",
+        "desk_memo_request_replay",
         "desk_memo_transition",
     }
 )
