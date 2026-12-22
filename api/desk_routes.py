@@ -1691,8 +1691,11 @@ def edit_memo(
             "changed_figure_statements": changed,
         }, headers=_NO_STORE_HEADERS)
     stored_bindings = bound_measure_values_from_sections(base_revs[0].get("sections") or [], citations)
+    # Human maker edits: numeric and citation checks apply, but the uncited prohibition/obligation rule is
+    # for LLM drafts only (a desk user's own commentary such as "khách hàng phải bổ sung ký quỹ" is allowed).
     validation = validate_memo_output(sections, memo.get("allowed_numbers") or [], citations,
-                                      bound_values=stored_bindings, strict_bindings=True)
+                                      bound_values=stored_bindings, strict_bindings=True,
+                                      prohibition_rule=False)
     if not validation.passed:
         raise HTTPException(status_code=422, detail={
             "message": "Edited memo is not grounded in the memo's facts and citations.",

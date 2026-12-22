@@ -2800,3 +2800,202 @@ def test_query_embedding_retries_are_bounded_by_the_retrieval_budget(monkeypatch
     assert clock.now - 1000.0 <= budget + 1.0, (clock.now - 1000.0, clock.slept)
     assert all(t <= float(cfg["embed_timeout_seconds"]) for t in posts)
     assert ctx.mode_used.startswith("bm25") and ctx.citations
+
+
+# ---------------------------------------------------------------------------
+# Round-6 free-text validator rules (LLM path): percentage-to-rule binding, prohibitions and
+# obligations without legal keywords, transitions, ticker statements vs the effective proposal.
+# ---------------------------------------------------------------------------
+def _r6_ctx():
+    return build_memo_context(
+        date(2026, 12, 11),
+        proposals=_sample_proposals(),
+        decisions=_sample_decisions(),
+        prev_proposals=_sample_prev_proposals(),
+        call_rows=_sample_call_rows(10),
+        prev_call_rows=_sample_prev_call_rows(),
+        disclosures=_sample_disclosures(),
+        official_lists=_sample_official_lists(),
+        retriever=_offline_retriever(),
+    )
+
+
+# A draft the guard accepts on _r6_ctx() (the repaired draft of test_memo_guard_accepts_repaired_llm_output).
+_R6_GOOD = {
+    "market_overview": "Phiên 2026-12-11 ghi nhận 3 đề xuất và thiếu hụt ký quỹ giảm 2.50 tỷ VND so với phiên trước.",
+    "proposals_and_decisions": "Đề xuất loại bỏ 1 mã HBS và hạ tỷ lệ 1 mã AAA từ 40% xuống 20%; bàn rủi ro ghi nhận 1 phê duyệt và 1 ghi đè.",
+    "early_warning_calls": "Tổng hợp 10 tài khoản: 3 gọi ký quỹ, 2 giải chấp, 1 thiếu dữ liệu; tổng thiếu hụt 4.50 tỷ VND.",
+    "disclosures_and_watch": "Ghi nhận 2 sự kiện công bố thông tin trong cửa sổ giám sát, nổi bật là HBS và AAA.",
+    "regulatory_basis": "Cơ sở đánh giá tuân thủ quy định giao dịch ký quỹ theo tài liệu trích dẫn [1].",
+}
+
+
+def _r6_validate(ctx, **over: str):
+    from risk.desk.memo import collect_bound_measure_values, collect_ticker_proposals
+
+    secs = dict(_R6_GOOD, **over)
+    return validate_memo_output(
+        [{"id": k, "body": v} for k, v in secs.items()],
+        collect_memo_allowed_numbers(ctx),
+        ctx.citations,
+        bound_values=collect_bound_measure_values(ctx.prompt_facts),
+        ticker_proposals=collect_ticker_proposals(ctx.prompt_facts),
+    )
+
+
+def _r6_ref(ctx, needle: str) -> int:
+    return next(c.ref for c in ctx.citations if needle in c.text)
+
+
+def test_r6_fixture_facts_and_passages() -> None:
+    ctx = _r6_ctx()
+    props = ctx.prompt_facts["proposals"]
+    assert {(i["ticker"], i["action"], i["current_ratio_pct"], i["proposed_ratio_pct"]) for i in props["top_actionable"]} == {
+        ("HBS", "remove", 30, 0), ("AAA", "cut_ratio", 40, 20)}
+    assert (props["actionable_count"], props["delta_actionable_count"]) == (2, 1)
+    ratio_passage = next(c.text for c in ctx.citations if "50%" in c.text)
+    assert "ban đầu" in ratio_passage and "duy trì" in ratio_passage and "30%" in ratio_passage
+    assert _r6_validate(ctx).passed
+
+
+def test_r6_percentage_must_be_bound_to_its_rule_in_the_cited_passage() -> None:
+    ctx = _r6_ctx()
+    ref = _r6_ref(ctx, "50%")  # 87/QĐ-UBCK Điều 5: initial >= 50%, maintenance >= 30%
+    ok = _r6_validate(ctx, regulatory_basis=(
+        f"Tỷ lệ ký quỹ ban đầu không thấp hơn 50% và tỷ lệ ký quỹ duy trì không thấp hơn 30% [{ref}]."))
+    assert ok.passed, ok.citation_errors
+    # 50% is in the passage, but as the INITIAL margin: it does not support a maintenance claim.
+    bad = _r6_validate(ctx, regulatory_basis=f"Tỷ lệ ký quỹ duy trì không thấp hơn 50% [{ref}].")
+    assert not bad.passed
+    assert any("50% (maintenance)" in e and "for that rule" in e for e in bad.citation_errors), bad.citation_errors
+    swapped = _r6_validate(ctx, regulatory_basis=f"Ký quỹ ban đầu tối thiểu 30%, ký quỹ duy trì tối thiểu 50% [{ref}].")
+    assert any("30% (initial)" in e for e in swapped.citation_errors)
+    assert any("50% (maintenance)" in e for e in swapped.citation_errors)
+
+
+def test_r6_prohibitions_and_obligations_without_legal_keywords_need_a_citation() -> None:
+    ctx = _r6_ctx()
+    lend_ref = _r6_ref(ctx, "không được cho vay")
+    for claim in (
+        "Công ty chứng khoán không được cho vay ký quỹ đối với cổ phiếu thuộc diện cảnh báo.",
+        "Không cho vay ký quỹ đối với cổ phiếu thuộc diện cảnh báo.",
+        "Nhà đầu tư có nghĩa vụ bổ sung tài sản bảo đảm trong ngày.",
+        "Công ty chứng khoán phải thông báo cho khách hàng trong ngày.",
+        "Nghiêm cấm sử dụng tài sản của khách hàng để bảo đảm cho bên thứ ba.",
+    ):
+        res = _r6_validate(ctx, market_overview=claim)
+        assert any("Uncited prohibition/obligation" in e for e in res.citation_errors), claim
+        cited = _r6_validate(ctx, market_overview=claim.rstrip(".") + f" [{lend_ref}].")
+        assert not any("Uncited" in e for e in cited.citation_errors), (claim, cited.citation_errors)
+    # Data phrasing is not a prohibition and needs no citation.
+    for plain in (
+        "Dữ liệu định giá của phiên không được cung cấp đầy đủ cho 1 tài khoản.",
+        "Đây không phải là khuyến nghị đầu tư; bàn rủi ro cần rà soát 3 đề xuất.",
+    ):
+        assert _r6_validate(ctx, market_overview=plain).passed, plain
+
+
+def test_r6_transitions_bind_both_endpoints_and_the_change_to_one_measure() -> None:
+    ctx = _r6_ctx()
+    # actionable_count: 1 -> 2 (delta +1).
+    ok = _r6_validate(ctx, market_overview="Số đề xuất cần xử lý tăng từ 1 lên 2 so với phiên trước.")
+    assert ok.passed, ok.rejected_numbers
+    for bad, needle in (
+        ("Số đề xuất cần xử lý tăng từ 2 lên 3 so với phiên trước.", "actionable_count:transition 2→3"),
+        ("Số đề xuất cần xử lý giảm từ 2 xuống 1 so với phiên trước.", "actionable_count:transition 2→1"),  # reversed
+        ("Số đề xuất cần xử lý tăng từ 2 lên 1.", "transition:2→1:direction"),
+        ("So với phiên trước tăng từ 1 lên 2.", "transition:1→2:unbound"),
+        ("HOSE: số đề xuất cần xử lý tăng từ 1 lên 2.", "transition 1→2:scope"),
+    ):
+        res = _r6_validate(ctx, market_overview=bad)
+        assert not res.passed and any(needle in e for e in res.rejected_numbers), (bad, res.rejected_numbers)
+    # A range is not a transition.
+    assert _r6_validate(ctx, market_overview="Bàn rủi ro rà soát từ 1 đến 3 đề xuất.").passed
+
+
+def test_r6_ticker_action_and_ratios_bind_to_the_effective_proposal() -> None:
+    ctx = _r6_ctx()
+    for good in (
+        "- HBS (HNX): loại khỏi danh mục ký quỹ từ 30% về 0%.\n- AAA (HOSE): hạ tỷ lệ ký quỹ từ 40% về 20%.",
+        "Hạ tỷ lệ ký quỹ AAA xuống 20%; loại bỏ HBS.",
+        "AAA: hạ tỷ lệ ký quỹ, HBS: loại khỏi danh mục ký quỹ.",
+    ):
+        res = _r6_validate(ctx, proposals_and_decisions=good)
+        assert res.passed, (good, res.rejected_numbers)
+    for bad, needle in (
+        ("HBS (HNX): hạ tỷ lệ ký quỹ từ 40% về 20%.", "ticker HBS"),  # AAA's action and ratios
+        ("AAA (HOSE): hạ tỷ lệ ký quỹ từ 20% về 40%.", "ticker AAA: 20% (current)"),  # swapped endpoints
+        ("AAA (HOSE): loại khỏi danh mục ký quỹ.", "ticker AAA: hành động remove"),
+        ("AAA (HNX): hạ tỷ lệ ký quỹ từ 40% về 20%.", "ticker AAA: sàn HNX"),
+        ("Các mã loại bỏ gồm HBS, AAA.", "ticker AAA: hành động remove"),
+        ("ZZQ (HOSE): hạ tỷ lệ ký quỹ từ 40% về 20%.", "ticker ZZQ: không có đề xuất hiệu lực"),
+    ):
+        res = _r6_validate(ctx, proposals_and_decisions=bad)
+        assert not res.passed and any(needle in e for e in res.rejected_numbers), (bad, res.rejected_numbers)
+    # Mentions without an action or a ratio (disclosures, list changes) are not proposal claims.
+    assert _r6_validate(ctx, disclosures_and_watch="Theo dõi ZZQ, HBS và AAA trong cửa sổ giám sát.").passed
+
+
+_R6_BAD_DRAFTS = {
+    "rule_percentage": {"regulatory_basis": "Tỷ lệ ký quỹ duy trì không thấp hơn 50% [{ratio_ref}]."},
+    "uncited_prohibition": {"market_overview": "Công ty chứng khoán không được cho vay ký quỹ đối với cổ phiếu thuộc diện cảnh báo."},
+    "transition": {"market_overview": "Số đề xuất cần xử lý tăng từ 2 lên 3 so với phiên trước."},
+    "ticker_ratio": {"proposals_and_decisions": "HBS (HNX): hạ tỷ lệ ký quỹ từ 40% về 20%."},
+}
+
+
+@pytest.mark.parametrize("case", sorted(_R6_BAD_DRAFTS))
+def test_r6_rules_drive_repair_then_deterministic_fallback(case: str) -> None:
+    from risk.desk.memo import collect_bound_measure_values, collect_ticker_proposals
+
+    ctx = _r6_ctx()
+    ratio_ref = _r6_ref(ctx, "50%")
+    bad = {**_R6_GOOD, **{k: v.format(ratio_ref=ratio_ref) for k, v in _R6_BAD_DRAFTS[case].items()}}
+
+    def _gen(payload):
+        calls: list[str] = []
+
+        def _g(prompt: str, **kwargs: Any) -> dict[str, Any]:
+            calls.append(prompt)
+            body = payload(len(calls))
+            return {"text": json.dumps(body, ensure_ascii=False), "model": "gemini-mock", "status": 200,
+                    "latency_ms": 1.0, "error": None}
+        return _g, calls
+
+    # Bad twice: one repair turn, then the deterministic template.
+    gen, calls = _gen(lambda n: bad)
+    draft = generate_daily_memo(ctx, use_llm=True, generator_fn=gen)
+    assert len(calls) == 2
+    assert "BẢN NHÁP TRƯỚC BỊ TỪ CHỐI" in calls[1]
+    assert draft.source_kind == MemoSourceKind.DETERMINISTIC_TEMPLATE
+    assert draft.guard_meta.source == "deterministic_fallback_guard_rejected"
+    assert draft.pre_fallback_guard_passed is False
+    assert draft.guard_meta.rejected_numbers or draft.guard_meta.citation_errors
+    # The template it falls back to passes every rule, including the ticker binding.
+    final = validate_memo_output(
+        draft.sections, draft.allowed_numbers, draft.citations,
+        bound_values=collect_bound_measure_values(ctx.prompt_facts),
+        ticker_proposals=collect_ticker_proposals(ctx.prompt_facts),
+    )
+    assert final.passed, (final.rejected_numbers, final.citation_errors)
+    assert "HBS (HNX): loại khỏi danh mục ký quỹ từ 30% về 0%" in draft.rendered_markdown
+
+    # Bad then good: the repaired draft is kept.
+    gen, calls = _gen(lambda n: bad if n == 1 else _R6_GOOD)
+    repaired = generate_daily_memo(ctx, use_llm=True, generator_fn=gen)
+    assert len(calls) == 2 and repaired.source_kind == MemoSourceKind.GEMINI and repaired.guard_meta.repaired is True
+
+
+def test_r6_prohibition_rule_can_be_switched_off_for_human_maker_edits() -> None:
+    """The uncited prohibition/obligation rule targets LLM drafts; a maker's own commentary is not blocked."""
+    from risk.desk.memo import collect_bound_measure_values
+
+    ctx = _r6_ctx()
+    claim = "Khách hàng phải bổ sung tài sản bảo đảm trong ngày."
+    secs = dict(_R6_GOOD, market_overview=claim)
+    args = ([{"id": k, "body": v} for k, v in secs.items()], collect_memo_allowed_numbers(ctx), ctx.citations)
+    llm = validate_memo_output(*args, bound_values=collect_bound_measure_values(ctx.prompt_facts))
+    assert any("Uncited prohibition/obligation" in e for e in llm.citation_errors)
+    human = validate_memo_output(*args, bound_values=collect_bound_measure_values(ctx.prompt_facts),
+                                 prohibition_rule=False)
+    assert not any("Uncited prohibition/obligation" in e for e in human.citation_errors)
