@@ -332,7 +332,7 @@ def test_daily_ingest_and_heavy_workflow_wiring() -> None:
     assert "workflow_dispatch" in triggers
     assert heavy_wf["permissions"]["contents"] == "write"
 
-    heavy_steps = next(iter(heavy_wf["jobs"].values()))["steps"]
+    heavy_steps = heavy_wf["jobs"]["phase1-heavy-ingest"]["steps"]
     heavy_runs = "\n".join(s.get("run", "") for s in heavy_steps)
     assert "ingestion.full_market --daily" in heavy_runs
     assert "scripts/detect_artifact_changes.py" in heavy_runs

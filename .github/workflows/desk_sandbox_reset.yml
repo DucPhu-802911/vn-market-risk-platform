@@ -1,4 +1,5 @@
 name: Nightly Risk Desk Demo Sandbox Reset
+run-name: "Nightly Risk Desk Demo Sandbox Reset${{ github.event.inputs.source == 'pg_cron' && ' [pg_cron]' || '' }}"
 
 # Recreates the active public demo workspace nightly from system state at 00:17 ICT (17:17 UTC)
 # and purges retired demo workspaces strictly older than 7 days by dropping only their expired
@@ -15,6 +16,10 @@ on:
     - cron: "17 17 * * *"
   workflow_dispatch:
     inputs:
+      source:
+        description: "Set to pg_cron by the Supabase scheduler (ops/SCHEDULES.md); leave as manual otherwise"
+        required: false
+        default: "manual"
       dry_run:
         description: "Compute UTC/ICT rotation timestamp and 7-day retention cutoff without mutating DB"
         required: false
@@ -29,8 +34,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gate:
+    permissions:
+      actions: read
+    uses: ./.github/workflows/schedule_gate.yml
+
   reset-demo-sandbox:
-    if: github.ref == 'refs/heads/main'
+    needs: gate
+    if: needs.gate.outputs.run == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

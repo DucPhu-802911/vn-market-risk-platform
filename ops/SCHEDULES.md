@@ -1,0 +1,42 @@
+# On-time daily workflows (Supabase `pg_cron`)
+
+GitHub starts this repo's scheduled workflows hours late (on 2026-12-22 the 16:23 ICT ingest had not run by
+23:50, and the 07:30 brief ran at 13:52). A `pg_cron` job in the VN Supabase project therefore starts them on
+time through GitHub's `workflow_dispatch` API. The `schedule:` triggers in the workflows stay as a backstop.
+
+| Job | UTC | ICT | Workflow |
+|---|---|---|---|
+| `vn-morning-brief` | `30 0 * * 1-5` | 07:30 Mon–Fri | `morning_brief.yml` |
+| `vn-daily-ingest` | `23 9 * * 1-5` | 16:23 Mon–Fri | `daily_ingest.yml` |
+| `vn-daily-ingest-2` | `37 12 * * 1-5` | 19:37 Mon–Fri | `daily_ingest.yml` |
+| `vn-phase1-heavy` | `17 13 * * 1-5` | 20:17 Mon–Fri | `daily_phase1_heavy.yml` |
+| `vn-sandbox-reset` | `17 17 * * *` | 00:17 daily | `desk_sandbox_reset.yml` |
+
+Runs started this way have `[pg_cron]` in their name. When the late GitHub run arrives, `schedule_gate.yml`
+skips it if the on-time run succeeded or is still going, so the brief is not e-mailed twice and the demo is not
+reset twice. `daily_ingest.yml` has no gate because a second run publishes nothing when the data is unchanged.
+
+## Setup
+
+1. Create a fine-grained GitHub token for this repository only, with **Actions: read and write**.
+2. Store it in Supabase Vault: `select vault.create_secret('<token>', 'github_vn_dispatch_token');`
+3. Run [`vn_schedules.sql`](vn_schedules.sql).
+
+## Token expiry
+
+When the token expires, GitHub answers 401 and only the late backstop runs remain. Create a new token and run:
+
+```sql
+select vault.update_secret((select id from vault.secrets where name = 'github_vn_dispatch_token'), '<new token>');
+```
+
+## Check
+
+```sql
+select j.jobname, r.start_time, r.status, r.return_message
+from cron.job_run_details r join cron.job j using (jobid)
+where j.jobname like 'vn-%' order by r.start_time desc limit 10;
+
+-- 204 (or 200) = GitHub accepted the start; pg_net keeps answers for about 6 hours
+select created, status_code, error_msg, left(content, 200) from net._http_response order by id desc limit 10;
+```

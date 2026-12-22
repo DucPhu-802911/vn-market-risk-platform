@@ -423,7 +423,7 @@ Render free web services sleep after about 15 idle minutes, and the next request
 
 | Platform | What runs | Free-tier usage |
 |---|---|---|
-| GitHub Actions | `daily_ingest` (Mon–Fri 16:23 & 19:37 ICT), `morning_brief` (07:30), CI | Unlimited minutes for public repositories |
+| GitHub Actions | `daily_ingest` (Mon–Fri 16:23 & 19:37 ICT), `morning_brief` (07:30), CI. Started on time by Supabase `pg_cron` ([`ops/SCHEDULES.md`](ops/SCHEDULES.md)) | Unlimited minutes for public repositories |
 | Render | Static workspace (never sleeps) + FastAPI | ≈566 of the 750 free instance-hours per month. Free services are never billed; past the limit they are only suspended until the next month. |
 | Databricks Free Edition | One Serverless medallion run per trading day (bronze → silver → gold → Supabase sync), triggered after the data commit | Keep-alive never touches Databricks |
 | Supabase Free | Daily upsert of 100 scorecard rows + alerts (~30k rows/year, far below 500 MB) + `pg_cron` `keep-vn-api-awake` | Daily write + `pg_cron` keep the free project active |

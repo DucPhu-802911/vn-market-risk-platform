@@ -1,0 +1,42 @@
+name: Schedule Gate (reusable)
+
+# GitHub starts this repo's schedules hours late, so Supabase pg_cron dispatches the daily workflows on time
+# (ops/SCHEDULES.md) and the GitHub schedules stay as a backstop. This gate skips a late scheduled run when
+# the on-time run of the same workflow already succeeded or is still going. It fails open: when the lookup
+# does not work, the scheduled run goes ahead.
+
+on:
+  workflow_call:
+    outputs:
+      run:
+        description: "'true' when the caller should do its work"
+        value: ${{ jobs.gate.outputs.run }}
+
+permissions:
+  actions: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          if [ "$EVENT" != "schedule" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          FILE=$(basename "${WORKFLOW_REF%@*}")
+          SINCE=$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          DONE=$(gh api "repos/$REPO/actions/workflows/$FILE/runs?event=workflow_dispatch&branch=main&created=%3E%3D$SINCE&per_page=50" \
+            --jq '[.workflow_runs[] | select(.display_title | contains("[pg_cron]")) | select(.conclusion == "success" or .status != "completed")] | length') || DONE=0
+          if [ "${DONE:-0}" -gt 0 ] 2>/dev/null; then
+            echo "::notice::The on-time run already covered today; skipping this late scheduled run."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
