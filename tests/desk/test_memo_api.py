@@ -1133,3 +1133,74 @@ def test_draft_key_reused_for_another_request_or_caller_is_a_conflict(memo_env) 
     other_actor = _draft(client, repo, token="checker-token", idem=idem)
     assert other_actor.status_code == 409
     assert len(repo.memos) == 1
+
+
+def test_draft_refuses_before_building_when_a_new_run_only_moved_the_pointer(memo_env, monkeypatch) -> None:
+    """t4_r8: desk_read_calls ignores source_run_id; a run that refreshed only proposals must be caught."""
+    import risk.desk.memo as memo_mod
+
+    client, repo = memo_env
+    built: list[int] = []
+    monkeypatch.setattr(memo_mod, "build_memo_context", lambda *a, **k: built.append(1))
+    repo.workspaces[str(repo.demo_ws_id)]["source_run_id"] = str(uuid.uuid4())  # newer run, no snapshot of its own
+    r = _draft(client, repo)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "session_changed"
+    assert built == [] and not any(n.startswith("desk_publish_memo") for n, _ in repo.rpc_log)
+
+
+def test_self_check_is_refused_for_a_maker_who_now_holds_the_checker_role(memo_env) -> None:
+    """t4 LOW: the refusal must come from the self-check, not from a missing checker membership."""
+    client, repo = memo_env
+    memo = _draft(client, repo).json()["memo"]
+    base = f"/api/desk/workspaces/{repo.demo_ws_id}/memos/{memo['id']}"
+    sub = client.post(f"{base}/submit", json={"expected_revision": 1}, headers=_h("maker-token"))
+    assert sub.status_code == 200
+    for m in repo.members:  # the submitting maker is now a checker of the workspace
+        if m["workspace_id"] == str(repo.demo_ws_id) and str(m["user_id"]) == str(repo.maker_id):
+            m["role"] = "checker"
+    r = client.post(f"{base}/review", json={"action": "approve", "expected_revision": sub.json()["revision"]},
+                    headers=_h("self-checker-token"))
+    assert r.status_code == 403
+    assert any(n == "desk_memo_transition" for n, _ in repo.rpc_log)
+    assert next(m for m in repo.memos if m["id"] == memo["id"])["status"] == "submitted"
+
+
+def test_published_memo_payload_carries_no_fixture_account_identifier(memo_env) -> None:
+    """t4 LOW: check the fixture's own identifiers (dashed, alphanumeric and numeric forms) everywhere."""
+    client, repo = memo_env
+    snap = repo.call_snapshots[0]
+    snap["rows"] = [snap["rows"][0], {**snap["rows"][0], "account_id": "ACC7731"},
+                    {**snap["rows"][0], "account_id": "88123457"}]
+    r = _draft(client, repo)
+    assert r.status_code == 201, r.text
+    payload = json.dumps(next(p for n, p in repo.rpc_log if n.startswith("desk_publish_memo"))["p_payload"],
+                         ensure_ascii=False)
+    for acc in {str(row["account_id"]) for row in snap["rows"]}:
+        assert acc not in payload and acc.lower() not in payload.lower()
+    assert "account_id" not in payload
+
+
+def test_draft_counts_every_session_decision_across_pages_and_the_utc_boundary(memo_env) -> None:
+    """t4_r9: >200 linked decisions, newest first, part of them 00:00-07:00 ICT (previous UTC date)."""
+    from datetime import timedelta
+
+    client, repo = memo_env
+    ws = str(repo.demo_ws_id)
+    rows = []
+    start = datetime(2026, 12, 10, 17, 1, tzinfo=timezone.utc)  # 00:01 ICT on the session day
+    for i in range(230):  # session decisions spread from 00:01 ICT to the afternoon
+        prop, action = (repo.aaa_prop_id, "override") if i % 23 == 0 else (repo.hbs_prop_id, "approve")
+        rows.append({"workspace_id": ws, "id": str(uuid.uuid4()), "proposal_id": str(prop), "proposal_revision": 1,
+                     "action": action, "created_at": (start + timedelta(minutes=2 * i)).isoformat()})
+    for i in range(5):  # previous session (15:00 ICT the day before): never counted
+        rows.append({"workspace_id": ws, "id": str(uuid.uuid4()), "proposal_id": str(repo.hbs_prop_id),
+                     "proposal_revision": 1, "action": "approve",
+                     "created_at": datetime(2026, 12, 10, 8, i, tzinfo=timezone.utc).isoformat()})
+    rows.sort(key=lambda r: r["created_at"], reverse=True)  # the decisions table's newest-first order
+    repo.decisions.extend(rows)
+    assert sum(1 for r in rows if r["created_at"] < "2026-12-11") > 0  # some session rows carry the UTC day before
+    r = _draft(client, repo)
+    assert r.status_code == 201, r.text
+    body = next(s["body"] for s in r.json()["memo"]["sections"] if s["id"] == "proposals_and_decisions")
+    overrides = sum(1 for i in range(230) if i % 23 == 0)
+    assert f"Tiến độ xử lý của bàn rủi ro: 230 lượt xử lý (phê duyệt: {230 - overrides}, ghi đè: {overrides})." in body

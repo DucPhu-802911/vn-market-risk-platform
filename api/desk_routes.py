@@ -1382,6 +1382,20 @@ def _draft_request_hash(body: "DraftMemoRequest") -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _require_current_run(repo: Any, workspace_id: UUID, meta: dict[str, Any]) -> None:
+    """409 unless the workspace's source run is the snapshot's run and that run is of the snapshot's session."""
+    try:
+        ws_items = repo.page("workspaces", workspace_id, cursor=None, limit=1).get("items") or []
+        run_items = repo.page("desk_runs", workspace_id, cursor=None, limit=1,
+                              filters={"id": meta.get("run_id")}).get("items") or []
+    except DeskRepositoryError as exc:
+        _raise_http(map_repository_error(exc))
+    source_run = ws_items[0].get("source_run_id") if ws_items else None
+    run_as_of = str(run_items[0].get("as_of") or "")[:10] if run_items else None
+    if str(source_run) != str(meta.get("run_id")) or run_as_of != str(meta.get("as_of") or "")[:10]:
+        raise _memo_conflict("The session changed while the memo inputs were read; retry.", "session_changed")
+
+
 def _reject_account_ids_in_text(texts: Any, account_ids: list[str]) -> None:
     from risk.desk.memo import _contains_account_pii
 
@@ -1539,6 +1553,9 @@ def draft_memo(
         str(after.get(k)) != str(meta.get(k)) for k in ("as_of", "run_id", "policy_id", "snapshot_id")
     ):
         raise _memo_conflict("The session changed while the memo inputs were read; retry.", "session_changed")
+    # desk_read_calls selects by policy and date only: the snapshot must also belong to the workspace's
+    # current run, of the same session, or a run that only refreshed proposals would be missed.
+    _require_current_run(repo, workspace_id, meta)
     events, lists = _load_memo_feeds()
     # Previous-session call comparison (G6 / 6.5). The previous session's proposal set cannot be
     # reconstructed here: carried rows are re-dated to each new run, so prev_proposals stays unavailable.
