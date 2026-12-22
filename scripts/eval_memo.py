@@ -27,6 +27,7 @@ from risk.desk.memo_eval import (  # noqa: E402
     build_eval_day_record,
     evaluate_memo_suite,
     load_memo_eval_days,
+    model_usage_note,
     pipeline_memo_inputs,
     render_memo_eval_markdown,
     update_report_markdown,
@@ -46,7 +47,8 @@ EVAL_DAYS: tuple[tuple[str, str, str], ...] = (
 EXPECTED_REG_DOC_IDS = ("qd87_2017_ubck", "qd1205_2017_ubck", "tt120_2020", "tt121_2020", "tt96_2020")
 
 
-def _build_dataset(path: Path) -> None:
+def _dataset_records() -> list[dict]:
+    """Compute the dataset (no file is written here)."""
     records = []
     for case_id, day, description in EVAL_DAYS:
         as_of = date.fromisoformat(day)
@@ -56,6 +58,14 @@ def _build_dataset(path: Path) -> None:
             lists=inputs.lists, events=inputs.events, call_rows=inputs.call_rows,
         ))
         print(f"{day}: {records[-1]['expected_facts']}")
+    return records
+
+
+def _build_dataset(path: Path, *, dry_run: bool = False) -> None:
+    records = _dataset_records()
+    if dry_run:
+        print("--dry-run: dataset computed, not written.")
+        return
     path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records), encoding="utf-8", newline="\n")
     print(f"wrote {path}")
 
@@ -71,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.build_dataset:
-        _build_dataset(MEMO_EVAL_DAYS_FILE)
+        _build_dataset(MEMO_EVAL_DAYS_FILE, dry_run=args.dry_run)
         return 0
 
     api_key = None
@@ -88,14 +98,18 @@ def main(argv: list[str] | None = None) -> int:
         cases = cases[: args.limit]
     report = evaluate_memo_suite(cases, use_llm=bool(args.live), api_key=api_key)
     report["run_at"] = time.strftime("%Y-%m-%d %H:%M")
+    notes = []
     if not args.live:
-        report["note"] = (
-            "Offline mode only: the Gemini drafting path is off by default (`memo.llm_enabled: false`), so no live "
-            "numbers are reported. The committed marginability model was trained on list labels announced up "
-            "to 2026-10-08, so its scores are withheld from every evaluated session (proposals are built without "
-            "model scores, never with a model that saw later labels). The synthetic book is stressed: most accounts are in "
-            "warning on every evaluated day, so the call figures test grounding, not realism."
-        )
+        notes.append("Offline mode only: the Gemini drafting path is off by default (`memo.llm_enabled: false`), so no "
+                     "live numbers are reported.")
+    # Generated from each session's recorded model status (both modes), never a fixed date.
+    model_note = model_usage_note(report["per_day"])
+    if model_note:
+        notes.append(model_note + " Withheld sessions build proposals without model scores, never with a model "
+                     "that saw later labels.")
+    notes.append("The synthetic book is stressed: most accounts are in warning on every evaluated day, so the call "
+                 "figures test grounding, not realism.")
+    report["note"] = " ".join(notes)
     summary = {k: v for k, v in report.items() if k != "per_day"}
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     if args.dry_run:

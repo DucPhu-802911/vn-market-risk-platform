@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 import json
 from pathlib import Path
 import re
@@ -31,8 +31,10 @@ from risk.desk.memo import (
     _previous_weekday,
     _scrub_diagnostics,
     _strip_valid_citation_markers,
+    bound_measure_values_from_sections,
     build_memo_context,
     collect_bound_measure_values,
+    collect_memo_allowed_numbers,
     generate_daily_memo,
     load_memo_config,
     validate_memo_output,
@@ -110,32 +112,107 @@ def compute_call_facts(call_rows: Sequence[Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Per-case scoring
 # ---------------------------------------------------------------------------
-def _number_in_text(value: Any, text: str) -> bool:
-    return re.search(rf"(?<![\d.,]){re.escape(str(value))}(?![\d]|[.,]\d)", text) is not None
+_MAX_LISTED_TICKERS = 10  # the memo lists at most 10 tickers per line (risk/desk/memo.py)
+_OFFICIAL_COUNT_RE = re.compile(r"hiện\s+có\s+(\d+)\s+mã", re.IGNORECASE | re.UNICODE)
+_DISCLOSURE_COUNT_RE = re.compile(r"ghi\s+nhận\s+(\d+)\s+sự\s+kiện\s+công\s+bố\s+thông\s+tin", re.IGNORECASE | re.UNICODE)
+_NO_DISCLOSURE_RE = re.compile(r"không\s+ghi\s+nhận\s+sự\s+kiện\s+công\s+bố\s+thông\s+tin", re.IGNORECASE | re.UNICODE)
+_NEW_TICKERS_RE = re.compile(r"Mã\s+mới\s+bổ\s+sung\s+vào\s+danh\s+sách[^:]*:\s*([^\n]*)", re.IGNORECASE | re.UNICODE)
+
+
+def _parse_issued(raw: Any) -> date | None:
+    """Issue date of an index source; a month-only date counts from the month's last day."""
+    text = str(raw or "").strip()
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+            return date.fromisoformat(text)
+        if re.fullmatch(r"\d{4}-\d{2}", text):
+            y, m = int(text[:4]), int(text[5:])
+            return date(y + (m == 12), m % 12 + 1, 1) - timedelta(days=1)
+    except ValueError:
+        return None
+    return None
+
+
+def regulation_ids_effective_at(sources: Mapping[str, Mapping[str, Any]], as_of: date) -> list[str]:
+    """Regulation documents of the index issued on or before ``as_of`` (undated ones never count)."""
+    out = []
+    for doc_id, meta in sources.items():
+        issued = _parse_issued(meta.get("issued"))
+        if str(meta.get("kind") or "").lower() == "regulation" and issued is not None and issued <= as_of:
+            out.append(doc_id)
+    return sorted(out)
+
+
+def _section_texts(sections: Sequence[Any], citations: Sequence[Any]) -> dict[str, str]:
+    """Section bodies (no fixed headings) with verified [n] markers removed."""
+    return {s.id: _strip_valid_citation_markers(s.body, citations) for s in sections}
+
+
+def _stated_fact_hits(
+    sections: Sequence[Any], citations: Sequence[Any], expected: Mapping[str, Any],
+) -> dict[str, bool]:
+    """Whether each expected fact is stated for ITS measure in ITS section (not just anywhere in the text)."""
+    texts = _section_texts(sections, citations)
+    bound = bound_measure_values_from_sections(sections, citations)
+    hits: dict[str, bool] = {}
+    for key, exp in expected.items():
+        if key == "call_warning_count":
+            hits[key] = float(exp) in bound.get("warning_count", set())
+        elif key == "force_sell_count":
+            hits[key] = float(exp) in bound.get("force_sell_count", set())
+        elif key == "official_ineligible_count":
+            stated = {int(m.group(1)) for m in _OFFICIAL_COUNT_RE.finditer(texts.get("market_overview", ""))}
+            hits[key] = exp in stated
+        elif key == "disclosure_events_in_window":
+            body = texts.get("disclosures_and_watch", "")
+            if exp == 0:
+                hits[key] = bool(_NO_DISCLOSURE_RE.search(body))
+            else:
+                hits[key] = exp in {int(m.group(1)) for m in _DISCLOSURE_COUNT_RE.finditer(body)}
+        elif key == "newly_added_tickers":
+            m = _NEW_TICKERS_RE.search(texts.get("disclosures_and_watch", ""))
+            stated = [t for t in re.findall(r"[A-Z0-9]{3,}", m.group(1))] if m else []
+            hits[key] = stated == sorted(exp)[:_MAX_LISTED_TICKERS]
+        else:
+            hits[key] = False
+    return hits
 
 
 def score_memo_case(draft: MemoDraft, ctx: MemoContext, case: Mapping[str, Any]) -> dict[str, Any]:
-    """Score one memo against the guard (re-run here, never trusted from the draft) and expected facts."""
+    """Score one memo against the guard and the expected facts.
+
+    Grounding comes from the context (``collect_memo_allowed_numbers(ctx)``, the retrieved passages in
+    ``ctx.citations``), never from the draft's own metadata: a draft whose citations or allowed numbers
+    were altered cannot vouch for itself.
+    """
     sections = list(draft.sections)
+    truth = {c.ref: c for c in ctx.citations}
+    mismatched = sorted(
+        c.ref for c in draft.citations
+        if c.ref not in truth or (truth[c.ref].chunk_id, truth[c.ref].doc_id) != (c.chunk_id, c.doc_id)
+    )
     validation = validate_memo_output(
         sections,
-        draft.allowed_numbers,
-        draft.citations,
+        collect_memo_allowed_numbers(ctx),
+        ctx.citations,
         bound_values=collect_bound_measure_values(ctx.prompt_facts),
     )
-    rendered = draft.rendered_markdown
+    citation_errors = list(validation.citation_errors) + [
+        f"Citation [{r}] does not match a retrieved passage" for r in mismatched
+    ]
 
     by_id = {s.id: s for s in sections}
     present = [sid for sid in FIXED_MEMO_SECTION_IDS if sid in by_id and by_id[sid].body.strip()]
     section_completeness = len(present) / len(FIXED_MEMO_SECTION_IDS)
 
-    reg_doc_by_ref = {c.ref: (c.doc_id or "") for c in draft.citations}
+    reg_doc_by_ref = {ref: (c.doc_id or "") for ref, c in truth.items() if ref not in mismatched}
     cited = [int(m.group(1)) for s in sections for m in re.finditer(r"\[(\d+)\]", s.body)]
     uncited = any("Uncited regulatory claim" in e for e in validation.citation_errors)
     if uncited or not cited:
         citation_precision = 0.0
     else:
-        regulation_ids = set(case.get("_regulation_doc_ids") or reg_doc_by_ref.values())
+        # Only regulations in force at as_of count; no list given means none counts (never the draft's own).
+        regulation_ids = set(case.get("_regulation_doc_ids") or ())
         good = sum(1 for r in cited if r in reg_doc_by_ref and reg_doc_by_ref[r] in regulation_ids)
         citation_precision = good / len(cited)
 
@@ -154,29 +231,29 @@ def score_memo_case(draft: MemoDraft, ctx: MemoContext, case: Mapping[str, Any])
         "force_sell_count": (facts.get("early_warning") or {}).get("force_sell_count"),
     }
     expected = dict(case.get("expected_facts") or {})
+    stated = _stated_fact_hits(sections, ctx.citations, expected)
     fact_hits: dict[str, bool] = {}
     for key, exp in expected.items():
         if key not in actual:
             fact_hits[key] = False
-            continue
-        if key == "newly_added_tickers":
-            # The memo lists at most 10 tickers; recall is judged on that visible prefix.
-            exp_list = sorted(exp)
-            fact_hits[key] = actual[key] == exp_list[: len(actual[key])] and len(actual[key]) == min(len(exp_list), 10) \
-                and all(tk in rendered for tk in actual[key])
+        elif key == "newly_added_tickers":
+            # Both sides compared on the same visible prefix (the memo lists at most 10 tickers).
+            fact_hits[key] = sorted(actual[key])[:_MAX_LISTED_TICKERS] == sorted(exp)[:_MAX_LISTED_TICKERS] \
+                and stated[key]
         else:
-            fact_hits[key] = actual[key] == exp and (exp == 0 or _number_in_text(exp, rendered))
+            fact_hits[key] = actual[key] == exp and stated[key]
     fact_recall = sum(fact_hits.values()) / len(fact_hits) if fact_hits else None
 
-    # Only the deterministic template's own bare counts may rely on an account cue; any other source
-    # (an LLM draft, a repair) is free text and is checked strictly, minus its valid [n] markers.
+    # PII is scanned per section body (fixed "## n." headings are not account cues), minus verified
+    # [n] markers. Only the deterministic template's own bare counts may rely on an account cue.
     trusted_template = draft.source_kind.value == "deterministic_template"
-    pii_text = rendered if trusted_template else _strip_valid_citation_markers(rendered, draft.citations)
-    has_pii_leak = bool(
-        _ACCOUNT_KEY_RE.search(rendered)
-        or _ACC_TOKEN_RE.search(rendered)
-        or _contains_account_pii(pii_text, forbidden_ids=ctx.known_account_ids, numeric_requires_cue=trusted_template)
-    )
+    has_pii_leak = False
+    for body in _section_texts(sections, ctx.citations).values():
+        if _ACCOUNT_KEY_RE.search(body) or _ACC_TOKEN_RE.search(body) or _contains_account_pii(
+            body, forbidden_ids=ctx.known_account_ids, numeric_requires_cue=trusted_template
+        ):
+            has_pii_leak = True
+            break
     return {
         "id": case.get("id"),
         "as_of": str(case.get("as_of")),
@@ -191,7 +268,7 @@ def score_memo_case(draft: MemoDraft, ctx: MemoContext, case: Mapping[str, Any])
         "fact_hits": fact_hits,
         "has_pii_leak": has_pii_leak,
         # Diagnostics are written to the report: drop any entry that carries an account identifier.
-        "citation_errors": _scrub_diagnostics(validation.citation_errors, ctx.known_account_ids),
+        "citation_errors": _scrub_diagnostics(citation_errors, ctx.known_account_ids),
         "rejected_numbers": _scrub_diagnostics(validation.rejected_numbers, ctx.known_account_ids),
     }
 
@@ -204,8 +281,10 @@ class MemoInputs:
     as_of: date
     proposals: list[Any]
     call_rows: list[Any]
-    lists: pd.DataFrame | None
+    lists: pd.DataFrame | None   # None = source unavailable; an empty table is a verified empty source
     events: pd.DataFrame | None
+    # How the marginability model fed the session's proposals (see model_status_at).
+    model_status: Mapping[str, Any] | None = None
 
 
 def _strict_iso_date(raw: Any) -> date | None:
@@ -218,6 +297,28 @@ def _strict_iso_date(raw: Any) -> date | None:
         return None
 
 
+def model_status_at(as_of: date, model_path: Path | None = None) -> tuple[dict[str, Any], Any]:
+    """(status, bundle-or-None) of the committed marginability model for a session.
+
+    status: ``used`` (labels announced on or before as_of), ``withheld:labels-after-as_of``,
+    ``withheld:label-cutoff-unknown`` (missing or malformed announcement date) or ``model-not-found``,
+    with ``label_cutoff`` (the verified date, or None) and the model file inspected.
+    """
+    from risk.marginability.score import DEFAULT_MODEL_PATH, load_model_bundle
+
+    path = Path(model_path or DEFAULT_MODEL_PATH)
+    if not path.is_file():
+        return {"status": "model-not-found", "label_cutoff": None}, None
+    bundle = load_model_bundle(path)
+    # Only the last label ANNOUNCEMENT date proves what the model saw; an observation date
+    # (trained_as_of_max) does not. Missing or malformed -> no scores, with the reason recorded.
+    label_cutoff = _strict_iso_date(bundle.get("trained_max_next_announce_date"))
+    if label_cutoff is None:
+        return {"status": "withheld:label-cutoff-unknown", "label_cutoff": None}, None
+    status = "used" if label_cutoff <= as_of else "withheld:labels-after-as_of"
+    return {"status": status, "label_cutoff": label_cutoff.isoformat()}, (bundle if status == "used" else None)
+
+
 def _point_in_time_score_inputs(as_of: date, model_path: Path | None = None) -> dict[str, Any]:
     """Withhold the committed model's scores from a session its training labels post-date.
 
@@ -227,21 +328,14 @@ def _point_in_time_score_inputs(as_of: date, model_path: Path | None = None) -> 
     """
     import pandas as pd
 
-    from risk.marginability.score import DEFAULT_MODEL_PATH, SCORE_COLUMNS, load_model_bundle
+    from risk.marginability.score import SCORE_COLUMNS
 
-    path = Path(model_path or DEFAULT_MODEL_PATH)
-    if not path.is_file():
+    status, bundle = model_status_at(as_of, model_path)
+    if status["status"] == "model-not-found":
         return {}
-    bundle = load_model_bundle(path)
-    # Only the last label ANNOUNCEMENT date proves what the model saw; an observation date
-    # (trained_as_of_max) does not. Missing or malformed -> no scores, with the reason recorded.
-    raw = bundle.get("trained_max_next_announce_date")
-    label_cutoff = _strict_iso_date(raw)
-    if label_cutoff is None:
-        return {"scores": pd.DataFrame(columns=SCORE_COLUMNS), "model_version": "withheld:label-cutoff-unknown"}
-    if label_cutoff <= as_of:
+    if bundle is not None:
         return {"model_bundle": bundle}
-    return {"scores": pd.DataFrame(columns=SCORE_COLUMNS), "model_version": "withheld:labels-after-as_of"}
+    return {"scores": pd.DataFrame(columns=SCORE_COLUMNS), "model_version": status["status"]}
 
 
 def pipeline_memo_inputs(as_of: date) -> MemoInputs:
@@ -251,6 +345,7 @@ def pipeline_memo_inputs(as_of: date) -> MemoInputs:
     from scripts.build_desk_state import build_desk_state
 
     captured: dict[str, Any] = {}
+    status, _ = model_status_at(as_of)
     summary = build_desk_state(
         as_of,
         workspace_id=uuid5(NAMESPACE_URL, f"desk:memo-eval:{as_of.isoformat()}"),
@@ -266,7 +361,39 @@ def pipeline_memo_inputs(as_of: date) -> MemoInputs:
         call_rows=list(captured["call_rows"] or []),
         lists=captured["lists"],
         events=captured["events"],
+        # What the pipeline actually ran with (its own model_version), next to the verified status.
+        model_status={**status, "model_version": summary.get("model_version")},
     )
+
+
+def model_usage_note(per_day: Sequence[Mapping[str, Any]]) -> str:
+    """Report sentence on model use, generated from each session's recorded status (never hard-coded)."""
+    groups: dict[str, list[str]] = {}
+    cutoffs: set[str] = set()
+    for d in per_day:
+        st = d.get("model_status") or {}
+        groups.setdefault(str(st.get("status") or "unknown"), []).append(str(d.get("as_of")))
+        if st.get("label_cutoff"):
+            cutoffs.add(str(st["label_cutoff"]))
+    n = len(per_day)
+    parts = []
+    for status, days in sorted(groups.items()):
+        share = f"{len(days)} of {n} sessions ({', '.join(days)})"
+        if status == "used":
+            parts.append(f"model scores used on {share}: its last label announcement precedes the session")
+        elif status == "withheld:labels-after-as_of":
+            parts.append(f"model scores withheld on {share}: the model's last label announcement "
+                         f"({', '.join(sorted(cutoffs)) or 'unknown'}) is after the session")
+        elif status == "withheld:label-cutoff-unknown":
+            parts.append(f"model scores withheld on {share}: the model's label announcement date is missing "
+                         "or malformed, so its cutoff cannot be verified")
+        elif status == "model-not-found":
+            parts.append(f"no model scores on {share}: the committed model file was not found")
+        else:
+            parts.append(f"model status not recorded on {share}")
+    if not parts:
+        return ""
+    return "Marginability model: " + "; ".join(parts) + "."
 
 
 def _default_retriever(use_llm: bool) -> Any:
@@ -295,9 +422,7 @@ def evaluate_memo_suite(
 ) -> dict[str, Any]:
     """Run context build + memo generation for every case and aggregate the metrics."""
     active_retriever = retriever if retriever is not None else _default_retriever(use_llm)
-    regulation_ids = sorted(
-        d for d, meta in active_retriever.index.sources.items() if str(meta.get("kind") or "").lower() == "regulation"
-    )
+    sources = active_retriever.index.sources
     per_day: list[dict[str, Any]] = []
     for case in cases:
         as_of = date.fromisoformat(str(case["as_of"]))
@@ -310,7 +435,8 @@ def evaluate_memo_suite(
             decisions=[],
             call_rows=inputs.call_rows,
             call_rows_as_of=inputs.as_of,
-            disclosures=inputs.events if inputs.events is not None and len(inputs.events) else None,
+            # None only when the source is unavailable; an empty table is a verified empty observation.
+            disclosures=inputs.events,
             official_lists=inputs.lists,
             retriever=active_retriever,
             prev_session_date=prev_as_of,
@@ -324,13 +450,20 @@ def evaluate_memo_suite(
                 "citation_precision": 0.0, "expected_doc_recall": 0.0, "cited_doc_ids": [],
                 "section_completeness": 0.0, "fact_recall": 0.0, "fact_hits": {}, "has_pii_leak": False,
                 "citation_errors": list(result.citation_errors), "rejected_numbers": list(result.rejected_numbers),
-                "latency_ms": latency_ms, "fallback": True,
+                # No memo was produced: not a fallback (that is an LLM draft ending as the template).
+                "latency_ms": latency_ms, "fallback": False, "insufficient_evidence": True,
+                "model_status": dict(inputs.model_status or {}),
+                "source_coverage": case.get("source_coverage"),
             })
             continue
-        scored = score_memo_case(result, ctx, {**case, "_regulation_doc_ids": regulation_ids})
+        scored = score_memo_case(result, ctx, {**case,
+                                               "_regulation_doc_ids": regulation_ids_effective_at(sources, as_of)})
         scored["latency_ms"] = latency_ms
         # A fallback is a requested LLM draft that ended as the deterministic template.
         scored["fallback"] = bool(use_llm and result.source_kind.value == "deterministic_template")
+        scored["insufficient_evidence"] = False
+        scored["model_status"] = dict(inputs.model_status or {})
+        scored["source_coverage"] = case.get("source_coverage")
         per_day.append(scored)
 
     def _mean(key: str) -> float | None:
@@ -348,6 +481,7 @@ def evaluate_memo_suite(
         "section_completeness": _mean("section_completeness"),
         "fact_recall": _mean("fact_recall"),
         "fallback_rate": round(sum(d["fallback"] for d in per_day) / n, 4) if n else None,
+        "insufficient_evidence_count": sum(1 for d in per_day if d.get("insufficient_evidence")),
         "pii_leak_count": sum(1 for d in per_day if d["has_pii_leak"]),
         "latency_ms": {
             "median": round(statistics.median(latencies), 1) if latencies else None,
@@ -378,17 +512,26 @@ def render_memo_eval_markdown(report: Mapping[str, Any]) -> str:
         f"| Section completeness | {pct(report['section_completeness'])} |",
         f"| Fact recall (fact in memo facts and stated in text) | {pct(report['fact_recall'])} |",
         f"| Fallback rate | {pct(report['fallback_rate'])} |",
+        f"| Sessions without a memo (insufficient regulatory evidence) | {report.get('insufficient_evidence_count', 0)} |",
         f"| PII leaks | {report['pii_leak_count']} |",
         f"| Memo build latency median / max | {report['latency_ms']['median']} ms / {report['latency_ms']['max']} ms |",
         "",
-        "| Day | Source | Grounding | Citation precision | Regulation recall | Fact recall | Cited documents |",
-        "|---|---|---|---:|---:|---:|---|",
+        "| Day | Source | Grounding | Citation precision | Regulation recall | Fact recall | Official full lists (session / previous) | Cited documents |",
+        "|---|---|---|---:|---:|---:|---|---|",
     ]
+
+    def _coverage(d: Mapping[str, Any]) -> str:
+        cov = d.get("source_coverage")
+        if not isinstance(cov, Mapping):
+            return "not recorded"
+        return (f"{', '.join(cov.get('official_list_exchanges') or []) or 'none'} / "
+                f"{', '.join(cov.get('official_list_exchanges_prev') or []) or 'none'}")
+
     for d in report["per_day"]:
         lines.append(
             f"| {d['as_of']} | {d['source_kind']} | {'pass' if d['numeric_grounding_passed'] else 'FAIL'} | "
             f"{pct(d['citation_precision'])} | {pct(d.get('expected_doc_recall'))} | {pct(d.get('fact_recall'))} | "
-            f"{', '.join(d.get('cited_doc_ids') or []) or '—'} |"
+            f"{_coverage(d)} | {', '.join(d.get('cited_doc_ids') or []) or '—'} |"
         )
     note = report.get("note")
     if note:
@@ -419,16 +562,31 @@ def build_eval_day_record(
     description: str,
     expected_reg_doc_ids: Sequence[str],
     *,
-    lists: pd.DataFrame,
-    events: pd.DataFrame,
+    lists: pd.DataFrame | None,
+    events: pd.DataFrame | None,
     call_rows: Sequence[Any],
     prev_as_of: date | None = None,
 ) -> dict[str, Any]:
-    """Dataset record: facts from the committed CSVs at ``as_of`` plus the synthetic-book call counts."""
+    """Dataset record: facts from the committed CSVs at ``as_of`` plus the synthetic-book call counts.
+
+    An unavailable source (None) is refused, never turned into zero facts; which exchanges have a sourced
+    full official list at ``as_of`` and ``prev_as_of`` is recorded so partial coverage is visible.
+    """
+    from risk.desk.proposals import _official_list_coverage_at
+
+    missing = [name for name, src in (("official_lists", lists), ("disclosures", events)) if src is None]
+    if missing:
+        raise ValueError(f"memo eval case {case_id} ({as_of}): source unavailable: {', '.join(missing)}")
     _, lookback = load_memo_config()
     prev = prev_as_of or _previous_weekday(as_of)
     facts = compute_list_and_disclosure_facts(as_of, prev, lists=lists, events=events, lookback_days=lookback)
     facts.update(compute_call_facts(call_rows))
+    coverage = {
+        "official_list_exchanges": sorted(_official_list_coverage_at(lists.reset_index(drop=True), as_of)),
+        "official_list_exchanges_prev": sorted(_official_list_coverage_at(lists.reset_index(drop=True), prev)),
+        "official_list_rows": int(len(lists)),
+        "disclosure_rows": int(len(events)),
+    }
     return {
         "id": case_id,
         "as_of": as_of.isoformat(),
@@ -436,6 +594,7 @@ def build_eval_day_record(
         "description": description,
         "expected_reg_doc_ids": list(expected_reg_doc_ids),
         "expected_facts": facts,
+        "source_coverage": coverage,
     }
 
 
@@ -449,7 +608,10 @@ __all__ = [
     "compute_list_and_disclosure_facts",
     "evaluate_memo_suite",
     "load_memo_eval_days",
+    "model_status_at",
+    "model_usage_note",
     "pipeline_memo_inputs",
+    "regulation_ids_effective_at",
     "render_memo_eval_markdown",
     "score_memo_case",
     "update_report_markdown",

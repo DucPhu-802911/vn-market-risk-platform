@@ -7,10 +7,11 @@
   "section_completeness": 1.0,
   "fact_recall": 1.0,
   "fallback_rate": 0.0,
+  "insufficient_evidence_count": 0,
   "pii_leak_count": 0,
   "latency_ms": {
-    "median": 125.0,
-    "max": 235.0
+    "median": 156.0,
+    "max": 250.0
   },
   "per_day": [
     {
@@ -38,8 +39,26 @@
       "has_pii_leak": false,
       "citation_errors": [],
       "rejected_numbers": [],
-      "latency_ms": 235.0,
-      "fallback": false
+      "latency_ms": 250.0,
+      "fallback": false,
+      "insufficient_evidence": false,
+      "model_status": {
+        "status": "withheld:labels-after-as_of",
+        "label_cutoff": "2026-10-08",
+        "model_version": "withheld:labels-after-as_of"
+      },
+      "source_coverage": {
+        "official_list_exchanges": [
+          "HNX",
+          "HOSE"
+        ],
+        "official_list_exchanges_prev": [
+          "HNX",
+          "HOSE"
+        ],
+        "official_list_rows": 4643,
+        "disclosure_rows": 4225
+      }
     },
     {
       "id": "d2",
@@ -66,8 +85,26 @@
       "has_pii_leak": false,
       "citation_errors": [],
       "rejected_numbers": [],
-      "latency_ms": 125.0,
-      "fallback": false
+      "latency_ms": 157.0,
+      "fallback": false,
+      "insufficient_evidence": false,
+      "model_status": {
+        "status": "withheld:labels-after-as_of",
+        "label_cutoff": "2026-10-08",
+        "model_version": "withheld:labels-after-as_of"
+      },
+      "source_coverage": {
+        "official_list_exchanges": [
+          "HNX",
+          "HOSE"
+        ],
+        "official_list_exchanges_prev": [
+          "HNX",
+          "HOSE"
+        ],
+        "official_list_rows": 4643,
+        "disclosure_rows": 4225
+      }
     },
     {
       "id": "d3",
@@ -95,7 +132,25 @@
       "citation_errors": [],
       "rejected_numbers": [],
       "latency_ms": 125.0,
-      "fallback": false
+      "fallback": false,
+      "insufficient_evidence": false,
+      "model_status": {
+        "status": "withheld:labels-after-as_of",
+        "label_cutoff": "2026-10-08",
+        "model_version": "withheld:labels-after-as_of"
+      },
+      "source_coverage": {
+        "official_list_exchanges": [
+          "HNX",
+          "HOSE"
+        ],
+        "official_list_exchanges_prev": [
+          "HNX",
+          "HOSE"
+        ],
+        "official_list_rows": 4643,
+        "disclosure_rows": 4225
+      }
     },
     {
       "id": "d4",
@@ -122,8 +177,26 @@
       "has_pii_leak": false,
       "citation_errors": [],
       "rejected_numbers": [],
-      "latency_ms": 125.0,
-      "fallback": false
+      "latency_ms": 156.0,
+      "fallback": false,
+      "insufficient_evidence": false,
+      "model_status": {
+        "status": "withheld:labels-after-as_of",
+        "label_cutoff": "2026-10-08",
+        "model_version": "withheld:labels-after-as_of"
+      },
+      "source_coverage": {
+        "official_list_exchanges": [
+          "HNX",
+          "HOSE"
+        ],
+        "official_list_exchanges_prev": [
+          "HNX",
+          "HOSE"
+        ],
+        "official_list_rows": 4643,
+        "disclosure_rows": 4225
+      }
     },
     {
       "id": "d5",
@@ -150,8 +223,26 @@
       "has_pii_leak": false,
       "citation_errors": [],
       "rejected_numbers": [],
-      "latency_ms": 125.0,
-      "fallback": false
+      "latency_ms": 156.0,
+      "fallback": false,
+      "insufficient_evidence": false,
+      "model_status": {
+        "status": "withheld:labels-after-as_of",
+        "label_cutoff": "2026-10-08",
+        "model_version": "withheld:labels-after-as_of"
+      },
+      "source_coverage": {
+        "official_list_exchanges": [
+          "HNX",
+          "HOSE"
+        ],
+        "official_list_exchanges_prev": [
+          "HNX",
+          "HOSE"
+        ],
+        "official_list_rows": 4643,
+        "disclosure_rows": 4225
+      }
     },
     {
       "id": "d6",
@@ -178,10 +269,28 @@
       "has_pii_leak": false,
       "citation_errors": [],
       "rejected_numbers": [],
-      "latency_ms": 125.0,
-      "fallback": false
+      "latency_ms": 141.0,
+      "fallback": false,
+      "insufficient_evidence": false,
+      "model_status": {
+        "status": "withheld:labels-after-as_of",
+        "label_cutoff": "2026-10-08",
+        "model_version": "withheld:labels-after-as_of"
+      },
+      "source_coverage": {
+        "official_list_exchanges": [
+          "HNX",
+          "HOSE"
+        ],
+        "official_list_exchanges_prev": [
+          "HNX",
+          "HOSE"
+        ],
+        "official_list_rows": 4643,
+        "disclosure_rows": 4225
+      }
     }
   ],
-  "run_at": "2026-12-20 20:50",
-  "note": "Offline mode only: the Gemini drafting path is off by default (`memo.llm_enabled: false`), so no live numbers are reported. The committed marginability model was trained on list labels announced up to 2026-10-08, so its scores are withheld from every evaluated session (proposals are built without model scores, never with a model that saw later labels). The synthetic book is stressed: most accounts are in warning on every evaluated day, so the call figures test grounding, not realism."
+  "run_at": "2026-12-22 19:42",
+  "note": "Offline mode only: the Gemini drafting path is off by default (`memo.llm_enabled: false`), so no live numbers are reported. Marginability model: model scores withheld on 6 of 6 sessions (2024-01-05, 2024-04-03, 2024-09-05, 2025-01-08, 2025-04-03, 2026-03-31): the model's last label announcement (2026-10-08) is after the session. Withheld sessions build proposals without model scores, never with a model that saw later labels. The synthetic book is stressed: most accounts are in warning on every evaluated day, so the call figures test grounding, not realism."
 }
