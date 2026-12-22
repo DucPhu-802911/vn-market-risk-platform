@@ -1,18 +1,18 @@
 {
-  "generated_at_utc": "2026-12-21T22:29:11Z",
+  "generated_at_utc": "2026-12-22T16:59:05Z",
   "mode": "incremental",
-  "as_of": "2026-12-21",
+  "as_of": "2026-12-22",
   "lookback_days": 30,
-  "all_tickers": true,
+  "all_tickers": false,
   "source": "cafef_corporate_actions",
   "endpoint": "https://cafef.vn/du-lieu/Ajax/Events_RelatedNews_New.aspx",
   "since": "2018-01-01",
   "max_rps": 1.0,
   "max_pages": 5,
-  "tickers_requested": 711,
+  "tickers_requested": 133,
   "tickers_with_actions": 667,
-  "fetched_live_pages": 711,
-  "new_rows": 14,
+  "fetched_live_pages": 133,
+  "new_rows": 0,
   "total_rows": 5868,
   "unique_tickers": 667,
   "date_range": [
@@ -30,8 +30,8 @@
   "adjustment_check": {
     "ohlcv_path": "data/vn_market_ohlcv.csv.gz",
     "tol_pct": 0.75,
-    "evaluated_ex_dates": 731,
-    "matches_count": 707,
+    "evaluated_ex_dates": 732,
+    "matches_count": 708,
     "mismatches_count": 24,
     "mismatches": [
       {
@@ -444,5 +444,5 @@
       }
     ]
   },
-  "crawl_seconds": 711.4
+  "crawl_seconds": 133.2
 }
