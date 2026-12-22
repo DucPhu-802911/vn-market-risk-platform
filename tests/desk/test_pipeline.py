@@ -4401,3 +4401,26 @@ def test_previous_session_proposals_are_verified_against_the_refresh_record() ->
     assert _read_prev_session_proposals(repo, repo.demo_ws_id, repo.run_id, date(2026, 12, 14)) == (None, None)
     # No source run -> nothing to compare.
     assert _read_prev_session_proposals(repo, repo.demo_ws_id, None, date(2026, 12, 14)) == (None, None)
+
+
+def test_build_desk_state_reports_why_model_scores_were_withheld() -> None:
+    """A model that learned labels announced after the session gives no scores; the run says why."""
+    from scripts.build_desk_state import build_desk_state
+
+    ws_id = uuid.uuid4()
+    inputs = _make_minimal_market_inputs(last_session=date(2026, 12, 11))
+    repo = _InMemoryLifecycleRepo()
+    repo.add_workspace(ws_id, "system")
+    scored = build_desk_state(date(2026, 12, 11), workspace_id=ws_id, dry_run=True, inputs=inputs)
+    assert scored["scores_withheld_reason"] is None
+
+    future_model = {k: v for k, v in inputs.items() if k not in {"scores", "model_version"}}
+    future_model["model_bundle"] = {
+        "model_version": "0.1.0", "trained_as_of_min": "2023-01-03", "trained_as_of_max": "2026-12-01",
+        "trained_max_next_announce_date": "2027-01-05",
+    }
+    res = build_desk_state(date(2026, 12, 11), workspace_id=ws_id, repo=repo, inputs=future_model)
+    assert "after-as-of" in res["scores_withheld_reason"]
+    run = next(iter(repo.runs.values())) if isinstance(repo.runs, dict) else repo.runs[0]
+    assert run["evidence"]["scored_count"] == 0
+    assert run["evidence"]["scores_withheld_reason"] == res["scores_withheld_reason"]

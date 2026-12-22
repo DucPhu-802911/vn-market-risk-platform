@@ -239,7 +239,9 @@ def _load_or_score_marginability(
     model_path = Path(inp.get("model_path", DEFAULT_MODEL_PATH))
     if model_bundle is None:
         if not model_path.is_file():
-            return pd.DataFrame(columns=SCORE_COLUMNS), "unavailable"
+            missing = pd.DataFrame(columns=SCORE_COLUMNS)
+            missing.attrs["withheld_reason"] = "model-not-found"
+            return missing, "unavailable"
         model_bundle = load_model_bundle(model_path)
 
     model_version = str(
@@ -825,6 +827,11 @@ def build_desk_state(
         "tier_count": int(len(tiers)),
         "scored_count": int(len(scores)) if scores is not None else 0,
     }
+    # Why the model gave no scores (e.g. it learned labels announced after this session): without it an
+    # empty score set reads as "nothing to flag".
+    scores_withheld_reason = scores.attrs.get("withheld_reason") if scores is not None else None
+    if scores_withheld_reason:
+        evidence["scores_withheld_reason"] = str(scores_withheld_reason)
 
     summary: dict[str, Any] = {
         "dry_run": bool(dry_run),
@@ -838,6 +845,7 @@ def build_desk_state(
         "data_mode": data_mode,
         "call_data_mode": call_snapshot.data_mode,
         "model_version": model_version,
+        "scores_withheld_reason": str(scores_withheld_reason) if scores_withheld_reason else None,
         "policy_id": str(policy_snapshot.version.id),
         "policy_version": int(policy_snapshot.version.version),
         "counts": {
