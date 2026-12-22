@@ -272,6 +272,15 @@ _UNSET: Any = object()
 # ---------------------------------------------------------------------------
 # Core Task 6 interface: build_desk_state
 # ---------------------------------------------------------------------------
+def _allow_post_session_approval(source_kind: Any, as_of: date, *, is_recompute: bool) -> bool:
+    """Whether a policy approved after ``as_of`` may drive its call list: live state only, never a past session."""
+    from risk.desk.contracts import PolicySourceKind, latest_closed_session_vn
+
+    if source_kind != PolicySourceKind.APPROVED_BATCH:
+        return False
+    return is_recompute or as_of >= latest_closed_session_vn()
+
+
 def build_desk_state(
     as_of: date,
     *,
@@ -714,6 +723,8 @@ def build_desk_state(
     # For queued approval recompute jobs (job_id is not None), allow post-session human
     # approved_at timestamps on approved_batch policies (e.g., daytime or weekend approvals
     # referencing the latest completed EOD session) while keeping strict backtest defaults.
+    # The EOD run of the last closed session gets the same allowance: it may run after midnight,
+    # when a checker has already approved a batch on the new calendar day.
     call_snapshot = build_call_list(
         effective_as_of,
         loan_book.accounts,
@@ -726,8 +737,8 @@ def build_desk_state(
         snapshot_id=existing_snapshot_id,
         data_mode=inp.get("data_mode"),
         created_at=snapshot_created_at,
-        allow_post_session_approval=(
-            is_recompute and policy_snapshot.version.source_kind == PolicySourceKind.APPROVED_BATCH
+        allow_post_session_approval=_allow_post_session_approval(
+            policy_snapshot.version.source_kind, effective_as_of, is_recompute=is_recompute
         ),
     )
 
