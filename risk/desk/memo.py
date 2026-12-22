@@ -193,9 +193,14 @@ MEMO_SYSTEM_PROMPT = (
     "(có thể dùng gạch đầu dòng '- '), không rỗng.\n"
     "2. Kỷ luật số liệu tuyệt đối: MỌI con số xuất hiện trong văn bản phải trùng khớp với số có sẵn "
     "trong PROMPT_FACTS hoặc CITATIONS và đúng chiều tăng/giảm (không tự tính tổng/hiệu/tỷ lệ mới, "
-    "không đảo dấu tăng/giảm, không bịa số phần trăm hoặc ngày tháng).\n"
+    "không đảo dấu tăng/giảm, không bịa số phần trăm hoặc ngày tháng). Ưu tiên ghi biến động dạng "
+    "'tăng/giảm N'; dạng 'từ X xuống/lên Y' chỉ khi X, Y là giá trị phiên trước và phiên này của cùng một "
+    "chỉ tiêu; hành động và tỷ lệ ký quỹ nêu cho một mã phải đúng đề xuất của chính mã đó trong "
+    "top_actionable; tỷ lệ phần trăm của một quy định phải gắn đúng loại tỷ lệ (ban đầu/duy trì) như "
+    "đoạn trích dẫn.\n"
     "3. Kỷ luật trích dẫn: MỌI câu nhắc tới quy định pháp lý (Điều, Khoản, Thông tư, Quyết định, "
-    "QĐ-UBCK, TT-BTC, Luật, nghị định, không đủ điều kiện) và toàn bộ mục regulatory_basis phải gắn "
+    "QĐ-UBCK, TT-BTC, Luật, nghị định, không đủ điều kiện), mọi câu nêu nghĩa vụ hoặc điều cấm (phải, "
+    "không được, cấm, có nghĩa vụ, chỉ được) và toàn bộ mục regulatory_basis phải gắn "
     "trích dẫn [n] hợp lệ từ khối CITATIONS. Không được tự tạo số trích dẫn không tồn tại.\n"
     "4. Không bao giờ đề cập hay suy đoán mã định danh tài khoản khách hàng cá nhân."
 )
@@ -2470,8 +2475,14 @@ def validate_memo_output(
     citations: Sequence[MemoCitation | Mapping[str, Any]],
     bound_values: Mapping[str, set[float]] | None = None,
     strict_bindings: bool = False,
+    ticker_proposals: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
 ) -> MemoValidationResult:
-    """Verify fixed sections, numeric grounding (with sign), citation resolution, and legal claim citations."""
+    """Verify fixed sections, numeric grounding (with sign), citation resolution, and legal claim citations.
+
+    With ``bound_values``, figures and transitions ("giảm từ 3 xuống 1") must be values of the measure
+    they are stated for; with ``ticker_proposals`` (``collect_ticker_proposals``), an action or ratio
+    stated for a ticker must be that ticker's effective proposal.
+    """
     normalized_sections: list[MemoSection] = []
     by_id: dict[str, MemoSection] = {}
     missing_sections: list[str] = []
@@ -2592,7 +2603,13 @@ def validate_memo_output(
                 errs = _bound_measure_violations(unit, bound_values)
                 if strict_bindings:
                     errs += _clause_binding_violations(unit, bound_values)
+                errs += _transition_violations(unit, bound_values)
                 for err in errs:
+                    if err not in seen_rejected:
+                        seen_rejected.add(err)
+                        rejected_numbers.append(err)
+            if ticker_proposals is not None:
+                for err in _ticker_proposal_violations(unit, ticker_proposals):
                     if err not in seen_rejected:
                         seen_rejected.add(err)
                         rejected_numbers.append(err)
@@ -2601,6 +2618,10 @@ def validate_memo_output(
             if (_REGULATORY_CLAIM_RE.search(unit) or _NORMATIVE_CLAIM_RE.search(unit)) and not valid_unit_refs:
                 citation_errors.append(
                     f"Uncited regulatory claim in section '{sec.id}' (unit {unit_idx})"
+                )
+            elif _PROHIBITION_OBLIGATION_RE.search(unit) and not valid_unit_refs:
+                citation_errors.append(
+                    f"Uncited prohibition/obligation in section '{sec.id}' (unit {unit_idx})"
                 )
             elif valid_unit_refs:
                 # Every cited claim, in every section, must cite a passage on the claimed topic.
@@ -2611,6 +2632,10 @@ def validate_memo_output(
                 for what in _unsupported_cited_specifics(unit, valid_unit_refs, source_by_ref, passage_by_ref):
                     citation_errors.append(
                         f"Cited source does not contain {what} in section '{sec.id}' (unit {unit_idx})"
+                    )
+                for what in _misbound_rule_percentages(unit, valid_unit_refs, passage_by_ref):
+                    citation_errors.append(
+                        f"Cited passage does not state {what} for that rule in section '{sec.id}' (unit {unit_idx})"
                     )
 
     passed = (
@@ -2746,6 +2771,253 @@ def _unsupported_claim_topics(unit: str, refs: Sequence[int], passage_by_ref: Ma
         if claim_re.search(unit) and not any(passage_re.search(passage_by_ref.get(r, "")) for r in refs):
             errs.append(topic)
     return errs
+
+
+# ---------------------------------------------------------------------------
+# Free-text rules for LLM drafts (review round 6). Each is conservative: a statement it cannot bind
+# to the facts or to the cited passage is rejected (repair turn, then the deterministic template).
+# ---------------------------------------------------------------------------
+
+# (1) A percentage belongs to the rule named next to it, in the memo AND in the cited passage: a
+# passage with "ban đầu ... 50%" and "duy trì ... 30%" does not support "duy trì 50%".
+_PCT_RULE_KINDS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("maintenance", re.compile(r"(?i)duy\s+trì", re.UNICODE)),
+    ("initial", re.compile(r"(?i)ban\s+đầu", re.UNICODE)),
+    ("equity_cap", re.compile(r"(?i)vốn\s+chủ\s+sở\s+hữu", re.UNICODE)),
+)
+# Sentence ends for passages and claim units: ";" or "." not between digits (hard-wrapped passage
+# lines are joined first, so a rule keeps its figure across a line break).
+_RULE_SENTENCE_END_RE = re.compile(r";|\.(?!\d)")
+
+
+def _pct_rule_bindings(text: str) -> list[tuple[float, str | None, str]]:
+    """(value, rule kind or None, raw) for every percentage: the kind is the nearest rule keyword before
+    the figure in its sentence, else the nearest one after it."""
+    flat = re.sub(r"\s+", " ", _nfc(text))
+    out: list[tuple[float, str | None, str]] = []
+    bounds = [0, *[m.end() for m in _RULE_SENTENCE_END_RE.finditer(flat)], len(flat)]
+    for start, end in zip(bounds, bounds[1:]):
+        kws = sorted(
+            (m.start(), m.end(), kind)
+            for kind, kw_re in _PCT_RULE_KINDS
+            for m in kw_re.finditer(flat, start, end)
+        )
+        for pm in _PCT_RE.finditer(flat, start, end):
+            num = _to_float_or_none(pm.group(1).replace(",", "."))
+            if num is None:
+                continue
+            before = [k for k in kws if k[1] <= pm.start()]
+            after = [k for k in kws if k[0] >= pm.end()]
+            kind = before[-1][2] if before else (after[0][2] if after else None)
+            out.append((num, kind, pm.group(1)))
+    return out
+
+
+def _misbound_rule_percentages(unit: str, refs: Sequence[int], passage_by_ref: Mapping[int, str]) -> list[str]:
+    """Percentages the memo ties to a rule (maintenance / initial / equity cap) must be stated for THAT
+    rule in a cited passage; the same figure under another rule, or under no rule, is not support."""
+    claims = [(v, k, raw) for v, k, raw in _pct_rule_bindings(unit) if k is not None]
+    if not claims:
+        return []
+    supported = {(v, k) for r in refs for v, k, _ in _pct_rule_bindings(passage_by_ref.get(r, "")) if k}
+    errs: list[str] = []
+    for value, kind, raw in claims:
+        if not any(k == kind and abs(v - value) < 1e-9 for v, k in supported):
+            errs.append(f"{raw}% ({kind})")
+    return errs
+
+
+# (2) Prohibitions and obligations are regulatory statements even without a legal keyword
+# ("không được cho vay ký quỹ đối với ...", "công ty chứng khoán phải ..."): they need a citation.
+# Passive data phrasing ("không được cung cấp", "chưa được ghi nhận") is not a prohibition.
+_DATA_PASSIVE_VERBS = (
+    r"cung\s+cấp|ghi\s+nhận|xác\s+định|xác\s+minh|cập\s+nhật|báo\s+cáo|định\s+giá|đối\s+chiếu|so\s+sánh"
+)
+_PROHIBITION_OBLIGATION_RE = re.compile(
+    r"(?i)(?:"
+    rf"(?<!\w)không\s+được(?:\s+phép)?\s+(?!(?:{_DATA_PASSIVE_VERBS})(?!\w))\w"
+    r"|(?<!\w)không\s+(?:cho\s+vay|cấp\s+(?:tín\s+dụng|hạn\s+mức))"
+    r"|(?<!\w)(?:nghiêm\s+|bị\s+)?cấm(?!\w)"
+    r"|(?<!\w)(?<!không\s)(?<!chưa\s)phải\s+\w"
+    r"|(?<!\w)(?:bắt\s+buộc|có\s+nghĩa\s+vụ|có\s+trách\s+nhiệm|chỉ\s+được|được\s+phép|được\s+quyền)(?!\w)"
+    r")",
+    re.UNICODE,
+)
+
+
+# (3) Transitions ("giảm từ 3 xuống 1"): both endpoints and the signed change belong to ONE measure:
+# the end is its current level, the start is that level minus its session change.
+_TRANSITION_RE = re.compile(
+    rf"(?:(?<!\w)(tăng|giảm|hạ|nâng)\s+(?:[^\W\d_]+\s+){{0,2}}?)?(?<!\w)từ\s+(?:mức\s+)?{_NUM}(\s*%)?"
+    rf"\s+(xuống|lên|còn|về|đến|tới|thành)(?:\s+(?:còn|mức))?\s+{_NUM}(\s*%)?",
+    re.IGNORECASE | re.UNICODE,
+)
+_UP_WORDS = frozenset({"tăng", "nâng", "lên"})
+_DOWN_WORDS = frozenset({"giảm", "hạ", "xuống", "còn"})
+
+
+def _transition_violations(unit: str, bound_values: Mapping[str, set[float]]) -> list[str]:
+    errors: list[str] = []
+    bounds = [0, *[m.end() for m in re.finditer(r";", unit)], len(unit)]
+    for c_start, c_end in zip(bounds, bounds[1:]):
+        for m in _TRANSITION_RE.finditer(unit, c_start, c_end):
+            verb, raw_a, pct_a, connector, raw_b, pct_b = m.groups()
+            verb_l, conn_l = (verb or "").lower(), connector.lower()
+            if not verb_l and conn_l not in {"xuống", "lên", "còn"}:
+                continue  # "từ 3 đến 5": a range, not a change
+            if pct_a or pct_b:
+                continue  # percentage transitions are ticker ratios (checked against the proposal)
+            if _is_date_part(unit, m.start(2), m.end(2)) or _is_date_part(unit, m.start(5), m.end(5)):
+                continue
+            label = f"{raw_a}→{raw_b}"
+            a = _to_float_or_none(raw_a.replace(",", ""))
+            b = _to_float_or_none(raw_b.replace(",", ""))
+            if a is None or b is None:
+                errors.append(f"transition:{label}")
+                continue
+            words = {verb_l, conn_l}
+            if (words & _UP_WORDS and b <= a) or (words & _DOWN_WORDS and b >= a):
+                errors.append(f"transition:{label}:direction")
+                continue
+            # The measure: the nearest keyword before the change in its clause, else the next one.
+            kws = sorted(
+                (km.start(), name)
+                for name, kw_re, _, _ in _BOUND_MEASURES
+                for km in kw_re.finditer(unit, c_start, c_end)
+                if not (m.start() <= km.start() < m.end())
+            )
+            before = [k for k in kws if k[0] < m.start()]
+            after = [k for k in kws if k[0] >= m.end()]
+            pick = before[-1] if before else (after[0] if after else None)
+            if pick is None:
+                errors.append(f"transition:{label}:unbound")
+                continue
+            kw_pos, name = pick
+            if _keyword_scope(unit, kw_pos) is not None:
+                errors.append(f"{name}:transition {label}:scope")  # session changes are portfolio-wide
+                continue
+            levels = bound_values.get(name, set())
+            deltas = bound_values.get("delta:" + name, set())
+            if not any(abs(b - lv) < 1e-6 and abs(a - (lv - d)) < 1e-6 for lv in levels for d in deltas):
+                errors.append(f"{name}:transition {label}")
+    return errors
+
+
+# (4) Ticker statements: an action or a margin ratio stated next to a ticker must be that ticker's
+# effective proposal (action, current -> proposed ratio, exchange).
+_TICKER_RE = re.compile(r"(?<![\w/\-.])([A-Z][A-Z0-9]{2,9})(?![\w/\-])")
+_NON_TICKER_TOKENS = frozenset({
+    "HOSE", "HSX", "HNX", "UPCOM", "UNKNOWN", "UBCK", "UBCKNN", "BTC", "VND", "USD", "EUR", "SGDHCM",
+    "SGDHN", "HCM", "ICT", "ETF", "CTCK", "NHNN", "TTCK", "VSD", "VSDC", "BCTC", "EPS", "ROE", "JSON",
+    "VN30", "HNX30", "VNINDEX", "HNXINDEX", "UPCOMINDEX", "GDP", "CPI",
+})
+_TICKER_ACTION_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("remove", re.compile(r"(?i)loại\s+(?:bỏ|khỏi)", re.UNICODE)),
+    ("cut_ratio", re.compile(r"(?i)(?:hạ|giảm)\s+tỷ\s+lệ", re.UNICODE)),
+    ("restore", re.compile(r"(?i)khôi\s+phục|(?:nâng|tăng)\s+tỷ\s+lệ", re.UNICODE)),
+    ("no_change", re.compile(r"(?i)giữ\s+nguyên", re.UNICODE)),
+)
+_TICKER_GROUP_GAP_RE = re.compile(r"^(?:\s|,|và|hoặc|\((?:HOSE|HSX|HNX|UPCOM|UNKNOWN)\))*$", re.IGNORECASE | re.UNICODE)
+_RATIO_LABEL_RE = re.compile(
+    r"(?i)(?<!\w)(?:(từ|hiện\s+tại|hiện\s+hành)|(về|xuống|còn|lên|đến|tới|thành|đề\s+xuất|mới))"
+    r"\s+(?:(?:mức|tỷ\s+lệ(?:\s+ký\s+quỹ)?|là)\s+){0,2}$",
+    re.UNICODE,
+)
+# Where the text between two ticker groups divides: "," / ";" or a coordinating word.
+_TICKER_SPLIT_RE = re.compile(r"[,;]|(?<!\w)(?:và|còn|hoặc|trong\s+khi)(?!\w)", re.IGNORECASE | re.UNICODE)
+_TICKER_EXCHANGE_RE = re.compile(r"^\s*\((HOSE|HSX|HNX|UPCOM|UNKNOWN)\)", re.IGNORECASE)
+
+
+def collect_ticker_proposals(facts: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """Effective proposal rows (as given to the drafter) by ticker: action, ratios, exchange."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    props = facts.get("proposals") if isinstance(facts, Mapping) else None
+    for item in (props or {}).get("top_actionable") or []:
+        ticker = _nfc(item.get("ticker")).upper()
+        if ticker:
+            out.setdefault(ticker, []).append(dict(item))
+    return out
+
+
+def _ticker_segments(unit: str) -> Iterator[tuple[list[tuple[str, int, int]], str, int]]:
+    """(ticker mentions, context text, offset of the first mention in the context) per group.
+
+    Tickers listed together ("AAA, BBB và CCC") share one context. The text between two groups is
+    split at its last ",", ";", "và" or "còn": what precedes belongs to the earlier group, the rest to the later one.
+    The first group's context starts after the last "," or ";" before it; the last group's runs to
+    the next ";".
+    """
+    mentions = [
+        (m.group(1), m.start(), m.end())
+        for m in _TICKER_RE.finditer(unit)
+        if m.group(1) not in _NON_TICKER_TOKENS and not re.fullmatch(r"[A-Z]\d+", m.group(1))
+    ]
+    if not mentions:
+        return
+    groups: list[list[tuple[str, int, int]]] = [[mentions[0]]]
+    for prev, cur in zip(mentions, mentions[1:]):
+        if _TICKER_GROUP_GAP_RE.match(unit[prev[2]:cur[1]]):
+            groups[-1].append(cur)
+        else:
+            groups.append([cur])
+    cuts: list[int] = []
+    for g_prev, g_next in zip(groups, groups[1:]):
+        gap_lo, gap_hi = g_prev[-1][2], g_next[0][1]
+        seps = [m.end() for m in _TICKER_SPLIT_RE.finditer(unit, gap_lo, gap_hi)]
+        cuts.append(seps[-1] if seps else gap_hi)
+    first_lo = max(unit.rfind(",", 0, groups[0][0][1]), unit.rfind(";", 0, groups[0][0][1])) + 1
+    for idx, group in enumerate(groups):
+        lo = first_lo if idx == 0 else cuts[idx - 1]
+        if idx + 1 < len(groups):
+            hi = cuts[idx]
+        else:
+            semi = unit.find(";", group[-1][2])
+            hi = semi if semi >= 0 else len(unit)
+        yield group, unit[lo:hi], group[0][1] - lo
+
+
+def _ticker_proposal_violations(unit: str, ticker_proposals: Mapping[str, Sequence[Mapping[str, Any]]]) -> list[str]:
+    errors: list[str] = []
+    for group, ctx_text, anchor in _ticker_segments(unit):
+        actions = sorted(
+            (abs(m.start() - anchor), action)
+            for action, act_re in _TICKER_ACTION_RES
+            for m in act_re.finditer(ctx_text)
+        )
+        pcts: list[tuple[float, str, str | None]] = []
+        for pm in _PCT_RE.finditer(ctx_text):
+            num = _to_float_or_none(pm.group(1).replace(",", "."))
+            lab = _RATIO_LABEL_RE.search(ctx_text[max(0, pm.start() - 40):pm.start()])
+            role = None if lab is None else ("current" if lab.group(1) else "proposed")
+            pcts.append((num if num is not None else float("nan"), pm.group(1), role))
+        for ticker, t_start, t_end in group:
+            ex_m = _TICKER_EXCHANGE_RE.match(unit[t_end:])
+            stated_ex = _norm_exchange(ex_m.group(1)) if ex_m else None
+            if not actions and not pcts:
+                continue
+            rows = ticker_proposals.get(ticker) or []
+            if not rows:
+                errors.append(f"ticker {ticker}: không có đề xuất hiệu lực")
+                continue
+
+            def _row_errs(row: Mapping[str, Any]) -> list[str]:
+                errs: list[str] = []
+                if actions and actions[0][1] != str(row.get("action") or ""):
+                    errs.append(f"ticker {ticker}: hành động {actions[0][1]}")
+                if stated_ex and stated_ex != _norm_exchange(row.get("exchange")):
+                    errs.append(f"ticker {ticker}: sàn {stated_ex}")
+                cur = _to_float_or_none(row.get("current_ratio_pct"))
+                prop = _to_float_or_none(row.get("proposed_ratio_pct"))
+                for value, raw, role in pcts:
+                    allowed = {"current": [cur], "proposed": [prop]}.get(role or "", [cur, prop])
+                    if not any(a is not None and abs(value - a) < 1e-9 for a in allowed):
+                        errs.append(f"ticker {ticker}: {raw}%" + (f" ({role})" if role else ""))
+                return errs
+
+            per_row = [_row_errs(r) for r in rows]
+            if all(per_row):
+                errors.extend(min(per_row, key=len))
+    return errors
 
 
 def _pick_citation_ref(citations: Sequence[MemoCitation], *keywords: str) -> int | None:
@@ -3071,7 +3343,8 @@ def build_deterministic_memo(ctx: MemoContext) -> MemoGenerationResult:
     ]
     allowed_numbers = collect_memo_allowed_numbers(ctx)
     validation = validate_memo_output(
-        sections, allowed_numbers, ctx.citations, bound_values=collect_bound_measure_values(ctx.prompt_facts)
+        sections, allowed_numbers, ctx.citations, bound_values=collect_bound_measure_values(ctx.prompt_facts),
+        ticker_proposals=collect_ticker_proposals(ctx.prompt_facts),
     )
     rendered = render_memo_markdown(sections)
 
@@ -3344,7 +3617,8 @@ def generate_daily_memo(
             extra_errors.append("Forbidden customer account identifier detected in LLM output")
 
         val = validate_memo_output(
-            sections, allowed_numbers, ctx.citations, bound_values=collect_bound_measure_values(ctx.prompt_facts)
+            sections, allowed_numbers, ctx.citations, bound_values=collect_bound_measure_values(ctx.prompt_facts),
+            ticker_proposals=collect_ticker_proposals(ctx.prompt_facts),
         )
         # Structure/language errors go to the repair turn (a non-Vietnamese draft is repaired or replaced).
         extra_errors.extend(val.structure_errors)

@@ -34,6 +34,7 @@ from risk.desk.memo import (
     bound_measure_values_from_sections,
     build_memo_context,
     collect_bound_measure_values,
+    collect_ticker_proposals,
     collect_memo_allowed_numbers,
     generate_daily_memo,
     load_memo_config,
@@ -196,6 +197,7 @@ def score_memo_case(draft: MemoDraft, ctx: MemoContext, case: Mapping[str, Any])
         collect_memo_allowed_numbers(ctx),
         ctx.citations,
         bound_values=collect_bound_measure_values(ctx.prompt_facts),
+        ticker_proposals=collect_ticker_proposals(ctx.prompt_facts),
     )
     citation_errors = list(validation.citation_errors) + [
         f"Citation [{r}] does not match a retrieved passage" for r in mismatched
