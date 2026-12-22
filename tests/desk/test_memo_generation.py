@@ -2999,3 +2999,39 @@ def test_r6_prohibition_rule_can_be_switched_off_for_human_maker_edits() -> None
     human = validate_memo_output(*args, bound_values=collect_bound_measure_values(ctx.prompt_facts),
                                  prohibition_rule=False)
     assert not any("Uncited prohibition/obligation" in e for e in human.citation_errors)
+
+
+# -- follow-up triage 2026-12-23 ------------------------------------------------------------------------
+@pytest.mark.parametrize("payload", [
+    {"note": "ACC_998877 vượt ngưỡng"}, {"ACC_998877": 1}, "theo dõi ACC_998877", {"account_id_998877": 1},
+])
+def test_pii_guard_exception_never_names_the_offending_value(payload: Any) -> None:
+    from risk.desk.memo import _assert_no_account_pii
+
+    with pytest.raises(ValueError) as err:
+        _assert_no_account_pii(payload)
+    assert "998877" not in str(err.value)
+
+
+def test_a_repeated_account_row_is_never_counted_twice() -> None:
+    row = _mapping_call_row("ZQ77", exchange="HNX", shortfall_vnd=30_000)
+    with pytest.raises(ValueError, match="more than one row") as err:
+        _ctx_with(call_rows=[row, {**row, "shortfall_vnd": 40_000}], decisions=[])
+    assert "ZQ77" not in str(err.value)
+
+
+def test_only_canonical_citation_markers_resolve() -> None:
+    ctx, sections = _det_sections_and_ctx()
+    basis = next(s for s in sections if s["id"] == "regulatory_basis")
+    basis["body"] += "\n- Xem thêm [01]."
+    result = _validate(ctx, sections)
+    assert not result.passed and any("[01]" in e for e in result.citation_errors)
+
+
+def test_the_word_nguyen_is_not_a_currency_prefix() -> None:
+    from risk.desk.memo import _amount_unit
+
+    text = "Danh mục giữ nguyên 1 tài khoản"
+    assert _amount_unit(text, text.index("1") + 1, text.index("1")) is None
+    for foreign in ("yên 25", "US$25", "$25", "tổng USD 25"):
+        assert _amount_unit(foreign, len(foreign), foreign.index("25")) == "other"

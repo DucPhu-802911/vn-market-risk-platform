@@ -48,6 +48,11 @@ resolve_credentials, supabase_headers = _load_supabase_helpers()
 DEFAULT_PAGE_LIMIT = 100
 MAX_PAGE_LIMIT = 200
 DEFAULT_TIMEOUT_SECONDS = 15.0
+# Publishing a full session takes about 19 s on the live project. The server allows 120 s
+# (20261224_desk_publish_timeout.sql); wait longer than that so a slow publish is never reported as
+# failed while it still commits.
+PUBLISH_TIMEOUT_SECONDS = 130.0
+_RPC_TIMEOUTS = {"desk_publish_run": PUBLISH_TIMEOUT_SECONDS}
 
 # Keyset sort spec: table -> (workspace_column, ((order_col, direction), ...))
 _TABLE_SPECS: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
@@ -256,7 +261,8 @@ class DeskRepository:
             raise TypeError("RPC params must be a mapping")
         payload = _serialize_json_value(params)
         url = f"{self._url}/rest/v1/rpc/{name}"
-        resp = self._session.post(url, headers=self._headers(), json=payload, timeout=self._timeout)
+        timeout = max(self._timeout, _RPC_TIMEOUTS.get(name, 0.0))
+        resp = self._session.post(url, headers=self._headers(), json=payload, timeout=timeout)
         self._raise_for_status(resp, f"rpc/{name}")
         if not getattr(resp, "text", ""):
             return None

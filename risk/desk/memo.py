@@ -616,7 +616,8 @@ def _walk_assert_no_pii(
             key_str = str(k).strip()
             key_lower = key_str.lower()
             if key_lower in _FORBIDDEN_PII_KEYS or _ACCOUNT_KEY_RE.search(key_str) or _ACC_TOKEN_RE.search(key_str):
-                raise ValueError(f"Forbidden account PII key detected in memo payload: {k!r}")
+                # Never name the value: exception text can reach logs and API/EOD diagnostics.
+                raise ValueError("Forbidden account PII key detected in memo payload")
             if _norm_id(key_str) in _id_matcher(forbidden_ids).all or _contains_account_pii(
                 key_str, forbidden_ids=forbidden_ids
             ):
@@ -628,9 +629,8 @@ def _walk_assert_no_pii(
     elif isinstance(obj, str):
         if _ACCOUNT_KEY_RE.search(obj):
             raise ValueError("Forbidden 'account_id' token detected in memo prompt payload")
-        m_acc = _ACC_TOKEN_RE.search(obj)
-        if m_acc:
-            raise ValueError(f"Forbidden account identifier token detected in memo prompt payload: {m_acc.group(0)!r}")
+        if _ACC_TOKEN_RE.search(obj):
+            raise ValueError("Forbidden account identifier token detected in memo prompt payload")
         if parent_key not in _STRUCTURED_NON_FREETEXT_KEYS:
             if _contains_account_pii(obj, forbidden_ids=forbidden_ids):
                 raise ValueError("Forbidden customer account identifier leaked into memo prompt payload")
@@ -653,9 +653,8 @@ def _assert_no_account_pii(
     if isinstance(payload, str):
         if _ACCOUNT_KEY_RE.search(payload):
             raise ValueError("Forbidden 'account_id' token detected in memo prompt payload")
-        m_acc = _ACC_TOKEN_RE.search(payload)
-        if m_acc:
-            raise ValueError(f"Forbidden account identifier token detected in memo prompt payload: {m_acc.group(0)!r}")
+        if _ACC_TOKEN_RE.search(payload):
+            raise ValueError("Forbidden account identifier token detected in memo prompt payload")
         if _contains_account_pii(payload, forbidden_ids=ids_tuple):
             raise ValueError("Forbidden customer account identifier leaked into memo prompt payload")
         return
@@ -1081,6 +1080,9 @@ def _aggregate_call_rows(
         if d.get("account_id") is not None:
             raw_id = _norm_id(d["account_id"])
             if raw_id:
+                if raw_id in raw_account_ids:
+                    # One effective row per account: summing two would double its shortfall and counts.
+                    raise ValueError("call rows contain more than one row for the same account")
                 raw_account_ids.add(raw_id)
         total_accounts += 1
 
@@ -2180,7 +2182,8 @@ _UNIT_TY_RE = re.compile(rf"^\s*(?:tỷ|tỉ)(?!\w)(\s*{_FOREIGN_CCY})?", re.IGN
 _UNIT_DONG_RE = re.compile(r"^\s*(?:đồng|vnđ|vnd|đ)(?!\w)", re.IGNORECASE | re.UNICODE)
 _UNIT_OTHER_RE = re.compile(rf"^\s*(?:triệu|tr(?!\w)|nghìn|ngàn|ngan|k(?!\w)|{_FOREIGN_CCY})",
                             re.IGNORECASE | re.UNICODE)
-_CCY_PREFIX_RE = re.compile(rf"{_FOREIGN_CCY.replace('(?!\\w)', '')}\s*$", re.IGNORECASE | re.UNICODE)
+# Whole words only ("nguyên 1" does not end in the currency "yên"); symbols may follow a letter.
+_CCY_PREFIX_RE = re.compile(rf"(?:(?<!\w)|(?=[$€£])){_FOREIGN_CCY.replace('(?!\\w)', '')}\s*$", re.IGNORECASE | re.UNICODE)
 _AMOUNT_MEASURES = frozenset({"shortfall_bn_vnd"})
 
 
@@ -2334,9 +2337,10 @@ _SCOPE_QUALIFIER_RE = re.compile(
     re.IGNORECASE | re.UNICODE,
 )
 # Everyday phrases whose words double as quantity words ("nhà đầu tư", "tỷ lệ") are masked before
-# the measure + quantity check.
+# the measure + quantity check, and so are "đồng ý" (not the currency) and "liên hệ riêng" (a private
+# contact, not a narrower scope of the figures).
 _NON_QUANTITY_PHRASE_RE = re.compile(
-    r"(?<!\w)(?:nhà\s+đầu\s+tư|đầu\s+tư|tỷ\s+lệ|tỉ\s+lệ|năm\s+nay|hằng\s+năm|thứ\s+(?:hai|ba|tư|năm|sáu|bảy))(?!\w)",
+    r"(?<!\w)(?:đồng\s+(?:ý|tình|thời)|(?:liên\s+hệ|trao\s+đổi|làm\s+việc)\s+riêng|nhà\s+đầu\s+tư|đầu\s+tư|tỷ\s+lệ|tỉ\s+lệ|năm\s+nay|hằng\s+năm|thứ\s+(?:hai|ba|tư|năm|sáu|bảy))(?!\w)",
     re.IGNORECASE | re.UNICODE,
 )
 _MEASURE_QUANTITY_RE = re.compile(
@@ -2407,7 +2411,7 @@ def _note_is_figure_free(key: str) -> bool:
         or _ANY_BOUND_KW_RE.search(body)
         or _WORD_FIGURE_RE.search(masked)
         or _MEASURE_QUANTITY_RE.search(masked)
-        or _SCOPE_QUALIFIER_RE.search(body)
+        or _SCOPE_QUALIFIER_RE.search(masked)
         or _NOTE_FORBIDDEN_RE.search(masked)
         or _NORMATIVE_CLAIM_RE.search(body)
         or any(claim_re.search(body) for _, claim_re, _ in _CLAIM_SUPPORT_TOPICS)
@@ -2577,9 +2581,10 @@ def validate_memo_output(
         sec_valid_refs: list[int] = []
         for match in _CITATION_REF_RE.finditer(sec.body):
             ref_num = int(match.group(1))
-            if ref_num not in valid_refs:
+            # Canonical markers only, as in the account-ID scan: "[01]" is not a reference to source 1.
+            if ref_num not in valid_refs or match.group(1) != str(ref_num):
                 citation_errors.append(
-                    f"Invalid citation reference [{ref_num}] in section '{sec.id}'"
+                    f"Invalid citation reference [{match.group(1)}] in section '{sec.id}'"
                 )
             else:
                 sec_valid_refs.append(ref_num)
@@ -2614,7 +2619,7 @@ def validate_memo_output(
                     if err not in seen_rejected:
                         seen_rejected.add(err)
                         rejected_numbers.append(err)
-            unit_refs = [int(m.group(1)) for m in _CITATION_REF_RE.finditer(unit)]
+            unit_refs = [int(m.group(1)) for m in _CITATION_REF_RE.finditer(unit) if m.group(1) == str(int(m.group(1)))]
             valid_unit_refs = [r for r in unit_refs if r in valid_refs]
             if (_REGULATORY_CLAIM_RE.search(unit) or _NORMATIVE_CLAIM_RE.search(unit)) and not valid_unit_refs:
                 citation_errors.append(

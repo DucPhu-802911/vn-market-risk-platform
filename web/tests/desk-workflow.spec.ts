@@ -50,6 +50,7 @@ interface MockServerState {
   auditEvents: Array<Record<string, unknown>>;
   callRecomputingRemaining: number;
   forceNextDecision409: boolean;
+  failSupersededMemoReads: boolean;
   forceNextDecision503: boolean;
   forceNextMutationRetired409: boolean;
   forceOffline503: boolean;
@@ -226,6 +227,7 @@ function createInitialState(): MockServerState {
     ],
     callRecomputingRemaining: 0,
     forceNextDecision409: false,
+    failSupersededMemoReads: false,
     forceNextDecision503: false,
     forceNextMutationRetired409: false,
     forceOffline503: false,
@@ -1157,6 +1159,10 @@ async function installDeskMocks(page: Page, state: MockServerState) {
       if (!memo) return void (await memoJson(404, { detail: 'Memo not found.' }));
       const action = memoMatch[3];
       if (!action && method === 'GET') {
+        // Set by a test: reading a replaced draft fails, so its unsaved text must not depend on that read.
+        if (state.failSupersededMemoReads && memo.status === 'superseded') {
+          return void (await memoJson(503, { detail: 'Desk service unavailable' }));
+        }
         await memoJson(200, { memo, revisions: state.memoRevisions.filter((r) => r.memo_id === memo.id) });
         return;
       }
@@ -1419,11 +1425,28 @@ test('desk_refresh_and_layout', async ({ page }) => {
   expect(savedDeskLayout).not.toBe(savedRiskLayout);
   expect(savedRiskLayout).toBe(riskLayoutBefore);
 
+  // Position relative to another panel, once the drop animation has settled.
+  const panelOffset = async () => {
+    const box = await page.locator('[data-panel-id="audit"]').boundingBox();
+    const grid = await page.locator('[data-panel-id="proposals"]').boundingBox();
+    return box && grid ? [Math.round(box.x - grid.x), Math.round(box.y - grid.y)] : null;
+  };
+  let offsetBeforeReload = await panelOffset();
+  await expect
+    .poll(async () => {
+      const previous = offsetBeforeReload;
+      offsetBeforeReload = await panelOffset();
+      return JSON.stringify(previous) === JSON.stringify(offsetBeforeReload);
+    }, { intervals: [300] })
+    .toBe(true);
+
   await page.reload();
   await expect(page.locator('.topbar')).toBeVisible();
   await page.locator('.sidebar button[title="Risk Desk [DESK]"]').click();
   const persistedAfterReload = await page.evaluate(() => localStorage.getItem('vn_desk_layout_v2'));
   expect(persistedAfterReload).toBe(savedDeskLayout);
+  // The saved layout is applied, not only kept in storage: the dragged panel is back where it was left.
+  await expect.poll(panelOffset).toEqual(offsetBeforeReload);
 
   // Maximize panel -> single mounted dialog, Escape restores
   await page.locator('[data-panel-id="proposals"] button[aria-label^="Maximize"]').click();
@@ -1938,7 +1961,9 @@ test('mlst_displays_phase2_metrics_and_top_scores', async ({ page }) => {
   await installDeskMocks(page, state);
   const bundle = JSON.parse(readFileSync(resolve(process.cwd(), 'public/data/dashboard_bundle.json'), 'utf-8'));
   const mg = bundle.marginability;
-  test.skip(!mg, 'dashboard bundle has no marginability block');
+  // A bundle may validly withhold the evaluation or the scores; those states have their own tests below.
+  test.skip(!mg?.eval_summary?.models?.length || mg.scores_top.length < 5, 'bundle has no published evaluation and scores');
+  test.skip(mg.eval_summary.score_semantics === 'uncalibrated_score', 'uncalibrated scores are not shown as percentages');
   const headline = mg.eval_summary.models.find((m: { model: string }) => m.model === 'selected_procedure');
 
   await page.goto('/');
@@ -2147,6 +2172,17 @@ test('memo_conflict_resolution_rechecks_sections_edited_while_the_warning_is_ope
   await expect(memoPanel.getByTestId('memo-conflict-banner')).toContainText(/New conflict in early_warning_calls/);
   await expect(sec3).toHaveValue('- 1 tài khoản gọi ký quỹ (bản của tôi).');
   expect(seed.sections.find((x: Record<string, any>) => x.id === 'early_warning_calls').body).toBe('- 1 tài khoản gọi ký quỹ (bản của người khác).');
+
+  // Taking the server text for both, then saving a change elsewhere, keeps both of the other person's sections.
+  await memoPanel.getByRole('button', { name: /Dùng bản mới cho phần xung đột/ }).click();
+  await expect(sec3).toHaveValue('- 1 tài khoản gọi ký quỹ (bản của người khác).');
+  await memoPanel.getByLabel(/Edit 1\. Bối cảnh/).fill('- Mục 1 do tôi sửa.');
+  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await expect(memoPanel.getByTestId('memo-section-market_overview')).toContainText('Mục 1 do tôi sửa');
+  const saved = Object.fromEntries(seed.sections.map((x: Record<string, any>) => [x.id, x.body]));
+  expect(saved.market_overview).toBe('- Mục 1 do tôi sửa.');
+  expect(saved.early_warning_calls).toBe('- 1 tài khoản gọi ký quỹ (bản của người khác).');
+  expect(saved.disclosures_and_watch).toBe('- Bản của người khác cho mục 4.');
 });
 
 test('memo_edit_of_a_replaced_draft_keeps_the_text_and_starts_a_fresh_session_for_the_new_draft', async ({ page }) => {
@@ -2162,7 +2198,8 @@ test('memo_edit_of_a_replaced_draft_keeps_the_text_and_starts_a_fresh_session_fo
   await memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/).fill('- Ghi chú chưa lưu của tôi.');
   await memoPanel.getByPlaceholder(/Ghi chú chỉnh sửa/).fill('ghi chú cho bản cũ');
 
-  // Someone else re-drafts meanwhile: my draft is superseded by a new one.
+  // Someone else re-drafts meanwhile: my draft is superseded by a new one and can no longer be read.
+  state.failSupersededMemoReads = true;
   const old = state.memos[0];
   old.status = 'superseded';
   const fresh = seedMemo(old.workspace_id, 'dddddddd-dddd-4ddd-8ddd-0000000000f2');
