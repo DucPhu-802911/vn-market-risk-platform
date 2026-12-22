@@ -1124,8 +1124,15 @@ async function installDeskMocks(page: Page, state: MockServerState) {
         edit_note: note, created_at: '2026-12-11T10:00:00Z',
       });
     if (subPath === '/memos' && method === 'GET') {
-      const items = state.memos.filter((m) => m.workspace_id === wsId).slice().reverse();
-      await memoJson(200, { items, next_cursor: null, limit: 50, workspace_id: wsId });
+      // Newest first, paged by an offset cursor like the batches route.
+      const all = state.memos.filter((m) => m.workspace_id === wsId).slice().reverse();
+      const cursor = url.searchParams.get('cursor');
+      const limitParam = Number.parseInt(url.searchParams.get('limit') ?? '100', 10);
+      const limit = Number.isFinite(limitParam) && limitParam > 0 ? limitParam : 100;
+      const offset = cursor && /^\d+$/.test(cursor) ? Number.parseInt(cursor, 10) : 0;
+      const items = all.slice(offset, offset + limit);
+      const nextCursor = offset + limit < all.length ? String(offset + limit) : null;
+      await memoJson(200, { items, next_cursor: nextCursor, limit, workspace_id: wsId });
       return;
     }
     if (subPath === '/memos/draft' && method === 'POST') {
@@ -2388,3 +2395,102 @@ test('memo_switching_back_to_a_memo_submitted_meanwhile_keeps_the_unsaved_text',
   await expect(memoPanel.getByTestId('memo-status')).toHaveText('submitted');
   await expect(memoPanel.getByTestId('memo-orphan-market_overview')).toHaveValue('- Sửa dở trên A.');
 });
+
+test('memo_reject_reason_is_per_memo_and_draft_waits_for_a_loaded_selection', async ({ page }) => {
+  const state = createInitialState();
+  const OTHER_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddd98';
+  state.memos[0].status = 'submitted';
+  state.memos[0].maker_id = MAKER_ID;
+  state.memos.unshift(seedMemo(WS_GEN2_ID, OTHER_ID, { as_of: '2026-12-10', status: 'submitted', maker_id: MAKER_ID }));
+  await installDeskMocks(page, state);
+  await page.goto('/');
+  await page.locator('.sidebar button[title="Risk Memo [MEMO]"]').click();
+  await page.getByRole('button', { name: /Sign In as Checker/i }).click();
+  const memoPanel = page.locator('[data-panel-id="memo"]');
+  await expect(memoPanel.getByRole('button', { name: /Phê duyệt/ })).toBeVisible();
+  await expect(memoPanel.getByRole('button', { name: /Tạo \/ Làm mới nháp/ })).toBeEnabled();
+
+  // A reason typed for one memo never pre-fills (or enables reject on) another memo.
+  await memoPanel.getByPlaceholder(/Lý do từ chối/).fill('Thiếu đối chiếu số liệu phiên 11/12.');
+  await expect(memoPanel.getByRole('button', { name: /^Từ chối$/ })).toBeEnabled();
+  await memoPanel.getByLabel('Memo session').selectOption(OTHER_ID);
+  await expect(memoPanel.getByRole('button', { name: /Phê duyệt/ })).toBeVisible();
+  await expect(memoPanel.getByPlaceholder(/Lý do từ chối/)).toHaveValue('');
+  await expect(memoPanel.getByRole('button', { name: /^Từ chối$/ })).toBeDisabled();
+  await memoPanel.getByLabel('Memo session').selectOption(MEMO_SEED_ID);
+  await expect(memoPanel.getByPlaceholder(/Lý do từ chối/)).toHaveValue('Thiếu đối chiếu số liệu phiên 11/12.');
+
+  // A selection whose detail failed to load blocks drafting (the API would pick another session).
+  state.memos = state.memos.filter((m) => m.id !== OTHER_ID);
+  await memoPanel.getByLabel('Memo session').selectOption(OTHER_ID);
+  await expect(memoPanel).toContainText(/404/);
+  await expect(memoPanel.getByRole('button', { name: /Tạo \/ Làm mới nháp/ })).toBeDisabled();
+  const draftsBefore = state.memos.length;
+  await memoPanel.getByRole('button', { name: /Refresh/ }).click();
+  await expect(memoPanel.getByRole('button', { name: /Tạo \/ Làm mới nháp/ })).toBeEnabled();
+  expect(state.memos.length).toBe(draftsBefore);
+});
+
+test('memo_list_follows_next_cursor_and_loads_older_sessions', async ({ page }) => {
+  const state = createInitialState();
+  // Oldest first in state (the mock lists newest first): 55 approved sessions, then 60 superseded
+  // drafts that fill the first page and must not hide the live memos behind them.
+  const day = (i: number) => new Date(Date.UTC(2026, 0, 1) + i * 86_400_000).toISOString().slice(0, 10);
+  const id = (i: number) => `eeeeeeee-eeee-4eee-8eee-${String(i).padStart(12, '0')}`;
+  state.memos = [];
+  for (let i = 0; i < 55; i += 1) state.memos.push(seedMemo(WS_GEN2_ID, id(i), { as_of: day(i), status: 'approved' }));
+  for (let i = 55; i < 115; i += 1) state.memos.push(seedMemo(WS_GEN2_ID, id(i), { as_of: day(i), status: 'superseded' }));
+  await installDeskMocks(page, state);
+  await page.goto('/');
+  await page.locator('.sidebar button[title="Risk Memo [MEMO]"]').click();
+  const memoPanel = page.locator('[data-panel-id="memo"]');
+  const select = memoPanel.getByLabel('Memo session');
+  // The newest live memo is selected although the first page held only superseded drafts.
+  await expect(memoPanel.getByTestId('memo-status')).toHaveText('approved');
+  await expect(select).toHaveValue(id(54));
+  const firstCount = await select.locator('option').count();
+  expect(firstCount).toBeLessThan(55);
+  await memoPanel.getByRole('button', { name: /Older sessions/ }).click();
+  await expect(select.locator('option')).toHaveCount(55);
+  await expect(memoPanel.getByRole('button', { name: /Older sessions/ })).toHaveCount(0);
+  await expect(select.locator(`option[value="${id(0)}"]`)).toHaveCount(1);
+});
+
+test('memo_save_in_flight_at_sign_out_never_reaches_the_next_person', async ({ page }) => {
+  const state = createInitialState();
+  await installDeskMocks(page, state);
+  let release: () => void = () => {};
+  const held = new Promise<void>((r) => { release = r; });
+  let started = false;
+  await page.route('**/api/desk/workspaces/*/memos/*/edit', async (route) => {
+    started = true;
+    await held;
+    await route.fallback();
+  });
+  await page.goto('/');
+  await page.locator('.sidebar button[title="Risk Memo [MEMO]"]').click();
+  const memoPanel = page.locator('[data-panel-id="memo"]');
+  await page.getByRole('button', { name: /Sign In as Maker/i }).click();
+  await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
+  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  const editor = memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/);
+  await editor.fill('- Nội dung chưa lưu của maker.');
+  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  // Inputs are locked while the save is in flight.
+  await expect(editor).toBeDisabled();
+  await expect.poll(() => started).toBe(true);
+
+  await page.getByRole('button', { name: /Sign Out/i }).click();
+  await expect(page.locator('[data-testid="desk-role-badge"]')).toContainText(/VISITOR/i);
+  await expect(memoPanel.getByLabel(/Edit 4\./)).toHaveCount(0);
+  release();
+  await expect.poll(() => state.memos[0].source_kind).toBe('maker_edit');
+  // The visitor sees the saved memo read-only and no leftover banner or edit state from the maker.
+  await expect(memoPanel.getByTestId('memo-guard-badge')).toContainText(/Maker edit/);
+  await expect(memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ })).toHaveCount(0);
+  await expect(memoPanel.getByRole('alert')).toHaveCount(0);
+  await page.getByRole('button', { name: /Sign In as Maker/i }).click();
+  await expect(memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ })).toBeEnabled();
+  await expect(memoPanel.getByTestId('memo-orphan-draft')).toHaveCount(0);
+});
+

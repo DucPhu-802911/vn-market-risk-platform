@@ -103,7 +103,17 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
   const setEditNote = (value: string) => {
     if (memo) setEditNotes((prev) => ({ ...prev, [memo.id]: value }));
   };
-  const [rejectReason, setRejectReason] = useState<string>('');
+  // Reject reasons belong to one memo too: a reason typed for memo A never pre-fills memo B.
+  const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
+  const rejectReason = memo ? rejectReasons[memo.id] ?? '' : '';
+  const setRejectReason = (value: string) => {
+    if (memo) setRejectReasons((prev) => ({ ...prev, [memo.id]: value }));
+  };
+  // Whether the latest list load succeeded (an empty list is then a confirmed "no memo yet").
+  const [listOk, setListOk] = useState<boolean>(false);
+  // Cursor of the next page of older memos beyond what loadList followed; null when all are loaded.
+  const [olderCursor, setOlderCursor] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState<boolean>(false);
   const [notice, setNotice] = useState<string | null>(null);
   // The revision the maker started editing from: a save on a newer revision must not overwrite
   // sections someone else changed meanwhile.
@@ -178,6 +188,8 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
   const idemKeys = useRef<Map<string, string>>(new Map());
   const workspaceGenRef = useRef<string>(workspaceId);
   const requestGenRef = useRef<number>(0);
+  // Bumped when the signed-in person changes: responses to the previous person's requests are dropped.
+  const actorGenRef = useRef<number>(0);
 
   const role = session?.role ?? 'visitor';
   const accessToken = session?.accessToken ?? null;
@@ -195,14 +207,15 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
     async (memoId: string) => {
       const reqWs = workspaceId;
       const gen = ++requestGenRef.current;
+      const actorGen = actorGenRef.current;
       try {
         const detail = await fetchMemoDetail(reqWs, memoId, accessToken);
-        if (gen !== requestGenRef.current || reqWs !== workspaceGenRef.current) return;
+        if (gen !== requestGenRef.current || reqWs !== workspaceGenRef.current || actorGen !== actorGenRef.current) return;
         setMemo(detail.memo);
         setRevisions(detail.revisions);
         endStaleSessionsRef.current([detail.memo], false, detail.revisions);
       } catch (err) {
-        if (gen !== requestGenRef.current || reqWs !== workspaceGenRef.current) return;
+        if (gen !== requestGenRef.current || reqWs !== workspaceGenRef.current || actorGen !== actorGenRef.current) return;
         // Never leave another session's memo on screen (and actionable) after a failed load.
         if (err instanceof DeskApiError && !err.isNetworkError) {
           setMemo(null);
@@ -223,6 +236,8 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
     async (preferId?: string | null) => {
       if (!workspaceId) return;
       const reqWs = workspaceId;
+      const actorGen = actorGenRef.current;
+      const stale = () => reqWs !== workspaceGenRef.current || actorGen !== actorGenRef.current;
       setLoading(true);
       try {
         // Superseded drafts are filtered client-side: follow the cursor so they cannot hide live memos.
@@ -230,12 +245,14 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         let cursor: string | null = null;
         for (let i = 0; i < 10; i += 1) {
           const page = await fetchMemos(reqWs, { limit: 50, cursor }, accessToken);
-          if (reqWs !== workspaceGenRef.current) return;
+          if (stale()) return;
           live.push(...page.items.filter((m) => m.status !== 'superseded'));
           cursor = page.next_cursor ?? null;
           if (!cursor || live.length >= 30) break;
         }
         setMemos(live);
+        setOlderCursor(cursor);
+        setListOk(true);
         setIsStaleOffline(false);
         setErrorBanner(null);
         // Every memo with an unsaved edit session (the open one or one left for another memo) whose
@@ -250,7 +267,8 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
           setRevisions([]);
         }
       } catch (err) {
-        if (reqWs !== workspaceGenRef.current) return;
+        if (stale()) return;
+        setListOk(false);
         setErrorBanner(
           err instanceof DeskApiError && !err.isNetworkError
             ? `Unable to load memos (${err.status}): ${err.message}`
@@ -258,11 +276,38 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         );
         setIsStaleOffline(true);
       } finally {
-        if (reqWs === workspaceGenRef.current) setLoading(false);
+        if (!stale()) setLoading(false);
       }
     },
     [workspaceId, accessToken, loadDetail]
   );
+
+  const loadListRef = useRef(loadList);
+  loadListRef.current = loadList;
+
+  /** Append the next page of older memos (sessions beyond those loadList followed). */
+  const loadOlder = async () => {
+    if (!olderCursor || !workspaceId) return;
+    const reqWs = workspaceId;
+    const actorGen = actorGenRef.current;
+    setLoadingOlder(true);
+    try {
+      const page = await fetchMemos(reqWs, { limit: 50, cursor: olderCursor }, accessToken);
+      if (reqWs !== workspaceGenRef.current || actorGen !== actorGenRef.current) return;
+      const older = page.items.filter((m) => m.status !== 'superseded');
+      setMemos((prev) => [...prev, ...older.filter((m) => !prev.some((p) => p.id === m.id))]);
+      setOlderCursor(page.next_cursor ?? null);
+    } catch (err) {
+      if (reqWs !== workspaceGenRef.current || actorGen !== actorGenRef.current) return;
+      setErrorBanner(
+        err instanceof DeskApiError && !err.isNetworkError
+          ? `Unable to load older memos (${err.status}): ${err.message}`
+          : 'Desk API offline — older memos could not be loaded.'
+      );
+    } finally {
+      if (reqWs === workspaceGenRef.current && actorGen === actorGenRef.current) setLoadingOlder(false);
+    }
+  };
 
   // Workspace rotation: drop every selection, buffer and pending key from the old generation.
   useEffect(() => {
@@ -280,7 +325,9 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
       setOrphans([]);
       setConflictSections([]);
       setEditNotes({});
-      setRejectReason('');
+      setRejectReasons({});
+      setListOk(false);
+      setOlderCursor(null);
       setActiveRef(null);
       setConflictBanner(null);
       setErrorBanner(null);
@@ -294,6 +341,9 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
   useEffect(() => {
     if (prevActorKey.current === actorKey) return;
     prevActorKey.current = actorKey;
+    // Pending responses of the previous person's requests (list, detail, writes) are ignored from now on.
+    actorGenRef.current += 1;
+    requestGenRef.current += 1;
     idemKeys.current.clear();
     setEditingId(null);
     setEditBuffer({});
@@ -301,7 +351,10 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
     setOrphans([]);
     setConflictSections([]);
     setEditNotes({});
-    setRejectReason('');
+    setRejectReasons({});
+    setConflictBanner(null);
+    setNotice(null);
+    setBusy(null);
   }, [actorKey]);
 
   useEffect(() => {
@@ -339,17 +392,26 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
   };
 
   const run = async (label: string, fn: () => Promise<string | null>) => {
+    const actorGen = actorGenRef.current;
+    const reqWs = workspaceId;
+    const current = () => actorGen === actorGenRef.current && reqWs === workspaceGenRef.current;
     setBusy(label);
     setErrorBanner(null);
     setConflictBanner(null);
     try {
       const memoId = await fn();
       onDataChanged?.();
+      // The person signed out (or the workspace rotated) while the write was in flight: nothing of the
+      // old session is applied; the current session just reloads with its own credentials.
+      if (!current()) {
+        if (reqWs === workspaceGenRef.current) void loadListRef.current(null);
+        return;
+      }
       await loadList(memoId ?? selectedId);
     } catch (err) {
-      handleError(err, label);
+      if (current()) handleError(err, label);
     } finally {
-      setBusy(null);
+      if (current()) setBusy(null);
     }
   };
 
@@ -357,6 +419,9 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
   const detailReady = memo !== null && memo.id === selectedId;
   const writable = Boolean(accessToken) && !isStaleOffline;
   const canDraft = writable && (role === 'maker' || role === 'checker');
+  // The draft request has no session in its body (the API picks the latest): only allow it once the
+  // selection is known — its detail is loaded, or the list loaded successfully and is empty.
+  const draftReady = !loading && (detailReady || (listOk && memos.length === 0 && selectedId === null));
   const isMaker = role === 'maker' && writable && detailReady;
   const isChecker = role === 'checker' && writable && detailReady;
   const editable = memo !== null && (memo.status === 'draft' || memo.status === 'rejected');
@@ -480,6 +545,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         body: changedByMe.includes(s.id) ? editBuffer[`${memo.id}:${s.id}`] ?? s.body : s.body,
       }));
       const fp = `edit:${memo.id}:${memo.revision}:${JSON.stringify(sections)}:${editNote}`;
+      const actorGen = actorGenRef.current;
       await editMemo(
         workspaceId,
         memo.id,
@@ -487,6 +553,8 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         accessToken as string,
         idemFor(fp)
       );
+      // Signed out meanwhile: the session state was already reset; never touch the next person's edit.
+      if (actorGen !== actorGenRef.current) return memo.id;
       idemKeys.current.delete(fp);
       setEditingId(null);
       setEditNotes((prev) => {
@@ -531,7 +599,11 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         idemFor(fp)
       );
       idemKeys.current.delete(fp);
-      setRejectReason('');
+      setRejectReasons((prev) => {
+        const next = { ...prev };
+        delete next[memo.id];
+        return next;
+      });
       return memo.id;
     });
 
@@ -557,7 +629,6 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
               setRevisions([]);
               setEditingId(null);
               setConflictSections([]);
-              setRejectReason('');
               setActiveRef(null);
               setNotice(null);
               void loadDetail(e.target.value);
@@ -591,8 +662,24 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         </div>
         <div className="desk-toolbar-right">
           {canDraft && (
-            <button type="button" className="btn btn-xs" disabled={busy !== null} onClick={() => void onDraft()}>
+            <button
+              type="button"
+              className="btn btn-xs"
+              disabled={busy !== null || !draftReady}
+              title={draftReady ? undefined : 'Waiting for the selected memo to load'}
+              onClick={() => void onDraft()}
+            >
               <FilePlus2 size={11} /> Tạo / Làm mới nháp
+            </button>
+          )}
+          {olderCursor && (
+            <button
+              type="button"
+              className="btn btn-xs"
+              disabled={loading || loadingOlder}
+              onClick={() => void loadOlder()}
+            >
+              Older sessions
             </button>
           )}
           <button type="button" className="btn btn-xs" disabled={loading} onClick={() => void loadList(selectedId)}>
@@ -661,7 +748,14 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
           )}
           {memo.sections.map((s) => (
             <section key={s.id} className="memo-section" data-testid={`memo-section-${s.id}`}>
-              <h4>{s.title}</h4>
+              <h4>
+                {s.title}
+                {editing && conflictSections.includes(s.id) && (
+                  <span className="desk-status-pill status-submitted memo-conflict-pill" data-testid={`memo-conflict-${s.id}`}>
+                    conflict
+                  </span>
+                )}
+              </h4>
               {editing && role === 'maker' && editable && detailReady ? (
                 <textarea
                   className={`memo-editor${conflictSections.includes(s.id) ? ' memo-editor-conflict' : ''}`}
