@@ -87,6 +87,11 @@ DEFAULT_MEMO_CONFIG: dict[str, Any] = {
     "llm_max_output_tokens": 1800,
     "llm_timeout_seconds": 15.0,
     "llm_total_budget_seconds": 35.0,
+    # Query embeddings for retrieval: per-request timeout, retries, and one budget for all queries;
+    # past the budget the remaining queries use BM25 (mode_used says so).
+    "embed_timeout_seconds": 10.0,
+    "embed_max_retries": 1,
+    "embed_total_budget_seconds": 20.0,
     # The Gemini drafting path is experimental: free-text validation cannot yet prove every
     # paraphrase (see agent-fleet briefs/vn-p4-t3-followup.md). The deterministic template is the default.
     "llm_enabled": False,
@@ -1563,7 +1568,10 @@ def _build_regulation_queries(
         or (official_summary.get("official_ineligible_count") or 0) > 0
         or (calls_summary.get("warning_count") or 0) > 0
     ):
-        queries.append("giao dịch ký quỹ tỷ lệ ký quỹ công ty chứng khoán 120/2020/TT-BTC 121/2020/TT-BTC")
+        queries.append("giao dịch ký quỹ tỷ lệ ký quỹ công ty chứng khoán 120/2020/TT-BTC")
+        # Separate query for the margin-lending rules of securities companies (TT121): folded into the
+        # query above, its passages never ranked in the top hits (BM25 favoured QĐ87/TT120).
+        queries.append("cho vay giao dịch ký quỹ của công ty chứng khoán 121/2020/TT-BTC")
     return queries
 
 
@@ -1664,9 +1672,30 @@ def _retrieve_citations(
                 q_cids.append(cid)
         per_query_cids.append(q_cids)
 
-    # Round-robin interleave across queries so every active trigger reserves a slot before truncation.
+    # Pass 1 (document diversity): round-robin over the queries, each taking its best-ranked passage
+    # from a document not cited yet, so six slots are not spent on two or three documents while
+    # another retrieved regulation (e.g. TT121 on margin lending) is never cited.
+    # Pass 2: round-robin interleave across queries, so every active trigger keeps a slot.
     selected_ids: list[str] = []
     selected_set: set[str] = set()
+    selected_docs: set[str] = set()
+
+    def _doc_of(cid: str) -> str:
+        return str(best_hit_by_cid[cid].chunk.get("doc_id") or "")
+
+    progress = True
+    while progress and len(selected_ids) < max_passages:
+        progress = False
+        for q_cids in per_query_cids:
+            if len(selected_ids) >= max_passages:
+                break
+            cid = next((c for c in q_cids if c not in selected_set and _doc_of(c) not in selected_docs), None)
+            if cid is not None:
+                selected_set.add(cid)
+                selected_ids.append(cid)
+                selected_docs.add(_doc_of(cid))
+                progress = True
+
     max_depth = max((len(cids) for cids in per_query_cids), default=0)
     for depth in range(max_depth):
         for q_cids in per_query_cids:
@@ -1757,19 +1786,49 @@ def _scrub_citation_pii(citations: Sequence[MemoCitation], known_ids: Sequence[s
     return [c.model_copy(update={"ref": i}) for i, c in enumerate(kept, start=1)]
 
 
-def _default_memo_retriever(rag_mode: str) -> HybridRetriever:
+class _BudgetedQueryEmbedder:
+    """Query embedder with bounded retries and one time budget shared by all memo retrieval queries.
+
+    The library default (6 retries, back-off up to 60 s) could hold each query for minutes on sustained
+    quota errors. Here every query shares one deadline; once it has passed, the call fails at once and
+    the retriever answers that query (and the remaining ones) with BM25, as ``mode_used`` reports.
+    """
+
+    def __init__(self, embedder: Any, budget_s: float) -> None:
+        self._embedder = embedder
+        self._budget_s = max(0.0, float(budget_s))
+        self._deadline: float | None = None
+
+    def __call__(self, text: str):
+        from rag.embeddings import EmbeddingError
+
+        now = time.monotonic()
+        if self._deadline is None:
+            self._deadline = now + self._budget_s
+        if now >= self._deadline:
+            raise EmbeddingError("memo retrieval embedding budget exhausted")
+        return self._embedder.embed_query(text, deadline=self._deadline)
+
+
+def _default_memo_retriever(rag_mode: str, memo_cfg: Mapping[str, Any] | None = None) -> HybridRetriever:
     """Configured retriever: real query embeddings for hybrid/vector modes when a Gemini key exists.
 
-    Falls back to BM25 only when embeddings are unavailable (no key, or the retriever's own
-    per-query degradation on quota/network errors).
+    Falls back to BM25 when embeddings are unavailable (no key), and per query on quota/network errors
+    or once the retrieval embedding budget (``memo.embed_*`` settings) is spent.
     """
+    cfg = {**DEFAULT_MEMO_CONFIG, **dict(memo_cfg or {})}
     embed = None
     if str(rag_mode).lower() != "bm25":
         key = (get_gemini_api_key() or "").strip()
         if key:
             from rag.embeddings import GeminiEmbedder
 
-            embed = GeminiEmbedder(key).embed_query
+            embedder = GeminiEmbedder(
+                key,
+                timeout=float(cfg["embed_timeout_seconds"]),
+                max_retries=int(cfg["embed_max_retries"]),
+            )
+            embed = _BudgetedQueryEmbedder(embedder, float(cfg["embed_total_budget_seconds"]))
     return HybridRetriever(load_index(), embed_query=embed)
 
 
@@ -1869,7 +1928,7 @@ def build_memo_context(
         all_triggers,
     )
 
-    active_retriever = retriever if retriever is not None else _default_memo_retriever(effective_rag_mode)
+    active_retriever = retriever if retriever is not None else _default_memo_retriever(effective_rag_mode, memo_cfg)
     citations, mode_used = _retrieve_citations(
         active_retriever,
         queries,

@@ -1743,10 +1743,10 @@ def test_default_retriever_uses_query_embeddings_when_key_available(monkeypatch:
     import risk.desk.memo as memo_mod
 
     class _FakeEmbedder:
-        def __init__(self, key: str) -> None:
+        def __init__(self, key: str, **_: Any) -> None:
             self.key = key
 
-        def embed_query(self, text: str):
+        def embed_query(self, text: str, deadline: float | None = None):
             raise RuntimeError("offline test")
 
     monkeypatch.setattr(memo_mod, "get_gemini_api_key", lambda: "test-key")
@@ -2731,3 +2731,72 @@ def test_llm_flag_strings_never_call_the_generator() -> None:
         res = generate_daily_memo(ctx, generator_fn=_gen)
         assert calls == [], raw
         assert isinstance(res, MemoDraft) and res.guard_meta.source == "deterministic_template"
+
+
+def test_retrieval_cites_one_passage_per_distinct_document_first() -> None:
+    from rag.retriever import Hit
+    from risk.desk.memo import _retrieve_citations
+
+    sources = {d: {"doc_id": d, "kind": "regulation", "issued": "2020-01-01", "doc_number": d} for d in ("A", "B", "C", "D")}
+
+    def _hits(query: str, k: int) -> list[Hit]:
+        docs = {"q1": ["A", "A", "B"], "q2": ["A", "A", "C"], "q3": ["A", "D", "A"]}[query]
+        return [Hit(chunk={"chunk_id": f"{query}:{i}", "doc_id": d, "citation": f"{d} {i}", "text": "x"},
+                    score=10.0 - i, bm25_rank=i + 1, source=sources[d]) for i, d in enumerate(docs)]
+
+    cits, _ = _retrieve_citations(_StubRetriever(_hits, sources), ["q1", "q2", "q3"], rag_mode="bm25",  # type: ignore[arg-type]
+                                  max_passages=4, as_of=date(2026, 12, 11))
+    assert {c.doc_id for c in cits} == {"A", "B", "C", "D"}
+    assert len(cits) == 4
+
+
+def test_committed_index_returns_trigger_specific_regulations_offline() -> None:
+    """Integration check against the committed index (BM25, no network): the tax-violation amendment
+    (QĐ 1205), the disclosure circular (TT 96) and margin lending (TT 121) are actually retrievable."""
+    ctx = _ctx_with()  # official lists carry today's tax_violation addition; disclosures in window
+    assert any(_TAX_QUERY_MARK in q for q in ctx.retrieval_queries)
+    docs = {c.doc_id for c in ctx.citations}
+    assert {"qd87_2017_ubck", "qd1205_2017_ubck", "tt96_2020", "tt121_2020"} <= docs, docs
+    assert isinstance(build_deterministic_memo(ctx), MemoDraft)
+
+
+class _FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.slept = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, s: float) -> None:
+        self.slept += s
+        self.now += s
+
+
+def test_query_embedding_retries_are_bounded_by_the_retrieval_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    import types
+
+    import rag.embeddings as emb_mod
+    import risk.desk.memo as memo_mod
+
+    clock = _FakeClock()
+    fake_time = types.SimpleNamespace(monotonic=clock.monotonic, sleep=clock.sleep, time=clock.monotonic)
+    monkeypatch.setattr(emb_mod, "time", fake_time)
+    monkeypatch.setattr(memo_mod, "time", fake_time)
+    posts: list[float] = []
+
+    class _QuotaSession:
+        def post(self, *a: Any, timeout: float = 0, **k: Any):
+            posts.append(timeout)
+            clock.now += 1.0  # each request takes a second
+            return types.SimpleNamespace(status_code=429, text="quota", json=lambda: {})
+
+    monkeypatch.setattr(emb_mod.requests, "Session", _QuotaSession)
+    monkeypatch.setattr(memo_mod, "get_gemini_api_key", lambda: "k")
+    cfg = load_desk_workflow_config()["memo"]
+    retriever = memo_mod._default_memo_retriever("hybrid", cfg)
+    ctx = _ctx_with(retriever=retriever)
+    budget = float(cfg["embed_total_budget_seconds"])
+    assert clock.now - 1000.0 <= budget + 1.0, (clock.now - 1000.0, clock.slept)
+    assert all(t <= float(cfg["embed_timeout_seconds"]) for t in posts)
+    assert ctx.mode_used.startswith("bm25") and ctx.citations

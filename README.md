@@ -206,14 +206,14 @@ The marginability model forecasts `newly_added_next` — which currently-margina
 |---|---:|
 | Numeric grounding pass rate | 100% |
 | Citation precision (cited refs that are regulations) | 100% |
-| Expected regulation recall | 60% |
+| Expected regulation recall | 100% |
 | Section completeness | 100% |
 | Fact recall (fact in memo facts and stated in text) | 100% |
 | Fallback rate | 0% |
 | PII leaks | 0 |
-| Memo build latency median / max | 125.0 ms / 235.0 ms |
+| Memo build latency median / max | 141.0 ms / 234.0 ms |
 
-> **Honest caveats (memo eval & loan book).** Evaluation covers 6 trading days using the **offline** deterministic template only; the Gemini drafting path is off by default (`memo.llm_enabled: false`), so no live LLM memo numbers exist. The committed marginability model's scores are withheld on every evaluated day because its label cutoff is `2026-10-08`. Expected regulation recall is **60%**. The desk loan book is synthetic (same generator as `STRS`, not client data) and stressed, so call figures test grounding rather than client realism.
+> **Honest caveats (memo eval & loan book).** Evaluation covers 6 trading days using the **offline** deterministic template only; the Gemini drafting path is off by default (`memo.llm_enabled: false`), so no live LLM memo numbers exist. The committed marginability model's scores are withheld on every evaluated day because its label cutoff is `2026-10-08`. Expected regulation recall is **100%** on these 6 days (it was 60% before retrieval took one passage per distinct regulation first and queried TT 121 margin lending separately); it measures 5 fixed expected documents with offline BM25 only. The desk loan book is synthetic (same generator as `STRS`, not client data) and stressed, so call figures test grounding rather than client realism.
 
 ### 5. Verification, Tests & CI Process
 
