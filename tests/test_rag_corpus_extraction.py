@@ -110,3 +110,16 @@ def test_committed_tt96_snapshot_has_no_download_labels_or_split_dates() -> None
     assert "Tải biểu mẫu" not in text
     for date in ("17/12/2015", "11/05/2016", "11/02/2011", "15/10/2014"):
         assert date in text
+
+
+def test_committed_corpus_has_no_truncated_dates() -> None:
+    """The three Phụ lục III sample dates lost their year tails to old page-number stripping; they were
+    restored from the raw luatvietnam HTML (cells `01/01/2|020`, `04/05/2|018`, `15/04/2|020`)."""
+    import re
+
+    text = corpus.load_text("tt96_2020")
+    for date in ("01/01/2020", "04/05/2018", "15/04/2020"):
+        assert date in text
+    truncated = re.compile(r"(?m)(?<![\d/])\d{1,2}/\d{1,2}/\d{0,3}$")
+    for path in sorted(corpus.TEXT_DIR.glob("*.txt")):
+        assert not truncated.findall(path.read_text(encoding="utf-8")), path.name
