@@ -1958,7 +1958,8 @@ def test_decision_counts_and_signed_deltas_are_bound_to_their_measures() -> None
 
     ctx = _ctx_with(
         decisions=[{"action": "approve"}, {"action": "override"}],  # undated + unlinked -> not counted
-        prev_call_rows=_sample_call_rows(6),
+        # Same (complete) valuation coverage on both sessions, so the count deltas are comparable.
+        prev_call_rows=_sample_call_rows(5),
     )
     facts = ctx.prompt_facts
     assert facts["decisions"]["total_decisions"] == 0
@@ -2522,3 +2523,146 @@ def test_changes_are_reported_where_both_sessions_have_a_full_list() -> None:
     off = ctx.prompt_facts["official_ineligible"]
     assert off["newly_added_tickers"] == ["ADD1"]  # HOSE is comparable; HNX's HBS is not verified
     assert off["delta_comparable_exchanges"] == ["HOSE"]
+
+
+# ---------------------------------------------------------------------------
+# Deferred Task 3 review follow-ups (MEDIUM/LOW)
+# ---------------------------------------------------------------------------
+_TAX_QUERY_MARK = "1205/QĐ-UBCK"
+
+
+@pytest.mark.parametrize(
+    "reasons",
+    [
+        [{"code": "model_probability_cap", "reason_code": "tax_violation"}],
+        [{"code": "regulatory|tax_violation"}],
+        [{"code": "model_probability_cap", "event_type": "tax_violation"}],
+        ["a", "b", "c", "tax_violation"],
+    ],
+)
+def test_every_reason_code_field_feeds_the_retrieval_triggers(reasons: list[Any]) -> None:
+    props = _sample_proposals()
+    props[1] = {**props[1], "reasons": reasons}
+    # No list/disclosure feeds: the proposal reasons are the only possible tax trigger.
+    baseline = _ctx_with(proposals=_sample_proposals(), official_lists=None, disclosures=None)
+    assert not any(_TAX_QUERY_MARK in q for q in baseline.retrieval_queries)
+    ctx = _ctx_with(proposals=props, official_lists=None, disclosures=None)
+    assert any(_TAX_QUERY_MARK in q for q in ctx.retrieval_queries)
+
+
+def test_unknown_and_missing_actions_are_undetermined_not_no_change() -> None:
+    props = _sample_proposals()
+    odd = {**props[0], "ticker": "ZZQ", "action": "freeze_forever"}
+    missing = {k: v for k, v in props[0].items() if k != "action"}
+    missing["ticker"] = "ZZM"
+    ctx = _ctx_with(proposals=[*props, odd, missing])
+    ps = ctx.prompt_facts["proposals"]
+    assert ps["no_change_count"] == 1  # FPT only
+    assert ps["undetermined_action_count"] == 2
+    assert ps["by_exchange"]["HNX"]["undetermined"] == 2
+    assert all(item["ticker"] not in {"ZZQ", "ZZM"} for item in ps["top_actionable"])
+    draft = build_deterministic_memo(ctx)
+    assert isinstance(draft, MemoDraft) and draft.guard_meta.guard_passed
+    assert "1 mã giữ nguyên" in draft.rendered_markdown
+    assert "2 đề xuất có hành động không hợp lệ hoặc bị thiếu" in draft.rendered_markdown
+
+
+def test_lost_valuation_does_not_show_a_drop_in_warning_counts() -> None:
+    prev = [_mapping_call_row("CUSTA1", shortfall_vnd=5_000_000_000), _mapping_call_row("CUSTA2")]
+    cur = [
+        _mapping_call_row("CUSTA1", status_now="DATA_MISSING", status_stress="DATA_MISSING",
+                          shortfall_vnd=None, data_quality="DATA_MISSING"),
+        _mapping_call_row("CUSTA2"),
+    ]
+    ctx = _ctx_with(call_rows=cur, prev_call_rows=prev, decisions=[])
+    ew = ctx.prompt_facts["early_warning"]
+    assert ew["has_previous_session"] is True
+    assert ew["delta_warning_count"] is None and ew["delta_margin_call_count"] is None
+    assert ew["delta_force_sell_count"] is None
+    assert ew["delta_data_missing_count"] == 1
+    draft = build_deterministic_memo(ctx)
+    assert isinstance(draft, MemoDraft) and draft.guard_meta.guard_passed
+    md = draft.rendered_markdown
+    assert "giảm 1" not in md
+    assert "phạm vi định giá tài khoản thay đổi" in md
+
+
+def test_same_valuation_scope_keeps_the_count_deltas() -> None:
+    prev = [_mapping_call_row("CUSTA1"), _mapping_call_row("CUSTA2")]
+    cur = [_mapping_call_row("CUSTA1"), _mapping_call_row("CUSTA2", status_now="OK", status_stress="OK", shortfall_vnd=0)]
+    ew = _ctx_with(call_rows=cur, prev_call_rows=prev, decisions=[]).prompt_facts["early_warning"]
+    assert ew["delta_warning_count"] == -1 and ew["delta_margin_call_count"] == -1
+
+
+def test_canonical_call_rows_report_exchange_split_as_unavailable() -> None:
+    ctx = _ctx_with(call_rows=_sample_call_rows(4), decisions=[])
+    ew = ctx.prompt_facts["early_warning"]
+    assert ew["by_exchange"] == {} and ew["exchange_attribution"] == "unavailable"
+    assert ew["exchange_unattributed_accounts"] == 4
+    md = build_deterministic_memo(ctx).rendered_markdown
+    assert "Phân bổ theo sàn: chưa có dữ liệu sàn của tài khoản" in md
+
+
+def test_partially_attributed_exchange_split_is_labelled_incomplete() -> None:
+    rows = [_mapping_call_row("K1", exchange="HOSE"), _mapping_call_row("K2")]
+    ctx = _ctx_with(call_rows=rows, decisions=[])
+    ew = ctx.prompt_facts["early_warning"]
+    assert ew["exchange_attribution"] == "partial" and ew["exchange_unattributed_accounts"] == 1
+    draft = build_deterministic_memo(ctx)
+    assert isinstance(draft, MemoDraft) and draft.guard_meta.guard_passed
+    assert "Phân bổ theo sàn (chưa đầy đủ: 1 tài khoản chưa có dữ liệu sàn)" in draft.rendered_markdown
+
+
+def test_stress_only_force_sell_carries_the_scenario_label() -> None:
+    rows = [_mapping_call_row("K1", status_now="MARGIN_CALL", status_stress="FORCE_SELL")]
+    md = build_deterministic_memo(_ctx_with(call_rows=rows, decisions=[])).rendered_markdown
+    assert "1 tài khoản giải chấp (hiện tại hoặc dưới kịch bản căng thẳng)" in md
+
+
+def test_per_exchange_shortfall_in_dong_is_bound_to_its_exchange() -> None:
+    from risk.desk.memo import collect_bound_measure_values
+
+    rows = [_mapping_call_row("K1", exchange="HOSE", shortfall_vnd=1_000_000_000),
+            _mapping_call_row("K2", exchange="HNX", shortfall_vnd=30_000)]
+    ctx = _ctx_with(call_rows=rows, decisions=[])
+    draft = build_deterministic_memo(ctx)
+    assert isinstance(draft, MemoDraft)
+    bound = collect_bound_measure_values(ctx.prompt_facts)
+    allowed = collect_memo_allowed_numbers(ctx)
+
+    def _with_line(line: str) -> list[MemoSection]:
+        return [
+            MemoSection(id=s.id, title=s.title, body=s.body + ("\n" + line if s.id == "early_warning_calls" else ""))
+            for s in draft.sections
+        ]
+
+    ok = validate_memo_output(_with_line("- HNX: thiếu hụt 30000 đồng."), allowed, ctx.citations, bound_values=bound)
+    assert ok.passed, ok.rejected_numbers
+    bad = validate_memo_output(_with_line("- HOSE: thiếu hụt 30000 đồng."), allowed, ctx.citations, bound_values=bound)
+    assert not bad.passed
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"call_rows_as_of": date(2026, 12, 10)},
+        {"prev_call_rows": [{**_mapping_call_row("K9"), "as_of": "2026-12-11"}]},
+        {"prev_call_rows": [{**_mapping_call_row("K9"), "as_of": "2026-12-12"}]},
+    ],
+)
+def test_invalid_call_snapshot_dates_are_rejected_before_any_aggregation(
+    monkeypatch: pytest.MonkeyPatch, kwargs: dict[str, Any]
+) -> None:
+    import risk.desk.memo as memo_mod
+
+    calls: list[str] = []
+    real_agg, real_lists = memo_mod._aggregate_call_rows, memo_mod._summarize_official_lists
+    monkeypatch.setattr(memo_mod, "_aggregate_call_rows", lambda *a, **k: (calls.append("agg"), real_agg(*a, **k))[1])
+    monkeypatch.setattr(memo_mod, "_summarize_official_lists", lambda *a, **k: (calls.append("lists"), real_lists(*a, **k))[1])
+    with pytest.raises(ValueError):
+        _build_memo_context_strict(
+            date(2026, 12, 11), proposals=_sample_proposals(), decisions=[],
+            call_rows=[_mapping_call_row("K1")], call_rows_as_of=kwargs.pop("call_rows_as_of", date(2026, 12, 11)),
+            retriever=_offline_retriever(), **kwargs,
+        )
+    assert calls == []
