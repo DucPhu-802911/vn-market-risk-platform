@@ -24,6 +24,14 @@ _EDITORIAL_AMENDMENT_NOTE = re.compile(
     r"(?:sửa đổi|bổ sung|thay thế|bãi bỏ)(?:\s*,\s*(?:sửa đổi|bổ sung|thay thế|bãi bỏ))?"
     r"\s+(?:lần\s+\d+\s+)?bởi\b[^\n]*$"
 )
+# A date cut across lines: `dd/mm/` + up to 3 year digits, then (after optional blank lines) the rest.
+_SPLIT_DATE = re.compile(r"(?m)(?<![\d/])(\d{1,2}/\d{1,2}/)(\d{0,3})\n(?:[ \t]*\n)*[ \t]*(\d{1,4})[ \t]*$")
+_PAGE_NUMBER_LINE = re.compile(r"\s*(?:Trang\s+)?\d{1,3}\s*")
+# A previous line ending like this is an unfinished number, so a digits-only next line belongs to it.
+_NUMBER_CONTINUES = re.compile(r"(?:\d[/.,-]|\d{1,2}/\d{1,2}/\d{0,3})\s*$")
+# Website "download this form" control rendered next to each annex (luatvietnam.vn); not legal text.
+_DOWNLOAD_LABEL = re.compile(r"\s*Tải\s+(?:về\s+)?biểu\s+mẫu\s*", re.IGNORECASE)
+_DOWNLOAD_LABEL_LINE = re.compile(r"(?mi)^[ \t]*Tải[ \t]+(?:về[ \t]+)?biểu[ \t]+mẫu[ \t]*(?:\n|$)")
 
 
 @dataclass
@@ -130,13 +138,48 @@ INTERNAL_DOCS: List[SourceDoc] = [
 ]
 
 
-def normalize_text(text: str) -> str:
-    """NFC-normalise, drop control chars, fix PDF line artefacts, collapse blank runs."""
+def join_split_numbers(text: str) -> str:
+    """Re-join dates whose digits were broken across lines by narrow table cells (`01/01/2` + `019`).
+
+    Joins only when the fragments add up to a four-digit year, so `17/12/` + `2015` -> `17/12/2015` and
+    `01/01/2` + `019` -> `01/01/2019`, while an unrelated number on the next line is left alone.
+    """
+
+    def _join(m: "re.Match[str]") -> str:
+        head, year_head, year_tail = m.group(1), m.group(2), m.group(3)
+        if len(year_head) + len(year_tail) == 4:
+            return head + year_head + year_tail
+        return m.group(0)
+
+    return _SPLIT_DATE.sub(_join, text)
+
+
+def strip_page_numbers(text: str) -> str:
+    """Drop bare page-number lines (PDF footers), but never a line that continues a broken number."""
+    out: List[str] = []
+    prev = ""
+    for line in text.split("\n"):
+        if _PAGE_NUMBER_LINE.fullmatch(line) and not _NUMBER_CONTINUES.search(prev):
+            continue
+        out.append(line)
+        if line.strip():
+            prev = line
+    return "\n".join(out)
+
+
+def normalize_text(text: str, *, paged: bool = True) -> str:
+    """NFC-normalise, drop control chars, fix line artefacts, collapse blank runs.
+
+    `paged=True` (PDF and plain-text sources) also strips bare page-number lines; HTML has no pages, so
+    `extract_html` passes `paged=False` and table cells holding just a number survive.
+    """
     text = unicodedata.normalize("NFC", text).replace(" ", " ").replace("\r", "")
     text = re.sub(r"[​‌‍﻿]", "", text)
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"(?m)^ +| +$", "", text)
-    text = re.sub(r"(?m)^\s*(?:Trang\s+)?\d{1,3}\s*$\n?", "", text)  # bare page numbers
+    text = join_split_numbers(text)
+    if paged:
+        text = strip_page_numbers(text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
 
@@ -156,6 +199,48 @@ def strip_editorial_notes(text: str) -> str:
     return text.strip()
 
 
+def remove_download_controls(soup) -> None:
+    """Decompose "Tải biểu mẫu" download links/buttons (outermost element holding only that label).
+
+    Must run before inline tags are unwrapped: afterwards the label is plain text glued into the annex body.
+    """
+    from bs4 import NavigableString
+
+    def _is_label(tag) -> bool:
+        return tag is not None and tag.name != "[document]" and bool(_DOWNLOAD_LABEL.fullmatch(tag.get_text()))
+
+    targets = []
+    for node in soup.find_all(string=re.compile("Tải", re.IGNORECASE)):
+        # The label may be split over inline tags (`<a><span>Tải</span> biểu mẫu</a>`): look a few levels up.
+        el, hops = node.parent, 0
+        while el is not None and not _is_label(el) and hops < 3 and len(el.get_text()) < 40:
+            el, hops = el.parent, hops + 1
+        if not _is_label(el):
+            if _DOWNLOAD_LABEL.fullmatch(str(node)):
+                targets.append(node)  # bare label text inside a larger block
+            continue
+        while _is_label(el.parent):
+            el = el.parent
+        if not any(el is t for t in targets):
+            targets.append(el)
+    for t in targets:
+        if isinstance(t, NavigableString):
+            t.extract()
+        else:
+            t.decompose()
+
+
+def repair_snapshot(text: str) -> str:
+    """Apply the extractor fixes that survive in already-extracted text (no raw source needed).
+
+    Re-joins dates split across lines and drops stray "Tải biểu mẫu" UI-label lines. Digits that the old
+    page-number stripping already deleted cannot be recovered here; that needs the raw HTML.
+    """
+    text = join_split_numbers(text)
+    text = _DOWNLOAD_LABEL_LINE.sub("", text)
+    return re.sub(r"\n{3,}", "\n\n", text)
+
+
 def extract_html(path: Path) -> str:
     """Pick the DOM block that contains the most `Điều N.` lines (the legal body), not the site chrome."""
     from bs4 import BeautifulSoup
@@ -165,6 +250,7 @@ def extract_html(path: Path) -> str:
         tag.decompose()
     for ui in soup.select(".bg-theo-doi"):
         ui.decompose()
+    remove_download_controls(soup)
     for inline in soup.find_all(["span", "a", "b", "strong", "i", "em", "u", "font", "sup", "sub"]):
         inline.unwrap()
     soup.smooth()
@@ -176,7 +262,7 @@ def extract_html(path: Path) -> str:
             best, best_n, best_len = el, n, len(txt)
     if best is None or best_n <= 0:
         raise ValueError(f"No legal body (Điều N.) found in {path.name}")
-    return strip_editorial_notes(normalize_text(best.get_text("\n")))
+    return strip_editorial_notes(normalize_text(best.get_text("\n"), paged=False))
 
 
 def extract_source(src: SourceDoc, raw_dir: Optional[Path]) -> str:

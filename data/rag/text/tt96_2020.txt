@@ -914,8 +914,6 @@ THỨ TRƯỞNG
 
 Huỳnh Quang Hải
 
-Tải biểu mẫu
-
 Phụ lục I
 Appendix I
 GIẤY ỦY QUYỀN THỰC HIỆN CÔNG BỐ THÔNG TIN
@@ -988,8 +986,6 @@ Tài liệu đính kèm/Attachments:
 - Bản cung cấp thông tin người được ủy quyền công bố thông tin theo mẫu tại Phụ lục 3/Curriculum vitae of the authorized person to disclose information as Appendix 03;
 Ghi chú: Đối với tổ chức là nhà đầu tư nước ngoài, bên A là người đại diện theo pháp luật được thay thế bằng người đại diện theo thẩm quyền.
 Note: For an organisation that is a foreign investor, party A is the legal representative instead of authorised representative.
-
-Tải biểu mẫu
 
 Phụ lục II
 Appendix II
@@ -1073,8 +1069,6 @@ BÊN B /PARTY B
 (Ký, ghi rõ họ tên, đóng dấu - nếu là tổ chức)
 
 (Signature, full name and seal- in case of organisation)
-
-Tải biểu mẫu
 
 Phụ lục III
 Appendix III
@@ -1190,9 +1184,7 @@ ID
 
 024123456
 
-17/12/
-
-2015
+17/12/2015
 
 HCM
 
@@ -1231,9 +1223,7 @@ ID Card No.
 
 025123456
 
-11/05/
-
-2016
+11/05/2016
 
 HCM
 
@@ -1259,9 +1249,7 @@ ID Card No.
 
 020123456
 
-11/02/
-
-2011
+11/02/2011
 
 Public Security
 
@@ -1293,9 +1281,7 @@ Certificate
 
 30123456
 
-15/10/
-
-2014
+15/10/2014
 
 15/04/2
 Bổ nhiệm
@@ -1314,8 +1300,6 @@ DECLARANT
 (Ký, ghi rõ họ tên)
 
 (Signature, full name)
-
-Tải biểu mẫu
 
 Phụ lục IV
 Appendix IV
@@ -1626,8 +1610,6 @@ XÁC NHẬN CỦA ĐẠI DIỆN THEO PHÁP LUẬT CỦA CÔNG TY
 CONFIRMATION BY THE COMPANY’S LEGAL REPRESENTATIVE
 (Ký, ghi rõ họ tên, đóng dấu)
 (Signature, full name and seal)
-
-Tải biểu mẫu
 
 Phụ lục V
 Appendix V
@@ -2047,8 +2029,6 @@ CHAIRMAN OF THE BOARD OF DIRECTORS
 (Ký, ghi rõ họ tên và đóng dấu)
 (Sign, full name and seal)
 
-Tải biểu mẫu
-
 Phụ lục VI
 Appendix VI
 BÁO CÁO ĐỊNH KỲ TÌNH HÌNH THANH TOÁN GỐC, LÃI TRÁI PHIẾU DOANH NGHIỆP
@@ -2218,8 +2198,6 @@ XÁC NHẬN ĐẠI DIỆN THEO PHÁP LUẬT CỦA TỔ CHỨC PHÁT HÀNH TRÁI 
 (Ký, ghi rõ họ tên và đóng dấu)
 (Sign, full name and seal)
 
-Tải biểu mẫu
-
 Phụ lục VII
 Appendix VII
 BÁO CÁO VỀ NGÀY TRỞ THÀNH/KHÔNG CÒN LÀ CỔ ĐÔNG LỚN, NHÀ ĐẦU TƯ NẮM GIỮ TỪ 5% TRỞ LÊN CỔ PHIẾU/ CHỨNG CHỈ QUỸ ĐÓNG
@@ -2300,8 +2278,6 @@ CÁ NHÂN/TỔ CHỨC BÁO CÁO/NGƯỜI ĐƯỢC ỦY QUYỀN CÔNG BỐ THÔNG
 ORGANIZATION/INDIVIDUAL AUTHORIZED TO REPORT AND DISCLOSE INFORMATION
 (Ký, ghi rõ họ tên, đóng dấu – nếu có)
 (Signature, full name and seal - if any)
-
-Tải biểu mẫu
 
 Phụ lục VIII
 Appendix VIII
@@ -2385,8 +2361,6 @@ REPORTING ORGANISATION/INDIVIDUAL/PERSONS AUTHORIZED TO DISCLOSE INFORMATION
 (Ký, ghi rõ họ tên, đóng dấu - nếu có)
 
 (Signature, full name and seal - if any)
-
-Tải biểu mẫu
 
 Phụ lục IX
 Appendix IX
@@ -2525,8 +2499,6 @@ Họ và Tên, chữ ký của các đại diện có thẩm quyền, và đóng
 Chức danh/Title:
 Ngày thực hiện/Reporting date
 
-Tải biểu mẫu
-
 Phụ lục X
 Appendix X
 BÁO CÁO THAY ĐỔI VỀ SỞ HỮU CỦA NHÓM NHÀ ĐẦU TƯ NƯỚC NGOÀI CÓ LIÊN QUAN LÀ CỔ ĐÔNG LỚN, NHÀ ĐẦU TƯ NẮM GIỮ TỪ 5% TRỞ LÊN CỔ PHIẾU/CHỨNG CHỈ QUỸ ĐÓNG
@@ -2662,8 +2634,6 @@ Họ và Tên, chữ ký của các đại diện có thẩm quyền, và đóng
 Chức danh/Title:
 Ngày thực hiện/ Reporting date
 
-Tải biểu mẫu
-
 Phụ lục XI
 Appendix XI
 THÔNG BÁO GIAO DỊCH CỔ PHIẾU CỦA CỔ ĐÔNG SÁNG LẬP
@@ -2746,8 +2716,6 @@ CÁ NHÂN/TỔ CHỨC BÁO CÁO/ NGƯỜI ĐƯỢC ỦY QUYỀN CÔNG BỐ THÔN
 REPORTING ORGANISATION /INDIVIDUAL/PERSONS AUTHORIZED TO DISCLOSE INFORMATION
 (Ký, ghi rõ họ tên, đóng dấu - nếu có)
 (Signature, full name and seal -if any)
-
-Tải biểu mẫu
 
 Phụ lục XII
 Appendix XII
@@ -2835,7 +2803,6 @@ REPORTING ORGANISATION/INDIVIDUAL/PERSONS AUTHORIZED TO DISCLOSE INFORMATION
 (Ký, ghi rõ họ tên, đóng dấu - nếu có)
 (Signature, full name and seal -if any)
 
-Tải biểu mẫu
 Phụ lục XIII
 Appendix XIII
 THÔNG BÁO GIAO DỊCH CỔ PHIẾU/CHỨNG CHỈ QUỸ/CHỨNG QUYỀN CÓ BẢO ĐẢM CỦA NGƯỜI NỘI BỘ VÀ NGƯỜI CÓ LIÊN QUAN CỦA NGƯỜI NỘI BỘ
@@ -2925,8 +2892,6 @@ REPORTING ORGANISATION/INDIVIDUAL/PERSONS
 AUTHORIZED TO DISCLOSE INFORMATION
 (Ký, ghi rõ họ tên, đóng dấu - nếu có)
 (Signature, full name and seal -if any)
-
-Tải biểu mẫu
 
 Phụ lục XIV
 Appendix XIV
@@ -3019,7 +2984,6 @@ REPORTING ORGANISATION/INDIVIDUAL/PERSONS AUTHORIZED TO DISCLOSE INFORMATION
 (Ký, ghi rõ họ tên, đóng dấu – nếu có)
 (Signature, full name and seal -if any)
 
-Tải biểu mẫu
 Phụ lục XV
 Appendix XV
 BÁO CÁO KẾT QUẢ GIAO DỊCH CỔ PHIẾU/CHỨNG CHỈ QUỸ/CHỨNG QUYỀN CÓ BẢO ĐẢM CỦA NGƯỜI NỘI BỘ VÀ NGƯỜI CÓ LIÊN QUAN
@@ -3120,7 +3084,6 @@ REPORTING ORGANISATION/INDIVIDUAL/PERSONS AUTHORIZED TO DISCLOSE INFORMATION
 
 (Signature, full name and seal -if any)
 
-Tải biểu mẫu
 Phụ lục XVI
 Appendix XVI
 BÁO CÁO KẾT QUẢ GIAO DỊCH TRÁI PHIẾU CHUYỂN ĐỔI, QUYỀN MUA CỔ PHIẾU/CHỨNG CHỈ QUỸ/TRÁI PHIẾU CHUYỂN ĐỔI CỦA NGƯỜI NỘI BỘ VÀ NGƯỜI CÓ LIÊN QUAN
