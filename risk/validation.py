@@ -1114,7 +1114,8 @@ def write_validation_report(
             f"and were repaired from the VNDirect fallback source ({dq.get('quarantine_repaired', 0)} repaired); "
             "see `pipeline.quarantine_sample` in the dashboard bundle.",
             f"- **Raw moves beyond the stock's exchange band**: **{dq.get('band_breach_sessions', 0)}** sessions. "
-            "These are never counted as floor/ceiling closes and never crash the pipeline:",
+            "A raw move beyond the band is never used as a floor/ceiling close; only `corporate_action` sessions can still count, "
+            "through their adjusted move:",
             f"  - `corporate_action` (**{dq.get('corporate_action', 0)}**): raw close diverges from adj_close (ex-rights / "
             "stock-dividend dates); the band test uses the adjusted move instead.",
             f"  - `venue_band_or_transfer` (**{dq.get('venue_band_or_transfer', 0)}**): raw ~= adjusted move but wider than the "

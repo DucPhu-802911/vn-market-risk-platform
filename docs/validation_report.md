@@ -58,7 +58,7 @@ The legacy `portfolio_manager.py` originally ranked stocks using full-sample / e
 ## 4. Data Quality: Corporate Actions, Exchange Transfers & OHLC Repairs
 
 - **OHLC quarantine**: **129** CafeF rows failed the OHLC envelope / sanity checks and were repaired from the VNDirect fallback source (127 repaired); see `pipeline.quarantine_sample` in the dashboard bundle.
-- **Raw moves beyond the stock's exchange band**: **419** sessions. These are never counted as floor/ceiling closes and never crash the pipeline:
+- **Raw moves beyond the stock's exchange band**: **419** sessions. A raw move beyond the band is never used as a floor/ceiling close; only `corporate_action` sessions can still count, through their adjusted move:
   - `corporate_action` (**272**): raw close diverges from adj_close (ex-rights / stock-dividend dates); the band test uses the adjusted move instead.
   - `venue_band_or_transfer` (**142**): raw ~= adjusted move but wider than the CURRENT exchange band — the stock traded on UPCoM (+/-15%) or HNX (+/-10%) before transferring to HOSE. Most affected: SHB (39), VIX (27), BSI (13), LPB (13), VND (12), BCM (12), ACB (6), VCG (5).
   - `unadjusted_outlier` (**5**): single-session adjusted move beyond +/-15.5% (impossible under any VN band, i.e. a corporate action missing from adj_close): SHB 2020-02-04 (adj +25.9% vs raw -13.9%), MBS 2021-05-17 (adj +49.3% vs raw -19.4%), MWG 2021-08-30 (adj -32.8% vs raw -32.8%), DP3 2023-07-12 (adj +170.4% vs raw +8.2%), GMD 2026-10-07 (adj -30.5% vs raw -30.5%). The return is excluded (NaN) from volatility/beta/Amihud and the level index is carried flat, so it creates neither a fake crash nor a fake bad-event label.
