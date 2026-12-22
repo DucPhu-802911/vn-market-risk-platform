@@ -4,11 +4,11 @@
 
 ### Vietnam equity margin-risk monitor for HOSE + HNX: point-in-time risk tiers, a 5,000-account stress engine and a guarded morning broker brief
 
-*Built on real order-matched OHLCV for 100 HOSE and HNX stocks plus VN-Index, VN30 and HNX-Index, from 2020-01-02 to 2026-12-18. The dashboard figures are computed from that data; the Risk Desk & AI Memo section uses the full-market dataset (711 stocks, to 2026-12-18), the official exchange lists and the evaluation runs named next to each figure.*
+*Built on real order-matched OHLCV for 100 HOSE and HNX stocks plus VN-Index, VN30 and HNX-Index, from 2020-01-02 to 2026-12-18. The core dashboard figures are computed from that data. Exceptions, each with its own source: the survivorship study adds delisted-ticker OHLCV (`data/delisted_ohlcv.csv.gz`), the broker margin-loan panel uses quarterly broker balance sheets (`data/broker_margin_debt.csv`), and MLST and the Risk Desk & AI Memo section use the full-market dataset (711 stocks, to 2026-12-18), the official exchange lists and the evaluation runs named next to each figure.*
 
 [![Live App on Render](https://img.shields.io/badge/Live_App-Render-46E3B7?style=for-the-badge&logo=render&logoColor=white)](https://vn-market-risk-workspace.onrender.com/)
 [![Brief Archive on GitHub Pages](https://img.shields.io/badge/Brief_Archive-GitHub_Pages-222222?style=for-the-badge&logo=githubpages&logoColor=white)](https://ducphu-802911.github.io/vn-market-risk-platform/)
-[![Tests](https://img.shields.io/badge/tests-811_pytest_%2B_25_playwright-0d9452?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Tests](https://img.shields.io/badge/tests-811_pytest_%2B_31_playwright-0d9452?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
 [![Cost](https://img.shields.io/badge/cost-%240%2Fmonth-0d9452?style=for-the-badge)](render.yaml)
 
 ![React](https://img.shields.io/badge/React-TypeScript-3178C6?logo=typescript&logoColor=white)
@@ -50,11 +50,12 @@ This platform answers all three every trading day, at **$0/month** infrastructur
 Built with strict quantitative engineering guardrails:
 - **Zero look-ahead bias.** Every risk metric, cross-sectional percentile rank and walk-forward rebalance at date `t` uses only data `<= t`. Mutation tests verify this (`tests/test_lookahead.py`, `tests/test_legacy_walkforward.py`).
 - **Zero hardcoded risk weights.** Factor weights, margin tier policy, exchange price bands (`HOSE 7% / HNX 10% / UPCoM 15%`) and alert thresholds live in `config/*.yml`.
-- **Zero fabricated numbers.** Every metric in the dashboard, the validation report and the morning brief is computed deterministically from `data/vn_market_ohlcv.csv.gz`:
+- **Zero fabricated numbers.** The core dashboard metrics, the validation report and the morning brief are computed deterministically from `data/vn_market_ohlcv.csv.gz` (panels with other sources are listed after this block):
   - **177,627** rows, **1,737** sessions (2020-01-02 to 2026-12-18)
   - **100** equities (70 HOSE + 30 HNX) and **3** indices
   - units: prices in thousand VND, volume in order-matched shares
   - `data_mode: "ohlcv_live"`
+  - other sources: the survivorship study also uses `data/delisted_ohlcv.csv.gz`; the broker margin-loan panel uses `data/broker_margin_debt.csv` (quarterly broker balance sheets); MLST uses the full-market OHLCV (`data/full_market/`) and the official non-marginable lists (`data/margin_ineligible_lists.csv`)
 - **Anti-hallucination numeric guard.** `brief/llm_summary.py` extracts every numeric token from the summary and rejects any LLM output that contains a number absent from the computed tables. Latest brief (2026-12-18): **11 / 11** tokens verified, **0** rejected.
 
 ---
@@ -189,7 +190,7 @@ The marginability model forecasts `newly_added_next` — which currently-margina
 
 - **Daily proposals (`risk/desk/proposals.py`):** generates `remove`, `cut_ratio`, `restore`, or `no_change` proposals for all HOSE + HNX common stocks using config-driven thresholds (`config/desk_workflow.yml`). For any ticker on the latest official non-marginable list the proposal is **0%** (`remove`, or `no_change` if the policy already has 0%) and a positive ratio cannot be approved; until the batch is approved, the call list keeps the current policy's ratio. Unacted proposals carry over and refresh while preserving revision history.
 - **Account early warning & call list (`risk/desk/calls.py`):** computes stressed account LTV under the **current policy** (the bootstrap v1 at first, then the latest checker-approved version, never a pending draft) and a 1-session exchange-band drop (`HOSE 7%`, `HNX 10%`). Call rows are precomputed in GitHub Actions (`scripts/build_desk_state.py`) and paginated inside Postgres (`desk_read_calls`) so HTTP routes stay within Render's 512 MB limit. The desk loan book is synthetic, from the same generator (`risk/loan_book.py`, `seed=42`); it is not client data.
-- **State machine, auth & audit:** proposals move `proposed -> decided (approve | override with reason)`; decisions are grouped into a batch that moves `draft -> submitted -> approved | rejected` (a different checker, no self-check), and only an `approved` batch can become `exported`. Postgres serializes transitions per workspace, enforces UUID `Idempotency-Key` deduplication (exact replay returns `200`, payload mismatch returns `409`), and writes every state change to an append-only `audit_log` protected by immutable triggers. `api/desk_auth.py` validates bearer tokens via Supabase Auth `/auth/v1/user` and resolves roles strictly from `workspace_members` (never JWT metadata; visitors are read-only).
+- **State machine, auth & audit:** proposals move `proposed -> decided (approve | override with reason)`; decisions are grouped into a batch that moves `draft -> submitted -> approved | rejected` (a different checker, no self-check), and only an `approved` batch can become `exported`. Postgres serializes transitions per workspace, enforces UUID `Idempotency-Key` deduplication (exact replay returns `200`, payload mismatch returns `409`), and writes every state change to an append-only `audit_log` protected by immutable triggers. `api/desk_auth.py` validates bearer tokens via Supabase Auth `/auth/v1/user` and resolves roles strictly from `workspace_members` (never JWT metadata). Visitors are read-only with one exception: a visitor may register and download a `call_only` export (current-policy call list), which writes an `exports` row and an `audit_log` row under a server-assigned visitor actor, rate-limited per minute (`docs/data_contract.md`).
 - **Supabase Postgres & nightly demo sandbox:** across `supabase/migrations/20261213_desk_workflow.sql` through `20261221_desk_rotate_session_scope.sql`, the desk schema defines **19** desk tables — all **19** with Row Level Security enabled and zero `anon`/`authenticated` privileges — and **32** `desk_*` SQL functions. Pipeline runs write to the `system` workspace (unreachable from the public API, `403`); public demo writes act inside an active `demo` workspace recreated nightly at 00:17 ICT (`desk_sandbox_reset.yml` / `desk_rotate_demo`) from `system` state, with retired demo workspaces kept read-only for 7 days before `desk_purge_retired_demo` drops expired audit partitions and workspace rows.
 - **Exports:** documented CSV + JSON + manifest + **SHA-256** checksum (`export_artifacts`, `exports`), verified on download (`X-Export-Sha256`). Operational call lists under the current policy are exportable without checker approval; policy changes require maker + checker approval before export.
 
@@ -197,6 +198,7 @@ The marginability model forecasts `newly_added_next` — which currently-margina
 
 - **5-section Vietnamese memo:** covers `market_overview`, `proposals_and_decisions`, `early_warning_calls`, `disclosures_and_watch`, and `regulatory_basis` from causal session state (`<= as_of`). Early-warning inputs are strictly aggregated (account IDs are stripped and blocked from prompts and prose).
 - **Deterministic template by default & grounding guard:** `memo.llm_enabled: false` in `config/desk_workflow.yml`, so the desk runs deterministically with no `GEMINI_API_KEY` (BM25 retrieval fallback). Every figure passes `verify_numeric_grounding` (including directional sign), and regulatory statements must carry valid `[n]` citations to the regulation RAG corpus (expanded in Phase 4 to **597** chunks and **35** eval questions with `1205/QĐ-UBCK`, `96/2020/TT-BTC`, and `68/2024/TT-BTC`; `docs/rag_eval_report.md`).
+- **Memo API (`api/desk_routes.py`):** `GET /api/desk/workspaces/{workspace_id}/memos` (cursor-paged list) and `GET .../memos/{memo_id}` (memo + revisions) for every role; `POST .../memos/draft` (maker or checker), `POST .../memos/{memo_id}/edit` and `.../submit` (maker), `POST .../memos/{memo_id}/review` (a checker who is not the memo's maker, its human revision-1 publisher or an editing maker). Every mutation needs a UUID `Idempotency-Key`; edit, submit and review also carry the expected revision.
 - **Maker edits & checker approval:** maker edits (`POST /api/desk/workspaces/{workspace_id}/memos/{memo_id}/edit`) are limited to verbatim generated items from revision 1 (which may be removed or reordered, never rewritten, split, or nested) plus top-level figure-free commentary notes (`Ghi chú: ...`) placed after generated items, re-validated for grounding, citations, and account-ID redaction. Revisions are stored in immutable `memo_revisions` + `audit_log` and approved or rejected by a different checker.
 - **New workspace panels (`web/src/components/CommandPalette.tsx`):** adds `DESK`, `CALL`, `AUDIT`, `MEMO`, and `MLST` (plus `BOOK`) to the `/` command bar alongside `RISK`, `SCR`, `ALRT`, `STRS`, `BRF`, `VAL`, `PIPE`, `SEC`, and `AI`. `MEMO` displays the 5-section Vietnamese draft, clickable `[n]` citation details, revision history, and maker/checker controls; `MLST` surfaces Phase 2 validation metrics vs baselines, HOSE/HNX breakdown, secondary `removed_next` results, and the top-50 watchlist.
 
@@ -352,7 +354,7 @@ For the initial seven-year backfill (about 20 minutes), run `ingestion/crawl_exp
 # Python suite: 811 collected tests (375 under tests/desk/; Postgres tests require DESK_TEST_DATABASE_URL)
 .\.venv\Scripts\pytest.exe -v
 
-# Web suite: 28 Node tests (web_utils + desk-client) and 25 Playwright E2E tests (web/tests/desk-workflow.spec.ts)
+# Web suite: 28 Node tests (web_utils + desk-client) and 31 Playwright E2E tests (web/tests/desk-workflow.spec.ts)
 Set-Location web; npm ci; npx playwright install chromium; node --test tests/web_utils.test.mjs; npm run test:desk; Set-Location ..
 ```
 
@@ -449,7 +451,7 @@ See [`powerbi/README.md`](powerbi/README.md).
 ## Documentation Index
 - [Business Requirements (BRD)](docs/brd.md)
 - [System Architecture](docs/architecture.md)
-- [Risk Desk Workflow & API](docs/desk_workflow.md)
+- [Risk Desk Workflow API — Phase 3 Task 4 transitions only](docs/desk_workflow.md); exports, dispatch, sandbox and UI came later: [export contract](docs/data_contract.md#phase-3-risk-desk-export-contract-desk-export1), [lifecycle & demo sandbox](docs/data_contract.md#desk-workflow-lifecycle-unattended-publishing--demo-sandbox-contract-phase-3-task-6), [memo API](#4-phase-4--grounded-daily-risk-memo--memo--mlst-panels-riskdeskmemopy-docsrag_eval_reportmd-websrccomponentsdesk)
 - [Data Sources & DQ Governance](docs/data_sources.md)
 - [Data Dictionary](docs/data_dictionary.md)
 - [Shared JSON Data Contract](docs/data_contract.md)
