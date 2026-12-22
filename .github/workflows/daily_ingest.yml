@@ -168,6 +168,24 @@ jobs:
           git push origin HEAD:main
           echo "published=true" >> "$GITHUB_OUTPUT"
 
+      # Straight from this runner, not only as the last Databricks task: Databricks Free Edition can refuse runs for
+      # days ("Triggering new runs ... is currently disabled"), which left these tables a week behind. It runs every
+      # time, also without new data: the upsert is idempotent, so a run that failed here is repaired by the next one.
+      - name: Sync scorecard & alerts to Supabase
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'schedule' || github.event.inputs.publish == 'true')
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          for attempt in 1 2 3; do
+            python databricks/sync_to_supabase.py && exit 0
+            echo "Attempt ${attempt} failed"; sleep $((attempt * 20))
+          done
+          echo "::error::Supabase scorecard sync failed three times"
+          exit 1
+
       # Only when new data was published (or run by hand): the second daily schedule must not burn the
       # Databricks Free Edition quota on unchanged data.
       - name: Trigger Databricks Medallion job (jobs/run-now)
