@@ -70,3 +70,20 @@ Tests use disposable PostgreSQL databases through `DESK_TEST_DATABASE_URL`.
 The existing CI `test-desk-postgres` job runs `pytest tests/desk -v` against its
 PostgreSQL service. Locally, database tests skip with an explicit reason when that
 variable is absent; pure Python Auth, API and workflow tests remain runnable.
+
+## First-time production setup
+
+1. Apply every file in `supabase/migrations/` in order.
+2. Create the single system workspace. Nothing else creates it, and the daily publish stops without it:
+   `insert into public.workspaces (kind, generation) select 'system', 1 where not exists (select 1 from public.workspaces where kind = 'system');`
+3. Publish the first session: `python scripts/build_desk_state.py` (add `--as-of YYYY-MM-DD` when the
+   newest full-market session is two or more days old; the script refuses stale data otherwise).
+4. Give the maintenance role a login (`alter role desk_maintenance with login password '...'`) and
+   store its session-pooler URL as the GitHub secret `DESK_MAINTENANCE_DATABASE_URL`. This login can
+   run four functions and nothing else.
+5. Create the first demo sandbox: `python scripts/reset_desk_sandbox.py`.
+6. Create the two demo accounts. `scripts/setup_desk_demo_auth.py` writes `workspace_members`, which
+   the maintenance login may not do, so run it with an administrator connection. The nightly reset
+   copies the memberships to each new sandbox.
+7. Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` as GitHub secrets, and the API variables listed
+   at the top of this page on the API service, then redeploy it.

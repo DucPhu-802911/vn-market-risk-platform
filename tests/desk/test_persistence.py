@@ -531,6 +531,34 @@ def test_migration_file_matches_schema_bootstrap_and_has_no_bypass() -> None:
     assert "session_replication_role" not in lower
 
 
+def test_publish_client_outlasts_the_server_limit() -> None:
+    """A publish takes ~19 s live: the server must allow it and the client must not give up first."""
+    from risk.desk import repository as desk_repository
+
+    sql = "\n".join(p.read_text(encoding="utf-8") for p in desk_migration_paths())
+    limits = re.findall(r"alter function public\.desk_publish_run\([^)]*\) set statement_timeout = '(\d+)s'", sql)
+    assert limits, "desk_publish_run needs its own statement_timeout"
+
+    seen: list[float] = []
+
+    class _Resp:
+        status_code = 200
+        text = ""
+
+    class _Session:
+        def post(self, url: str, **kwargs: Any) -> Any:
+            seen.append(kwargs["timeout"])
+            return _Resp()
+
+    repo = desk_repository.DeskRepository(
+        supabase_url="https://desk.invalid", service_key="k", session=_Session()
+    )
+    repo.rpc("desk_publish_run", {})
+    repo.rpc("desk_check_rate_limit", {})
+    assert seen[0] > float(limits[-1])
+    assert seen[1] == desk_repository.DEFAULT_TIMEOUT_SECONDS
+
+
 def test_disposable_db_guard_rejects_supabase_hosts() -> None:
     from tests.desk.conftest import _assert_disposable_postgres_url
 
