@@ -373,7 +373,7 @@ def test_daily_memo_step_publishes_deterministic_memo_and_respects_edits() -> No
 
 
 # The template's early-warning clause (as generated from the fixture book).
-_CALLS_ORIG = "1 tài khoản gọi ký quỹ (hiện tại hoặc dưới kịch bản căng thẳng), 0 tài khoản giải chấp"
+_CALLS_ORIG = "1 tài khoản gọi ký quỹ và 0 tài khoản giải chấp"
 
 
 # -- dot review of PR #5: HIGH regressions -------------------------------------------------------------

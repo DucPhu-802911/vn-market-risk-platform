@@ -62,6 +62,11 @@ memo:
   llm_max_output_tokens: 1800
   llm_timeout_seconds: 15.0
   llm_total_budget_seconds: 35.0
+  # Retrieval query embeddings: bounded retries and one time budget for all memo queries;
+  # once spent, the remaining queries are answered with BM25 (reported in mode_used).
+  embed_timeout_seconds: 10.0
+  embed_max_retries: 1
+  embed_total_budget_seconds: 20.0
   # Gemini drafting is experimental (free-text validation cannot prove every paraphrase yet);
   # the deterministic template is the default memo.
   llm_enabled: false
