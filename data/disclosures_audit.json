@@ -1,24 +1,24 @@
 {
-  "generated_at_utc": "2026-12-22T16:56:17Z",
+  "generated_at_utc": "2026-12-22T18:13:35Z",
   "mode": "daily",
   "issuer_since": "2026-12-08",
   "violations_since": "2026-12-08",
   "until": "2026-12-22",
   "min_year": 2018,
-  "disclosure_events_total": 4225,
+  "disclosure_events_total": 4305,
   "disclosure_events_unique_tickers": 607,
   "rows_by_event_type": {
     "audit_disclaimer": 1,
     "audit_qualified": 25,
-    "control": 98,
+    "control": 116,
     "late_filing": 745,
     "loss_after_tax": 2978,
-    "restriction": 59,
-    "suspension": 32,
-    "warning": 287
+    "restriction": 68,
+    "suspension": 38,
+    "warning": 334
   },
   "rows_by_source": {
-    "ssi_iboard": 240,
+    "ssi_iboard": 320,
     "hsx_violations": 4,
     "hsx_issuer_news": 954,
     "hsx_stock_status": 49,
@@ -28,7 +28,7 @@
     "hsx_issuer_news": 0,
     "hsx_violations": 4,
     "hsx_stock_status": 48,
-    "ssi_iboard": 0,
+    "ssi_iboard": 80,
     "vietcap_iq": 0
   },
   "hsx_news_query_meta": {
@@ -115,7 +115,7 @@
   },
   "ssi_snapshot": {
     "snapshot_date": "2026-12-22",
-    "tickers_captured": 0,
+    "tickers_captured": 714,
     "written": false,
     "path": "",
     "latest_snapshot": "data/status_snapshots/2026-12-15.json"
@@ -135,25 +135,7 @@
     "max_year": "2025",
     "loss_event_rows": 2978
   },
-  "failures_count": 2,
-  "failures": [
-    {
-      "source": "ssi_iboard",
-      "exchange": "HOSE",
-      "url": "https://iboard-query.ssi.com.vn/stock/exchange/hose",
-      "http_status": 403,
-      "reason": "http_403"
-    },
-    {
-      "source": "ssi_iboard",
-      "exchange": "HNX",
-      "url": "https://iboard-query.ssi.com.vn/stock/exchange/hnx",
-      "http_status": 403,
-      "reason": "http_403"
-    }
-  ],
-  "warnings": [
-    "GET returned HTTP 403 (https://iboard-query.ssi.com.vn/stock/exchange/hose)",
-    "GET returned HTTP 403 (https://iboard-query.ssi.com.vn/stock/exchange/hnx)"
-  ]
+  "failures_count": 0,
+  "failures": [],
+  "warnings": []
 }
