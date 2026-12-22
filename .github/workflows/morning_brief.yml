@@ -1,4 +1,5 @@
 name: Morning Market Brief Delivery (07:30 ICT)
+run-name: "Morning Market Brief${{ github.event.inputs.source == 'pg_cron' && ' [pg_cron]' || '' }}"
 
 # Flow (Mon–Fri 07:30 ICT):
 #   1. Rebuild the dashboard bundle + latest brief from the committed data/vn_market_ohlcv.csv.gz
@@ -20,6 +21,10 @@ on:
     - cron: "30 0 * * 1-5"
   workflow_dispatch:
     inputs:
+      source:
+        description: "Set to pg_cron by the Supabase scheduler (ops/SCHEDULES.md); leave as manual otherwise"
+        required: false
+        default: "manual"
       dry_run:
         description: "Build and validate only (no e-mail, no Pages deploy)"
         required: false
@@ -39,7 +44,14 @@ env:
   DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
 
 jobs:
+  gate:
+    permissions:
+      actions: read
+    uses: ./.github/workflows/schedule_gate.yml
+
   build-morning-brief:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

@@ -44,5 +44,5 @@ select cron.unschedule('keep-vn-api-awake');
 
 - **Render instance-hours:** 18 active clock hours/day + ~0.25 h idle tail after the 23:50 ICT ping × 31 days = **~565.75 h/month**, safely below the 80% headroom ceiling (600 h) of Render's 750 free instance-hours/month.
 - **Health endpoint only:** `GET /api/health` reads only the in-memory bundle and evaluates staleness locally — it makes **zero** external HTTP, LLM, or warehouse calls.
-- **No duplicate ingestion dispatches:** Daily EOD ingestion is driven exclusively by `.github/workflows/daily_ingest.yml` on its own weekday schedule (`23 9 * * 1-5` and `37 12 * * 1-5` UTC); keep-alive never dispatches workflows or triggers compute jobs.
+- **No duplicate ingestion dispatches:** Keep-alive never dispatches workflows or triggers compute jobs. The daily workflows have their own scheduler, see [`SCHEDULES.md`](SCHEDULES.md).
 - **Automated budget test:** `tests/test_keepalive_budget.py` parses the cron expression and URL directly from this document and verifies the Render monthly hours cap, endpoint restriction, and health handler isolation.

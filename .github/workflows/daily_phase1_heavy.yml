@@ -1,4 +1,5 @@
 name: Daily Phase 1 Heavy Ingestion (Full-Market OHLCV & Weekly Sweeps)
+run-name: "Daily Phase 1 Heavy Ingestion${{ github.event.inputs.source == 'pg_cron' && ' [pg_cron]' || '' }}"
 
 # Split out of daily_ingest.yml so the 16:23 / 19:37 ICT dashboard publish stays ~5-6 min
 # inside its 45-minute budget.
@@ -16,6 +17,10 @@ on:
     - cron: "17 13 * * 1-5"
   workflow_dispatch:
     inputs:
+      source:
+        description: "Set to pg_cron by the Supabase scheduler (ops/SCHEDULES.md); leave as manual otherwise"
+        required: false
+        default: "manual"
       lookback_days:
         description: "Trailing window (calendar days) for full-market incremental OHLCV"
         required: false
@@ -42,7 +47,14 @@ env:
   LOOKBACK_DAYS: ${{ github.event.inputs.lookback_days || '45' }}
 
 jobs:
+  gate:
+    permissions:
+      actions: read
+    uses: ./.github/workflows/schedule_gate.yml
+
   phase1-heavy-ingest:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:

@@ -1,4 +1,5 @@
 name: Daily EOD Market Ingestion & Medallion Sync
+run-name: "Daily EOD Market Ingestion${{ github.event.inputs.source == 'pg_cron' && ' [pg_cron]' || '' }}"
 
 # Flow (Mon–Fri 16:23 & 19:37 ICT, after Vietnam market close; idempotent):
 #   1. Incremental refresh of the ohlcv_live dataset (data/vn_market_ohlcv.csv.gz: 100 HOSE + HNX
@@ -35,11 +36,16 @@ name: Daily EOD Market Ingestion & Medallion Sync
 on:
   schedule:
     # Off-peak minutes after Vietnam close (15:30 ICT cutoff): 16:23 ICT (09:23 UTC) and
-    # 19:37 ICT (12:37 UTC) Mon–Fri. Idempotent, so the second run catches up if GitHub delays.
+    # 19:37 ICT (12:37 UTC) Mon–Fri. Idempotent. Backstop only: GitHub starts these hours late, so Supabase
+    # pg_cron dispatches the same times on schedule (ops/SCHEDULES.md).
     - cron: "23 9 * * 1-5"
     - cron: "37 12 * * 1-5"
   workflow_dispatch:
     inputs:
+      source:
+        description: "Set to pg_cron by the Supabase scheduler (ops/SCHEDULES.md); leave as manual otherwise"
+        required: false
+        default: "manual"
       lookback_days:
         description: "Trailing window (calendar days) re-fetched and spliced onto the stored history"
         required: false
@@ -101,7 +107,7 @@ jobs:
       - name: HNX non-marginable list check (weekly Mondays, non-fatal)
         continue-on-error: true
         run: |
-          if [ "$(date -u +%u)" = "1" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "$(date -u +%u)" = "1" ] || { [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ github.event.inputs.source }}" != "pg_cron" ]; }; then
             if ! python -m ingestion.margin_lists.hnx --incremental; then
               echo "::warning::HNX non-marginable list check failed (non-fatal)"
               exit 1
@@ -164,7 +170,8 @@ jobs:
       # Databricks Free Edition quota on unchanged data.
       - name: Trigger Databricks Medallion job (jobs/run-now)
         if: >-
-          (steps.publish.outputs.published == 'true' || github.event_name == 'workflow_dispatch') &&
+          (steps.publish.outputs.published == 'true' ||
+           (github.event_name == 'workflow_dispatch' && github.event.inputs.source != 'pg_cron')) &&
           env.DATABRICKS_HOST != '' && env.DATABRICKS_TOKEN != '' && env.DATABRICKS_JOB_ID != ''
         run: |
           WAIT_FLAG=""
