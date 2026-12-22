@@ -2476,6 +2476,7 @@ def validate_memo_output(
     bound_values: Mapping[str, set[float]] | None = None,
     strict_bindings: bool = False,
     ticker_proposals: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    prohibition_rule: bool = True,
 ) -> MemoValidationResult:
     """Verify fixed sections, numeric grounding (with sign), citation resolution, and legal claim citations.
 
@@ -2619,7 +2620,7 @@ def validate_memo_output(
                 citation_errors.append(
                     f"Uncited regulatory claim in section '{sec.id}' (unit {unit_idx})"
                 )
-            elif _PROHIBITION_OBLIGATION_RE.search(unit) and not valid_unit_refs:
+            elif prohibition_rule and _PROHIBITION_OBLIGATION_RE.search(unit) and not valid_unit_refs:
                 citation_errors.append(
                     f"Uncited prohibition/obligation in section '{sec.id}' (unit {unit_idx})"
                 )

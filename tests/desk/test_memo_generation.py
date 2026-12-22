@@ -2984,3 +2984,18 @@ def test_r6_rules_drive_repair_then_deterministic_fallback(case: str) -> None:
     gen, calls = _gen(lambda n: bad if n == 1 else _R6_GOOD)
     repaired = generate_daily_memo(ctx, use_llm=True, generator_fn=gen)
     assert len(calls) == 2 and repaired.source_kind == MemoSourceKind.GEMINI and repaired.guard_meta.repaired is True
+
+
+def test_r6_prohibition_rule_can_be_switched_off_for_human_maker_edits() -> None:
+    """The uncited prohibition/obligation rule targets LLM drafts; a maker's own commentary is not blocked."""
+    from risk.desk.memo import collect_bound_measure_values
+
+    ctx = _r6_ctx()
+    claim = "Khách hàng phải bổ sung tài sản bảo đảm trong ngày."
+    secs = dict(_R6_GOOD, market_overview=claim)
+    args = ([{"id": k, "body": v} for k, v in secs.items()], collect_memo_allowed_numbers(ctx), ctx.citations)
+    llm = validate_memo_output(*args, bound_values=collect_bound_measure_values(ctx.prompt_facts))
+    assert any("Uncited prohibition/obligation" in e for e in llm.citation_errors)
+    human = validate_memo_output(*args, bound_values=collect_bound_measure_values(ctx.prompt_facts),
+                                 prohibition_rule=False)
+    assert not any("Uncited prohibition/obligation" in e for e in human.citation_errors)
