@@ -2,6 +2,7 @@
 
 Usage:
     python scripts/build_rag_corpus.py --raw-dir <folder with the downloaded files>
+    python scripts/build_rag_corpus.py --repair-committed   # no raw files: re-apply text-level fixes
 
 The raw files themselves are not committed (they are re-downloadable from the URLs in sources.json);
 the extracted text is, so the index can be rebuilt and audited without network access.
@@ -16,18 +17,42 @@ _REPO = Path(__file__).resolve().parent.parent
 if str(_REPO) not in sys.path:
     sys.path.insert(0, str(_REPO))
 
-from rag.corpus import INTERNAL_DOCS, REGULATIONS, TEXT_DIR, extract_source, write_sources_json  # noqa: E402
+from rag.corpus import (  # noqa: E402
+    INTERNAL_DOCS,
+    REGULATIONS,
+    TEXT_DIR,
+    extract_source,
+    repair_snapshot,
+    write_sources_json,
+)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--raw-dir", required=True, type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--raw-dir", type=Path)
+    mode.add_argument(
+        "--repair-committed",
+        action="store_true",
+        help="Apply the text-level extractor fixes (split dates, download labels) to the committed snapshots",
+    )
     parser.add_argument(
         "--only",
         nargs="+",
         help="Extract only these regulation doc_ids (leave existing text snapshots untouched)",
     )
     args = parser.parse_args()
+    if args.repair_committed:
+        for src in REGULATIONS:
+            if args.only and src.doc_id not in args.only:
+                continue
+            path = TEXT_DIR / f"{src.doc_id}.txt"
+            old = path.read_text(encoding="utf-8")
+            new = repair_snapshot(old)
+            if new != old:
+                path.write_text(new, encoding="utf-8", newline="\n")
+            print(f"{src.doc_id:24s} {'repaired' if new != old else 'unchanged'}")
+        return
     TEXT_DIR.mkdir(parents=True, exist_ok=True)
     if args.only:
         by_id = {src.doc_id: src for src in REGULATIONS}
