@@ -76,8 +76,9 @@ variable is absent; pure Python Auth, API and workflow tests remain runnable.
 1. Apply every file in `supabase/migrations/` in order.
 2. Create the single system workspace. Nothing else creates it, and the daily publish stops without it:
    `insert into public.workspaces (kind, generation) select 'system', 1 where not exists (select 1 from public.workspaces where kind = 'system');`
-3. Publish the first session: `python scripts/build_desk_state.py` (add `--as-of YYYY-MM-DD` when the
-   newest full-market session is two or more days old; the script refuses stale data otherwise).
+3. Publish the first session: `python scripts/build_desk_state.py`. It publishes the last
+   closed session and refuses older data. To publish an earlier session on purpose, for example after an
+   exchange holiday, add `--as-of YYYY-MM-DD`.
 4. Give the maintenance role a login (`alter role desk_maintenance with login password '...'`) and
    store its session-pooler URL as the GitHub secret `DESK_MAINTENANCE_DATABASE_URL`. This login can
    run four functions and nothing else.

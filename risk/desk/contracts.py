@@ -55,6 +55,19 @@ def today_vn(now: datetime | None = None) -> date:
     return ts.astimezone(VN_TIMEZONE).date()
 
 
+def latest_closed_session_vn(now: datetime | None = None) -> date:
+    """The last weekday whose session has closed (15:00 ICT): the session an end-of-day run is for.
+
+    A run that starts or finishes after midnight ICT still belongs to the previous session. There is no
+    holiday calendar: after an exchange holiday this names the holiday, so an EOD publish is refused as stale.
+    """
+    ts = (datetime.now(UTC) if now is None else ensure_utc(now)).astimezone(VN_TIMEZONE)
+    day = ts.date() if ts.hour >= 15 else ts.date() - timedelta(days=1)
+    while day.weekday() >= 5:
+        day -= timedelta(days=1)
+    return day
+
+
 def validate_ratio_pct(value: Any) -> Decimal:
     """Parse and validate a margin ratio in percentage points ``[0, 50]``."""
     if isinstance(value, bool):
