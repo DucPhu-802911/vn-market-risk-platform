@@ -37,7 +37,7 @@ def test_pg_cron_times_equal_the_backstop_schedules() -> None:
     by_file: dict[str, set[str]] = {}
     for _, cron, name in JOBS:
         by_file.setdefault(name, set()).add(cron)
-    assert set(by_file) == set(GATED) | {"daily_ingest.yml"}
+    assert set(by_file) == set(GATED) | {"daily_ingest.yml", "desk_refresh.yml"}
     for name, crons in by_file.items():
         assert crons == {e["cron"] for e in _load(name)["on"]["schedule"]}, name
         allowed = SQL.split("NOT IN (", 1)[1].split(")", 1)[0]
@@ -64,6 +64,14 @@ def test_on_time_ingest_does_not_burn_databricks_quota_on_unchanged_data() -> No
     steps = _load("daily_ingest.yml")["jobs"]["eod-ingest"]["steps"]
     cond = next(s["if"] for s in steps if "Databricks" in s.get("name", ""))
     assert "github.event.inputs.source != 'pg_cron'" in cond
+
+
+def test_queued_publishing_runs_start_from_the_newest_commit() -> None:
+    # Two queued ingests once conflicted: the second had checked out the commit from before the first one's push.
+    for name, job in [("daily_ingest.yml", "eod-ingest"), ("daily_phase1_heavy.yml", "phase1-heavy-ingest"),
+                      ("morning_brief.yml", "build-morning-brief")]:
+        checkout = next(s for s in _load(name)["jobs"][job]["steps"] if "checkout" in s.get("uses", ""))
+        assert checkout["with"]["ref"] == "${{ github.ref }}", name
 
 
 @pytest.mark.skipif(_bash() is None, reason="needs bash")

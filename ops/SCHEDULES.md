@@ -11,10 +11,12 @@ time through GitHub's `workflow_dispatch` API. The `schedule:` triggers in the w
 | `vn-daily-ingest-2` | `37 12 * * 1-5` | 19:37 Mon–Fri | `daily_ingest.yml` |
 | `vn-phase1-heavy` | `17 13 * * 1-5` | 20:17 Mon–Fri | `daily_phase1_heavy.yml` |
 | `vn-sandbox-reset` | `17 17 * * *` | 00:17 daily | `desk_sandbox_reset.yml` |
+| `vn-desk-refresh` | `23 * * * *` | every hour at :23 | `desk_refresh.yml` |
 
 Runs started this way have `[pg_cron]` in their name. When the late GitHub run arrives, `schedule_gate.yml`
 skips it if the on-time run succeeded or is still going, so the brief is not e-mailed twice and the demo is not
-reset twice. `daily_ingest.yml` has no gate because a second run publishes nothing when the data is unchanged.
+reset twice. `daily_ingest.yml` has no gate because a second run publishes nothing when the data is unchanged,
+and `desk_refresh.yml` has none because an empty queue ends the run at once.
 
 ## Setup
 
