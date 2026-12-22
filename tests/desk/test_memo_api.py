@@ -347,10 +347,14 @@ def test_edit_is_regrounded_against_stored_facts(memo_env) -> None:
     bad = client.post(f"{base}/edit", json={"sections": ungrounded, "expected_revision": 1}, headers=_h("maker-token"))
     assert bad.status_code == 422 and bad.json()["detail"]["changed_figure_statements"] == ["market_overview#4"]
 
+    # Every valid reference is kept and 87 is a grounded number (87/QĐ-UBCK): only the unresolved ref is wrong.
+    assert 87 not in {c["ref"] for c in memo["citations"]} and "87" in memo["allowed_numbers"]
     bad_cite = [dict(s) for s in sections]
-    bad_cite[4]["body"] = "Căn cứ quy định tại [99]."
-    assert client.post(f"{base}/edit", json={"sections": bad_cite, "expected_revision": 1},
-                       headers=_h("maker-token")).status_code == 422
+    bad_cite[4]["body"] += " [87]"
+    r = client.post(f"{base}/edit", json={"sections": bad_cite, "expected_revision": 1}, headers=_h("maker-token"))
+    assert r.status_code == 422
+    assert r.json()["detail"]["rejected_numbers"] == []
+    assert "Invalid citation reference [87] in section 'regulatory_basis'" in r.json()["detail"]["citation_errors"]
 
     wrong_ids = sections[:4]
     assert client.post(f"{base}/edit", json={"sections": wrong_ids, "expected_revision": 1},
@@ -644,14 +648,18 @@ def test_edit_422_never_echoes_a_numeric_account_id(memo_env) -> None:
     assert r.status_code == 422 and "908172" not in r.text
 
 
-def test_review_checks_the_role_before_reading_anything(memo_env) -> None:
+def test_review_checks_the_role_before_reading_anything(memo_env, monkeypatch) -> None:
     client, repo = memo_env
     memo = _draft(client, repo).json()["memo"]
     reads_before = len(repo.rpc_log)
+    pages: list[str] = []
+    original_page = repo.page
+    monkeypatch.setattr(repo, "page", lambda table, *a, **k: (pages.append(table), original_page(table, *a, **k))[1])
     r = client.post(f"/api/desk/workspaces/{repo.demo_ws_id}/memos/{memo['id']}/review",
                     json={"action": "reject", "reason": "không đạt", "expected_revision": 1}, headers=_h("maker-token"))
     assert r.status_code == 403
     assert len(repo.rpc_log) == reads_before
+    assert not {"memos", "call_snapshots"} & set(pages)
 
 
 
@@ -794,18 +802,19 @@ def _calls_section(sections: list[dict[str, str]]) -> dict[str, str]:
     return next(s for s in sections if s["id"] == "early_warning_calls")
 
 
-@pytest.mark.parametrize("line, ok", [
-    ("- Trong ngày 90 tài khoản thuộc diện gọi ký quỹ.", False),  # "ngày" alone no longer exempts 90
-    ("- Tháng 12 có 90 tài khoản thuộc diện gọi ký quỹ.", False),
-    ("- Ngày 11 tháng 12 năm 2026 ghi nhận 1 tài khoản gọi ký quỹ.", False),  # new figure statement
+@pytest.mark.parametrize("line", [
+    "- Trong ngày 90 tài khoản thuộc diện gọi ký quỹ.",  # "ngày" alone no longer exempts 90
+    "- Tháng 12 có 90 tài khoản thuộc diện gọi ký quỹ.",
+    "- Ngày 11 tháng 12 năm 2026 ghi nhận 1 tài khoản gọi ký quỹ.",  # new figure statement
 ])
-def test_edit_number_after_a_bare_date_word_is_still_bound(memo_env, line: str, ok: bool) -> None:
+def test_edit_number_after_a_bare_date_word_is_still_bound(memo_env, line: str) -> None:
     client, repo = memo_env
     memo = _draft(client, repo).json()["memo"]
     sections = _sections(memo)
     _calls_section(sections)["body"] += "\n" + line
     r = _edit(client, repo, memo["id"], sections, 1)
-    assert (r.status_code == 200) is ok, r.text
+    assert r.status_code == 422, r.text
+    assert len(r.json()["detail"]["changed_figure_statements"]) == 1
 
 
 @pytest.mark.parametrize("line", [
@@ -1204,3 +1213,49 @@ def test_draft_counts_every_session_decision_across_pages_and_the_utc_boundary(m
     body = next(s["body"] for s in r.json()["memo"]["sections"] if s["id"] == "proposals_and_decisions")
     overrides = sum(1 for i in range(230) if i % 23 == 0)
     assert f"Tiến độ xử lý của bàn rủi ro: 230 lượt xử lý (phê duyệt: {230 - overrides}, ghi đè: {overrides})." in body
+
+
+# -- follow-up triage 2026-12-23 ------------------------------------------------------------------------
+def test_edit_cannot_nest_one_generated_item_under_another(memo_env) -> None:
+    """Both items are verbatim; only their new parent/child relation is wrong."""
+    client, repo = memo_env
+    memo = _draft(client, repo).json()["memo"]
+    sections = _sections(memo)
+    calls = _calls_section(sections)
+    first, second, *rest = calls["body"].splitlines()
+    calls["body"] = "\n".join([first, "  " + second, *rest])
+    r = _edit(client, repo, memo["id"], sections, 1)
+    assert r.status_code == 422
+    assert r.json()["detail"]["changed_figure_statements"] == ["early_warning_calls#2"]
+
+
+def test_edit_cannot_continue_a_generated_item_on_the_next_line(memo_env) -> None:
+    """An otherwise valid note written as a continuation line becomes part of the generated statement."""
+    client, repo = memo_env
+    memo = _draft(client, repo).json()["memo"]
+    sections = _sections(memo)
+    calls = _calls_section(sections)
+    generated = calls["body"]
+    note = "Ghi chú: Bàn rủi ro sẽ liên hệ khách hàng trong phiên tới."
+    calls["body"] = f"{generated}\n  {note}"
+    r = _edit(client, repo, memo["id"], sections, 1)
+    assert r.status_code == 422 and len(r.json()["detail"]["changed_figure_statements"]) == 1
+    calls["body"] = f"{generated}\n- {note}"
+    assert _edit(client, repo, memo["id"], sections, 1).status_code == 200
+
+
+@pytest.mark.parametrize("note, status", [
+    ("Không đồng ý với nhận định này.", 200),
+    ("Cần liên hệ riêng với khách hàng.", 200),
+    ("Cần liên hệ các khách hàng trong phiên tới.", 200),
+    ("Không đồng nào được ghi nhận.", 422),
+    ("Chỉ nêu riêng khách hàng tổ chức.", 422),
+    ("Cần liên hệ riêng khách hàng sàn HNX.", 422),
+])
+def test_edit_notes_accept_everyday_phrases_but_not_figures_or_scopes(memo_env, note: str, status: int) -> None:
+    client, repo = memo_env
+    memo = _draft(client, repo).json()["memo"]
+    sections = _sections(memo)
+    _calls_section(sections)["body"] += f"\n- Ghi chú: {note}"
+    r = _edit(client, repo, memo["id"], sections, 1)
+    assert r.status_code == status, r.text
