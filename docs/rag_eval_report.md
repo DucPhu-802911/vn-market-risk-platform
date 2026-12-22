@@ -1,13 +1,13 @@
 # RAG Retrieval Evaluation
 
 Labelled set: **35** Vietnamese/English questions about margin trading, price bands, trading rules, the Securities Law and the platform's own methodology (`data/rag/eval/questions.jsonl`). Relevance is labelled at article/section level.
-Index: **597** chunks, `gemini-embedding-001` (768d), corpus hash `1c4ce8a8f73af405`.
+Index: **597** chunks, `gemini-embedding-001` (768d), corpus hash `713ec1169a0f0165`.
 
 | Retriever | Hit@1 | Hit@3 | Hit@5 | MRR@10 | p50 latency (ms) |
 |---|---:|---:|---:|---:|---:|
-| BM25 (syllable uni+bigrams, diacritic folding) | 62.9% | 71.4% | 74.3% | 0.681 | 1.5 |
-| Dense vector (Qdrant, cosine) | 88.6% | 100.0% | 100.0% | 0.938 | 4.9 |
-| Hybrid (Reciprocal Rank Fusion) | 68.6% | 80.0% | 88.6% | 0.767 | 5.4 |
+| BM25 (syllable uni+bigrams, diacritic folding) | 62.9% | 71.4% | 74.3% | 0.681 | 2.2 |
+| Dense vector (Qdrant, cosine) | 88.6% | 100.0% | 100.0% | 0.938 | 6.1 |
+| Hybrid (Reciprocal Rank Fusion) | 68.6% | 80.0% | 88.6% | 0.767 | 6.3 |
 
 Latency excludes the query-embedding API call (cached vectors); it measures local ranking only.
 
@@ -53,7 +53,7 @@ Latency excludes the query-embedding API call (cached vectors); it measures loca
 
 ## Daily Risk Memo Evaluation
 
-6 real trading days (`data/rag/eval/memo_eval_days.jsonl`), mode **offline** (`scripts/eval_memo.py`, run 2026-12-22 20:07). Inputs come from the EOD pipeline dry run (committed full-market data, official lists, disclosures, synthetic 5,000-account book); expected facts are computed independently from the committed CSVs at each date.
+6 real trading days (`data/rag/eval/memo_eval_days.jsonl`), mode **offline** (`scripts/eval_memo.py`, run 2026-12-23 01:43). Inputs come from the EOD pipeline dry run (committed full-market data, official lists, disclosures, synthetic 5,000-account book); expected facts are computed independently from the committed CSVs at each date.
 
 | Metric | Value |
 |---|---:|
@@ -65,7 +65,7 @@ Latency excludes the query-embedding API call (cached vectors); it measures loca
 | Fallback rate | 0% |
 | Sessions without a memo (insufficient regulatory evidence) | 0 |
 | PII leaks | 0 |
-| Memo build latency median / max | 141.0 ms / 235.0 ms |
+| Memo build latency median / max | 172.0 ms / 312.0 ms |
 
 | Day | Source | Grounding | Citation precision | Regulation recall | Fact recall | Official full lists (session / previous) | Cited documents |
 |---|---|---|---:|---:|---:|---|---|

@@ -552,9 +552,15 @@ def _fold_set_gap(part: str, block: Mapping[str, Any], folds: list[Any]) -> str 
         decided, announced = _strict_iso_date(ao), _strict_iso_date(f.get("next_list_announce_date"))
         trained = _strict_iso_date(f.get("train_max_next_announce_date"))
         train_rows_max = _strict_iso_date(f.get("train_max_as_of"))
-        selected = _strict_iso_date(f.get("selection_inner_cutoff"))
-        if (decided is None or announced is None or trained is None or train_rows_max is None or selected is None
-                or not (selected <= train_rows_max < trained <= decided < announced)):
+        raw_selected = f.get("selection_inner_cutoff")
+        selected = _strict_iso_date(raw_selected)
+        # train.py writes an empty cutoff when the training window was too short for an inner split and
+        # the configured fallback family was used: nothing was selected on data, the other dates still count.
+        no_selection = raw_selected == "" and f.get("selection_decided_by") == "fallback_insufficient_inner_split"
+        if (decided is None or announced is None or trained is None or train_rows_max is None
+                or (selected is None and not no_selection)
+                or not (train_rows_max < trained <= decided < announced)
+                or (selected is not None and selected > train_rows_max)):
             return f"{part} fold dates invalid or out of order"
         keys.append((ex, ao))
     if len(set(keys)) != len(keys):
@@ -609,6 +615,12 @@ def _eval_point_in_time_gap(eval_payload: Mapping[str, Any] | None, bundle: Mapp
         if block is None:
             continue
         folds = block.get("folds") if isinstance(block, Mapping) else None
+        if part == "secondary" and folds == []:
+            # Every secondary fold was a warm-up: nothing of it is published (_compact_eval_summary), so it
+            # cannot hide the primary evaluation. A summary that claims folds means they were lost.
+            summary = block.get("summary")
+            if isinstance(summary, Mapping) and summary.get("folds_evaluated") == 0:
+                continue
         if not isinstance(folds, list) or not folds:
             return f"{part} folds missing"
         for fold in folds:

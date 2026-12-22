@@ -402,6 +402,27 @@ def test_bundle_payload_schema_and_no_official_list_overlap(tmp_path: Path) -> N
     # Round 8: the fold's model selection must precede its training rows.
     assert _gap({**eval_stub, "primary": {**eval_stub["primary"], "folds": [
         {**f0, "selection_inner_cutoff": "2024-12-31"}, *eval_stub["primary"]["folds"][1:]]}}) is not None
+    # A fold whose family selection fell back (no inner split) has no inner cutoff; its other dates still count.
+    second = {**eval_stub["primary"], "folds": list(eval_stub["primary"]["folds"])}
+    for part in ("primary", "secondary"):
+        def _with(first: dict[str, Any]) -> dict[str, Any]:
+            block = {**second, "folds": [first, *second["folds"][1:]]}
+            return {**eval_stub, part: block}
+
+        fallback = {**f0, "selection_inner_cutoff": "", "selection_decided_by": "fallback_insufficient_inner_split"}
+        assert _gap(_with(fallback)) is None
+        assert _gap(_with({**fallback, "train_max_as_of": f0["as_of"]})) is not None
+        assert _gap(_with({**fallback, "selection_inner_cutoff": "2024-12-31"})) is not None
+        assert _gap(_with({**f0, "selection_inner_cutoff": ""})) is not None  # not a fallback: cutoff required
+        # Only the evaluation label date is wrong: future, missing or malformed.
+        for bad in ("2026-10-08", None, "2024/02/20"):
+            assert _gap(_with({**f0, "next_list_announce_date": bad})) is not None
+    # A secondary task with no evaluable fold (all warm-up) never hides the valid primary evaluation;
+    # one whose folds were lost still does.
+    empty = {"summary": {"folds_evaluated": 0}, "by_exchange": {}, "folds": []}
+    assert _gap({**eval_stub, "secondary": empty}) is None
+    assert _gap({**eval_stub, "secondary": {**empty, "summary": {"folds_evaluated": 3}}}) == "secondary folds missing"
+    assert _gap({**eval_stub, "primary": empty}) == "primary folds missing"
     # Per-exchange statistics are required.
     assert "per-exchange" in _gap({**eval_stub, "primary": {**eval_stub["primary"], "by_exchange": {}}})
     # A conflicting top-level config hash is not masked by a matching model_artifact one.
