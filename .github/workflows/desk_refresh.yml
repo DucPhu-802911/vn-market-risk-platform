@@ -1,4 +1,5 @@
 name: Risk Desk Queued Refresh & Recovery Worker
+run-name: "Risk Desk Queued Refresh${{ github.event.inputs.source == 'pg_cron' && ' [pg_cron]' || '' }}"
 
 # Processes approval-triggered call recomputation jobs (dispatched with committed job_id only)
 # and drains any rate-limited or failed (<3 attempts) queued jobs hourly.
@@ -15,6 +16,10 @@ on:
     - cron: "23 * * * *"
   workflow_dispatch:
     inputs:
+      source:
+        description: "Set to pg_cron by the Supabase scheduler (ops/SCHEDULES.md); leave as manual otherwise"
+        required: false
+        default: "manual"
       job_id:
         description: "Optional committed desk_jobs UUID dispatched by the desk API"
         required: false

@@ -1,4 +1,4 @@
--- On-time start of the daily GitHub workflows from Supabase pg_cron. See ops/SCHEDULES.md. Safe to re-run.
+-- On-time start of the scheduled GitHub workflows from Supabase pg_cron. See ops/SCHEDULES.md. Safe to re-run.
 -- The GitHub token is read from Supabase Vault (name: github_vn_dispatch_token), never stored here.
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
@@ -16,7 +16,8 @@ DECLARE
     v_token text;
     v_request bigint;
 BEGIN
-    IF p_file NOT IN ('daily_ingest.yml', 'daily_phase1_heavy.yml', 'morning_brief.yml', 'desk_sandbox_reset.yml') THEN
+    IF p_file NOT IN ('daily_ingest.yml', 'daily_phase1_heavy.yml', 'morning_brief.yml', 'desk_sandbox_reset.yml',
+                      'desk_refresh.yml') THEN
         RAISE EXCEPTION 'workflow % is not schedulable', p_file;
     END IF;
     SELECT decrypted_secret INTO v_token FROM vault.decrypted_secrets WHERE name = 'github_vn_dispatch_token';
@@ -44,3 +45,4 @@ SELECT cron.schedule('vn-daily-ingest', '23 9 * * 1-5', $$SELECT ops.dispatch_vn
 SELECT cron.schedule('vn-daily-ingest-2', '37 12 * * 1-5', $$SELECT ops.dispatch_vn_workflow('daily_ingest.yml')$$);
 SELECT cron.schedule('vn-phase1-heavy', '17 13 * * 1-5', $$SELECT ops.dispatch_vn_workflow('daily_phase1_heavy.yml')$$);
 SELECT cron.schedule('vn-sandbox-reset', '17 17 * * *', $$SELECT ops.dispatch_vn_workflow('desk_sandbox_reset.yml')$$);
+SELECT cron.schedule('vn-desk-refresh', '23 * * * *', $$SELECT ops.dispatch_vn_workflow('desk_refresh.yml')$$);
