@@ -65,6 +65,29 @@ def save_index(chunks: List[Chunk], vectors: np.ndarray, model: str, dim: int, i
     (index_dir / MANIFEST_FILE.name).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def reusable_vectors(chunks: List[Chunk], model: str, dim: int,
+                     index_dir: Path = INDEX_DIR) -> List[Optional[np.ndarray]]:
+    """Vectors from the committed index for chunks it already embedded with the same model and dimension.
+
+    A chunk is reused only when its id, text and citation (the embedding title) are all unchanged, so a
+    rebuild after a small corpus edit re-embeds just the edited chunks. Anything else maps to None.
+    """
+    out: List[Optional[np.ndarray]] = [None] * len(chunks)
+    try:
+        old = load_index(index_dir)
+    except (OSError, ValueError):
+        return out
+    if (not old.has_vectors or old.manifest.get("embedding_model") != model
+            or int(old.manifest.get("dim", -1)) != dim):
+        return out
+    by_key = {(c.get("chunk_id"), c.get("text"), c.get("citation")): i for i, c in enumerate(old.chunks)}
+    for i, c in enumerate(chunks):
+        j = by_key.get((c.chunk_id, c.text, c.citation))
+        if j is not None:
+            out[i] = old.vectors[j]
+    return out
+
+
 def load_index(index_dir: Path = INDEX_DIR) -> RagIndex:
     chunks = [json.loads(line) for line in (index_dir / CHUNKS_FILE.name).read_text(encoding="utf-8").splitlines() if line]
     vec_path = index_dir / VECTORS_FILE.name
