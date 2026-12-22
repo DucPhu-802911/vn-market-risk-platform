@@ -149,6 +149,7 @@ flowchart TD
         PROP["Daily Proposals (risk/desk/proposals.py)<br/>official list = hard 0% rule; remove/cut/restore"]
         CALLS["Account Early Warning (risk/desk/calls.py)<br/>current policy (bootstrap v1, then latest approved) + 1D band stress<br/>synthetic 5,000-account book (seed=42)"]
         BUILD["scripts/build_desk_state.py<br/>atomic publish + prebuilt SHA-256 export artifacts"]
+        RECOMP["Call-recompute job (build_desk_state.py, queued job)<br/>recomputes calls under the approved policy<br/>no proposal refresh, no memo"]
     end
 
     subgraph MEMOBR["Phase 4 Memo, Guard & RAG Branch"]
@@ -177,14 +178,15 @@ flowchart TD
     PROP & CALLS & DISC & ML --> MEMO
     RAG --> MEMO
     MEMO --> GUARD
-    BUILD -->|"1. desk_publish_run (proposals, calls, snapshot)"| SYS
-    GUARD -->|"2. guarded memo only: desk_publish_memo_checked (a failed memo never rolls back step 1)"| SYS
-    BUILD -->|"active demo publish"| DEMO
+    BUILD -->|"1. desk_publish_run per workspace (system first, then active demo): proposals, calls; returns call_snapshot_id"| SYS & DEMO
+    BUILD -->|"daily EOD run only: that workspace's call_snapshot_id"| MEMO
+    GUARD -->|"2. guarded memo only: desk_publish_memo_checked(p_expected_snapshot_id); written only while that snapshot is still current (a failed or stale memo never rolls back step 1)"| SYS & DEMO
     WFS -->|"desk_rotate_demo / desk_purge_retired_demo"| DEMO
     SYS -.->|"nightly clone"| DEMO
     DEMO <-->|"service_role RPCs + bounded pages"| API
     API -.->|"dispatch job_id on batch approval"| WFR
-    WFR -->|"claim & recompute calls"| BUILD
+    WFR -->|"claim queued recompute_calls job"| RECOMP
+    RECOMP -->|"desk_publish_run with job_id in the approved batch's workspace: calls + export artifacts only"| DEMO
     API <-->|"no-store JSON + Bearer + Idempotency-Key"| UI
     SCORE -.->|"scripts/build_dashboard_data.py: marginability block in web/public/data/dashboard_bundle.json"| MLSTP
 ```

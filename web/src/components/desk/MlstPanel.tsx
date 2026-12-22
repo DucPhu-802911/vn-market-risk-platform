@@ -88,53 +88,15 @@ function exchangeSummary(ex: MarginabilityExchangeEval): string {
   return `${ex.folds_included}/${ex.folds_evaluated} folds · ${ex.test_positives}/${ex.test_rows} positives · base ${(ex.base_rate * 100).toFixed(2)}%`;
 }
 
-export const MlstPanel: React.FC<MlstPanelProps> = ({ marginability, onSelectTicker, secTickers }) => {
-  const [exchange, setExchange] = useState<ExchangeFilter>('ALL');
-
-  const rows = useMemo(() => {
-    const top = Array.isArray(marginability?.scores_top) ? marginability!.scores_top : [];
-    return top
-      .filter((r) => exchange === 'ALL' || r.exchange === exchange)
-      .slice()
-      .sort((a, b) => b.p_ineligible_next - a.p_ineligible_next);
-  }, [marginability, exchange]);
-
-  // The builder publishes eval_summary={} / scores_top=[] when evaluation is missing or the model's
-  // labels post-date as_of: validate the shape instead of crashing the whole desk grid.
-  const evRaw = marginability?.eval_summary as Partial<MarginabilityBundle['eval_summary']> | undefined;
-  const usable =
-    marginability &&
-    evRaw &&
-    Array.isArray(evRaw.models) &&
-    evRaw.models.length > 0 &&
-    typeof evRaw.review_budget_top_k === 'number' &&
-    Array.isArray(marginability.scores_top);
-  if (!usable) {
-    return (
-      <div className="desk-offline-empty" data-testid="mlst-unavailable">
-        <AlertTriangle size={18} />
-        <div>
-          <div style={{ fontWeight: 700 }}>Marginability model output unavailable</div>
-          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-            {marginability?.unavailable_reason
-              ? `Withheld: ${marginability.unavailable_reason}.`
-              : 'The dashboard bundle has no usable marginability evaluation (model or evaluation not built).'}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const ev = marginability!.eval_summary;
-  const calibrated = ev.score_semantics === 'calibrated_probability';
+/** KPIs, model-vs-baseline tables and the selection facts of a usable evaluation block. */
+const MlstEvaluation: React.FC<{ ev: MarginabilityBundle['eval_summary'] }> = ({ ev }) => {
   const k = ev.review_budget_top_k;
   const headline = ev.models.find((m) => m.model === 'selected_procedure') ?? ev.models.find((m) => m.model === ev.selected_model) ?? null;
   const sel = ev.model_selection;
   const inner = sel?.inner_split;
   const semantics = ev.score_semantics === 'calibrated_probability' ? 'calibrated probability' : ev.score_semantics ?? 'score';
-
   return (
-    <div className="desk-panel-stack mlst-panel" data-testid="mlst-panel">
+    <>
       <div className="mlst-kpis">
         <div className="mlst-kpi">
           <span className="mlst-kpi-label">Selected model</span>
@@ -208,6 +170,69 @@ export const MlstPanel: React.FC<MlstPanelProps> = ({ marginability, onSelectTic
         )}
       </div>
 
+    </>
+  );
+};
+
+export const MlstPanel: React.FC<MlstPanelProps> = ({ marginability, onSelectTicker, secTickers }) => {
+  const [exchange, setExchange] = useState<ExchangeFilter>('ALL');
+
+  const rows = useMemo(() => {
+    const top = Array.isArray(marginability?.scores_top) ? marginability!.scores_top : [];
+    return top
+      .filter((r) => exchange === 'ALL' || r.exchange === exchange)
+      .slice()
+      .sort((a, b) => b.p_ineligible_next - a.p_ineligible_next);
+  }, [marginability, exchange]);
+
+  // The builder publishes eval_summary={} / scores_top=[] when evaluation is missing or the model's
+  // labels post-date as_of: validate the shape instead of crashing the whole desk grid. Scores and the
+  // evaluation are withheld independently (an evaluation of another run never hides valid scores).
+  const evRaw = marginability?.eval_summary as Partial<MarginabilityBundle['eval_summary']> | undefined;
+  const evalUsable = Boolean(
+    marginability &&
+      evRaw &&
+      Array.isArray(evRaw.models) &&
+      evRaw.models.length > 0 &&
+      typeof evRaw.review_budget_top_k === 'number'
+  );
+  const scoresUsable = Boolean(marginability && Array.isArray(marginability.scores_top) && marginability.scores_top.length > 0);
+  const unavailableNote = marginability?.unavailable_reason
+    ? `Withheld: ${marginability.unavailable_reason}.`
+    : 'The dashboard bundle has no usable marginability evaluation (model or evaluation not built).';
+  if (!evalUsable && !scoresUsable) {
+    return (
+      <div className="desk-offline-empty" data-testid="mlst-unavailable">
+        <AlertTriangle size={18} />
+        <div>
+          <div style={{ fontWeight: 700 }}>Marginability model output unavailable</div>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{unavailableNote}</div>
+        </div>
+      </div>
+    );
+  }
+
+  const ev = evalUsable ? marginability!.eval_summary : null;
+  // Only a published calibrated_probability is shown as a percentage; without the evaluation block the
+  // calibration is unknown and the raw score is shown as such.
+  const calibrated = ev?.score_semantics === 'calibrated_probability';
+  const scoreLabel = calibrated ? 'P(ineligible next)' : ev ? 'Risk score (uncalibrated)' : 'Risk score (calibration unknown)';
+
+  return (
+    <div className="desk-panel-stack mlst-panel" data-testid="mlst-panel">
+      {ev ? (
+        <MlstEvaluation ev={ev} />
+      ) : (
+        <div className="desk-subpanel" data-testid="mlst-eval-unavailable">
+          <div className="desk-subpanel-header">
+            <AlertTriangle size={12} /> Out-of-sample evaluation unavailable
+          </div>
+          <div className="desk-meta-note" style={{ padding: '4px 8px' }}>
+            {unavailableNote} The watchlist below is today&apos;s model output only; no model-vs-baseline metrics are shown.
+          </div>
+        </div>
+      )}
+
       <div className="desk-subpanel">
         <div className="desk-subpanel-header">
           Top-{marginability!.scores_top.length} predicted ineligibility watchlist · as of {marginability!.as_of}
@@ -233,11 +258,18 @@ export const MlstPanel: React.FC<MlstPanelProps> = ({ marginability, onSelectTic
                 <th>#</th>
                 <th>Ticker</th>
                 <th>Exch.</th>
-                <th className="right">{calibrated ? 'P(ineligible next)' : 'Risk score (uncalibrated)'}</th>
+                <th className="right">{scoreLabel}</th>
                 <th>Top contributions</th>
               </tr>
             </thead>
             <tbody>
+              {!scoresUsable && (
+                <tr>
+                  <td colSpan={5} className="desk-meta-note" data-testid="mlst-scores-unavailable">
+                    No scores for this session. {marginability?.unavailable_reason ? unavailableNote : ''}
+                  </td>
+                </tr>
+              )}
               {rows.map((r, i) => (
                 <tr key={`${r.exchange}:${r.ticker}`}>
                   <td className="num">{i + 1}</td>

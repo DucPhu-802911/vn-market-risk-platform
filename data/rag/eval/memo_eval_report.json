@@ -3,15 +3,15 @@
   "n_days": 6,
   "numeric_grounding_pass_rate": 1.0,
   "citation_precision": 1.0,
-  "expected_doc_recall": 0.6,
+  "expected_doc_recall": 1.0,
   "section_completeness": 1.0,
   "fact_recall": 1.0,
   "fallback_rate": 0.0,
   "insufficient_evidence_count": 0,
   "pii_leak_count": 0,
   "latency_ms": {
-    "median": 156.0,
-    "max": 250.0
+    "median": 141.0,
+    "max": 235.0
   },
   "per_day": [
     {
@@ -21,11 +21,13 @@
       "numeric_grounding_passed": true,
       "pre_fallback_grounding_passed": null,
       "citation_precision": 1.0,
-      "expected_doc_recall": 0.6,
+      "expected_doc_recall": 1.0,
       "cited_doc_ids": [
         "qd1205_2017_ubck",
         "qd87_2017_ubck",
-        "tt120_2020"
+        "tt120_2020",
+        "tt121_2020",
+        "tt96_2020"
       ],
       "section_completeness": 1.0,
       "fact_recall": 1.0,
@@ -39,7 +41,7 @@
       "has_pii_leak": false,
       "citation_errors": [],
       "rejected_numbers": [],
-      "latency_ms": 250.0,
+      "latency_ms": 235.0,
       "fallback": false,
       "insufficient_evidence": false,
       "model_status": {
@@ -67,10 +69,12 @@
       "numeric_grounding_passed": true,
       "pre_fallback_grounding_passed": null,
       "citation_precision": 1.0,
-      "expected_doc_recall": 0.6,
+      "expected_doc_recall": 1.0,
       "cited_doc_ids": [
+        "qd1205_2017_ubck",
         "qd87_2017_ubck",
         "tt120_2020",
+        "tt121_2020",
         "tt96_2020"
       ],
       "section_completeness": 1.0,
@@ -85,7 +89,7 @@
       "has_pii_leak": false,
       "citation_errors": [],
       "rejected_numbers": [],
-      "latency_ms": 157.0,
+      "latency_ms": 141.0,
       "fallback": false,
       "insufficient_evidence": false,
       "model_status": {
@@ -113,10 +117,12 @@
       "numeric_grounding_passed": true,
       "pre_fallback_grounding_passed": null,
       "citation_precision": 1.0,
-      "expected_doc_recall": 0.6,
+      "expected_doc_recall": 1.0,
       "cited_doc_ids": [
+        "qd1205_2017_ubck",
         "qd87_2017_ubck",
         "tt120_2020",
+        "tt121_2020",
         "tt96_2020"
       ],
       "section_completeness": 1.0,
@@ -131,7 +137,7 @@
       "has_pii_leak": false,
       "citation_errors": [],
       "rejected_numbers": [],
-      "latency_ms": 125.0,
+      "latency_ms": 141.0,
       "fallback": false,
       "insufficient_evidence": false,
       "model_status": {
@@ -159,11 +165,13 @@
       "numeric_grounding_passed": true,
       "pre_fallback_grounding_passed": null,
       "citation_precision": 1.0,
-      "expected_doc_recall": 0.6,
+      "expected_doc_recall": 1.0,
       "cited_doc_ids": [
         "qd1205_2017_ubck",
         "qd87_2017_ubck",
-        "tt120_2020"
+        "tt120_2020",
+        "tt121_2020",
+        "tt96_2020"
       ],
       "section_completeness": 1.0,
       "fact_recall": 1.0,
@@ -177,7 +185,7 @@
       "has_pii_leak": false,
       "citation_errors": [],
       "rejected_numbers": [],
-      "latency_ms": 156.0,
+      "latency_ms": 141.0,
       "fallback": false,
       "insufficient_evidence": false,
       "model_status": {
@@ -205,10 +213,12 @@
       "numeric_grounding_passed": true,
       "pre_fallback_grounding_passed": null,
       "citation_precision": 1.0,
-      "expected_doc_recall": 0.6,
+      "expected_doc_recall": 1.0,
       "cited_doc_ids": [
+        "qd1205_2017_ubck",
         "qd87_2017_ubck",
         "tt120_2020",
+        "tt121_2020",
         "tt96_2020"
       ],
       "section_completeness": 1.0,
@@ -223,7 +233,7 @@
       "has_pii_leak": false,
       "citation_errors": [],
       "rejected_numbers": [],
-      "latency_ms": 156.0,
+      "latency_ms": 141.0,
       "fallback": false,
       "insufficient_evidence": false,
       "model_status": {
@@ -251,10 +261,12 @@
       "numeric_grounding_passed": true,
       "pre_fallback_grounding_passed": null,
       "citation_precision": 1.0,
-      "expected_doc_recall": 0.6,
+      "expected_doc_recall": 1.0,
       "cited_doc_ids": [
+        "qd1205_2017_ubck",
         "qd87_2017_ubck",
         "tt120_2020",
+        "tt121_2020",
         "tt96_2020"
       ],
       "section_completeness": 1.0,
@@ -291,6 +303,6 @@
       }
     }
   ],
-  "run_at": "2026-12-22 19:42",
+  "run_at": "2026-12-22 20:07",
   "note": "Offline mode only: the Gemini drafting path is off by default (`memo.llm_enabled: false`), so no live numbers are reported. Marginability model: model scores withheld on 6 of 6 sessions (2024-01-05, 2024-04-03, 2024-09-05, 2025-01-08, 2025-04-03, 2026-03-31): the model's last label announcement (2026-10-08) is after the session. Withheld sessions build proposals without model scores, never with a model that saw later labels. The synthetic book is stressed: most accounts are in warning on every evaluated day, so the call figures test grounding, not realism."
 }

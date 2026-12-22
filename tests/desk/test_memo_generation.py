@@ -1743,10 +1743,10 @@ def test_default_retriever_uses_query_embeddings_when_key_available(monkeypatch:
     import risk.desk.memo as memo_mod
 
     class _FakeEmbedder:
-        def __init__(self, key: str) -> None:
+        def __init__(self, key: str, **_: Any) -> None:
             self.key = key
 
-        def embed_query(self, text: str):
+        def embed_query(self, text: str, deadline: float | None = None):
             raise RuntimeError("offline test")
 
     monkeypatch.setattr(memo_mod, "get_gemini_api_key", lambda: "test-key")
@@ -1958,7 +1958,8 @@ def test_decision_counts_and_signed_deltas_are_bound_to_their_measures() -> None
 
     ctx = _ctx_with(
         decisions=[{"action": "approve"}, {"action": "override"}],  # undated + unlinked -> not counted
-        prev_call_rows=_sample_call_rows(6),
+        # Same (complete) valuation coverage on both sessions, so the count deltas are comparable.
+        prev_call_rows=_sample_call_rows(5),
     )
     facts = ctx.prompt_facts
     assert facts["decisions"]["total_decisions"] == 0
@@ -2314,18 +2315,6 @@ def test_unknown_exchange_bucket_has_its_own_validator_scope() -> None:
     assert "UNKNOWN: 0 gọi ký quỹ, 1 giải chấp" in draft.rendered_markdown
 
 
-def test_llm_flag_strings_fail_closed() -> None:
-    def _no_llm(*a: Any, **k: Any) -> dict[str, Any]:
-        raise AssertionError("string 'false' must not enable the LLM path")
-
-    cfg = load_desk_workflow_config()
-    for raw in ("false", "nonsense"):
-        memo_cfg = dict(cfg.get("memo", {}), llm_enabled=raw)
-        ctx = _ctx_with(desk_cfg={**cfg, "memo": memo_cfg})
-        res = generate_daily_memo(ctx, generator_fn=_no_llm)
-        assert isinstance(res, MemoDraft) and res.source_kind == MemoSourceKind.DETERMINISTIC_TEMPLATE
-
-
 def test_official_list_changes_compare_with_previous_trading_session() -> None:
     lists = _sample_official_lists()
     weekend = lists.iloc[[0]].copy()
@@ -2522,3 +2511,292 @@ def test_changes_are_reported_where_both_sessions_have_a_full_list() -> None:
     off = ctx.prompt_facts["official_ineligible"]
     assert off["newly_added_tickers"] == ["ADD1"]  # HOSE is comparable; HNX's HBS is not verified
     assert off["delta_comparable_exchanges"] == ["HOSE"]
+
+
+# ---------------------------------------------------------------------------
+# Deferred Task 3 review follow-ups (MEDIUM/LOW)
+# ---------------------------------------------------------------------------
+_TAX_QUERY_MARK = "1205/QĐ-UBCK"
+
+
+@pytest.mark.parametrize(
+    "reasons",
+    [
+        [{"code": "model_probability_cap", "reason_code": "tax_violation"}],
+        [{"code": "regulatory|tax_violation"}],
+        [{"code": "model_probability_cap", "event_type": "tax_violation"}],
+        ["a", "b", "c", "tax_violation"],
+    ],
+)
+def test_every_reason_code_field_feeds_the_retrieval_triggers(reasons: list[Any]) -> None:
+    props = _sample_proposals()
+    props[1] = {**props[1], "reasons": reasons}
+    # No list/disclosure feeds: the proposal reasons are the only possible tax trigger.
+    baseline = _ctx_with(proposals=_sample_proposals(), official_lists=None, disclosures=None)
+    assert not any(_TAX_QUERY_MARK in q for q in baseline.retrieval_queries)
+    ctx = _ctx_with(proposals=props, official_lists=None, disclosures=None)
+    assert any(_TAX_QUERY_MARK in q for q in ctx.retrieval_queries)
+
+
+def test_unknown_and_missing_actions_are_undetermined_not_no_change() -> None:
+    props = _sample_proposals()
+    odd = {**props[0], "ticker": "ZZQ", "action": "freeze_forever"}
+    missing = {k: v for k, v in props[0].items() if k != "action"}
+    missing["ticker"] = "ZZM"
+    ctx = _ctx_with(proposals=[*props, odd, missing])
+    ps = ctx.prompt_facts["proposals"]
+    assert ps["no_change_count"] == 1  # FPT only
+    assert ps["undetermined_action_count"] == 2
+    assert ps["by_exchange"]["HNX"]["undetermined"] == 2
+    assert all(item["ticker"] not in {"ZZQ", "ZZM"} for item in ps["top_actionable"])
+    draft = build_deterministic_memo(ctx)
+    assert isinstance(draft, MemoDraft) and draft.guard_meta.guard_passed
+    assert "1 mã giữ nguyên" in draft.rendered_markdown
+    assert "2 đề xuất có hành động không hợp lệ hoặc bị thiếu" in draft.rendered_markdown
+
+
+def test_lost_valuation_does_not_show_a_drop_in_warning_counts() -> None:
+    prev = [_mapping_call_row("CUSTA1", shortfall_vnd=5_000_000_000), _mapping_call_row("CUSTA2")]
+    cur = [
+        _mapping_call_row("CUSTA1", status_now="DATA_MISSING", status_stress="DATA_MISSING",
+                          shortfall_vnd=None, data_quality="DATA_MISSING"),
+        _mapping_call_row("CUSTA2"),
+    ]
+    ctx = _ctx_with(call_rows=cur, prev_call_rows=prev, decisions=[])
+    ew = ctx.prompt_facts["early_warning"]
+    assert ew["has_previous_session"] is True
+    assert ew["delta_warning_count"] is None and ew["delta_margin_call_count"] is None
+    assert ew["delta_force_sell_count"] is None
+    assert ew["delta_data_missing_count"] == 1
+    draft = build_deterministic_memo(ctx)
+    assert isinstance(draft, MemoDraft) and draft.guard_meta.guard_passed
+    md = draft.rendered_markdown
+    assert "giảm 1" not in md
+    assert "phạm vi định giá tài khoản thay đổi" in md
+
+
+def test_same_valuation_scope_keeps_the_count_deltas() -> None:
+    prev = [_mapping_call_row("CUSTA1"), _mapping_call_row("CUSTA2")]
+    cur = [_mapping_call_row("CUSTA1"), _mapping_call_row("CUSTA2", status_now="OK", status_stress="OK", shortfall_vnd=0)]
+    ew = _ctx_with(call_rows=cur, prev_call_rows=prev, decisions=[]).prompt_facts["early_warning"]
+    assert ew["delta_warning_count"] == -1 and ew["delta_margin_call_count"] == -1
+
+
+def test_canonical_call_rows_report_exchange_split_as_unavailable() -> None:
+    ctx = _ctx_with(call_rows=_sample_call_rows(4), decisions=[])
+    ew = ctx.prompt_facts["early_warning"]
+    assert ew["by_exchange"] == {} and ew["exchange_attribution"] == "unavailable"
+    assert ew["exchange_unattributed_accounts"] == 4
+    md = build_deterministic_memo(ctx).rendered_markdown
+    assert "Phân bổ theo sàn: chưa có dữ liệu sàn của tài khoản" in md
+
+
+def test_partially_attributed_exchange_split_is_labelled_incomplete() -> None:
+    rows = [_mapping_call_row("K1", exchange="HOSE"), _mapping_call_row("K2")]
+    ctx = _ctx_with(call_rows=rows, decisions=[])
+    ew = ctx.prompt_facts["early_warning"]
+    assert ew["exchange_attribution"] == "partial" and ew["exchange_unattributed_accounts"] == 1
+    draft = build_deterministic_memo(ctx)
+    assert isinstance(draft, MemoDraft) and draft.guard_meta.guard_passed
+    assert "Phân bổ theo sàn (chưa đầy đủ: 1 tài khoản chưa có dữ liệu sàn)" in draft.rendered_markdown
+
+
+def test_stress_only_force_sell_carries_the_scenario_label() -> None:
+    rows = [_mapping_call_row("K1", status_now="MARGIN_CALL", status_stress="FORCE_SELL")]
+    md = build_deterministic_memo(_ctx_with(call_rows=rows, decisions=[])).rendered_markdown
+    assert "1 tài khoản giải chấp (hiện tại hoặc dưới kịch bản căng thẳng)" in md
+
+
+def test_per_exchange_shortfall_in_dong_is_bound_to_its_exchange() -> None:
+    from risk.desk.memo import collect_bound_measure_values
+
+    rows = [_mapping_call_row("K1", exchange="HOSE", shortfall_vnd=1_000_000_000),
+            _mapping_call_row("K2", exchange="HNX", shortfall_vnd=30_000)]
+    ctx = _ctx_with(call_rows=rows, decisions=[])
+    draft = build_deterministic_memo(ctx)
+    assert isinstance(draft, MemoDraft)
+    bound = collect_bound_measure_values(ctx.prompt_facts)
+    allowed = collect_memo_allowed_numbers(ctx)
+
+    def _with_line(line: str) -> list[MemoSection]:
+        return [
+            MemoSection(id=s.id, title=s.title, body=s.body + ("\n" + line if s.id == "early_warning_calls" else ""))
+            for s in draft.sections
+        ]
+
+    ok = validate_memo_output(_with_line("- HNX: thiếu hụt 30000 đồng."), allowed, ctx.citations, bound_values=bound)
+    assert ok.passed, ok.rejected_numbers
+    bad = validate_memo_output(_with_line("- HOSE: thiếu hụt 30000 đồng."), allowed, ctx.citations, bound_values=bound)
+    assert not bad.passed
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"call_rows_as_of": date(2026, 12, 10)},
+        {"prev_call_rows": [{**_mapping_call_row("K9"), "as_of": "2026-12-11"}]},
+        {"prev_call_rows": [{**_mapping_call_row("K9"), "as_of": "2026-12-12"}]},
+    ],
+)
+def test_invalid_call_snapshot_dates_are_rejected_before_any_aggregation(
+    monkeypatch: pytest.MonkeyPatch, kwargs: dict[str, Any]
+) -> None:
+    import risk.desk.memo as memo_mod
+
+    calls: list[str] = []
+    real_agg, real_lists = memo_mod._aggregate_call_rows, memo_mod._summarize_official_lists
+    monkeypatch.setattr(memo_mod, "_aggregate_call_rows", lambda *a, **k: (calls.append("agg"), real_agg(*a, **k))[1])
+    monkeypatch.setattr(memo_mod, "_summarize_official_lists", lambda *a, **k: (calls.append("lists"), real_lists(*a, **k))[1])
+    with pytest.raises(ValueError):
+        _build_memo_context_strict(
+            date(2026, 12, 11), proposals=_sample_proposals(), decisions=[],
+            call_rows=[_mapping_call_row("K1")], call_rows_as_of=kwargs.pop("call_rows_as_of", date(2026, 12, 11)),
+            retriever=_offline_retriever(), **kwargs,
+        )
+    assert calls == []
+
+
+def _det_sections_and_ctx():
+    ctx = _ctx_with()
+    draft = build_deterministic_memo(ctx)
+    assert isinstance(draft, MemoDraft)
+    return ctx, [{"id": s.id, "title": s.title, "body": s.body} for s in draft.sections]
+
+
+def _validate(ctx, sections):
+    from risk.desk.memo import collect_bound_measure_values
+
+    return validate_memo_output(sections, collect_memo_allowed_numbers(ctx), ctx.citations,
+                                bound_values=collect_bound_measure_values(ctx.prompt_facts))
+
+
+def test_validator_requires_exactly_the_five_fixed_sections() -> None:
+    ctx, secs = _det_sections_and_ctx()
+    assert _validate(ctx, secs).passed
+    dup = _validate(ctx, [*secs, dict(secs[1])])
+    assert not dup.passed and any("Duplicate" in e for e in dup.structure_errors)
+    extra = _validate(ctx, [*secs, {"id": "bonus", "title": "6. Khác", "body": "Ghi chú thêm của người viết."}])
+    assert not extra.passed and any("Unexpected" in e for e in extra.structure_errors)
+    retitled = [dict(s) for s in secs]
+    retitled[0]["title"] = "1. Tổng quan khác"
+    assert not _validate(ctx, retitled).passed
+
+
+def test_validator_rejects_a_non_vietnamese_body() -> None:
+    ctx, secs = _det_sections_and_ctx()
+    secs = [dict(s) for s in secs]
+    secs[3]["body"] = "- No unusual disclosure events were recorded in the window, so nothing needs to be watched today."
+    res = _validate(ctx, secs)
+    assert not res.passed and any("Vietnamese" in e for e in res.structure_errors)
+
+
+def test_llm_json_with_duplicate_or_extra_keys_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    from risk.desk.memo import _parse_llm_sections_json
+
+    ctx, secs = _det_sections_and_ctx()
+    body = {s["id"]: s["body"] for s in secs}
+    good = json.dumps(body, ensure_ascii=False)
+    assert _parse_llm_sections_json(good)[1] == []
+    dup = good[:-1] + ", " + json.dumps({"market_overview": "Bản khác."}, ensure_ascii=False)[1:]
+    assert any("duplicate JSON key" in e for e in _parse_llm_sections_json(dup)[1])
+    extra = json.dumps({**body, "note": "x"}, ensure_ascii=False)
+    assert any("Unexpected JSON key" in e for e in _parse_llm_sections_json(extra)[1])
+
+    calls: list[str] = []
+
+    def _gen(prompt: str, **_: Any) -> dict[str, Any]:
+        calls.append(prompt)
+        return {"text": dup}
+
+    res = generate_daily_memo(ctx, use_llm=True, generator_fn=_gen)
+    assert len(calls) == 2  # rejected, one repair, then deterministic fallback
+    assert isinstance(res, MemoDraft) and res.guard_meta.source == "deterministic_fallback_guard_rejected"
+
+    english = {**body, "disclosures_and_watch": "- No unusual disclosure events were recorded in the window, so nothing needs watching."}
+    res2 = generate_daily_memo(ctx, use_llm=True, generator_fn=lambda p, **_: {"text": json.dumps(english)})
+    assert isinstance(res2, MemoDraft) and res2.source_kind == MemoSourceKind.DETERMINISTIC_TEMPLATE
+
+
+def test_llm_flag_strings_never_call_the_generator() -> None:
+    calls: list[str] = []
+
+    def _gen(prompt: str, **_: Any) -> dict[str, Any]:
+        calls.append(prompt)
+        return {"text": None}
+
+    cfg = load_desk_workflow_config()
+    for raw in ("false", "nonsense", "0", ""):
+        memo_cfg = dict(cfg.get("memo", {}), llm_enabled=raw)
+        ctx = _ctx_with(desk_cfg={**cfg, "memo": memo_cfg})
+        res = generate_daily_memo(ctx, generator_fn=_gen)
+        assert calls == [], raw
+        assert isinstance(res, MemoDraft) and res.guard_meta.source == "deterministic_template"
+
+
+def test_retrieval_cites_one_passage_per_distinct_document_first() -> None:
+    from rag.retriever import Hit
+    from risk.desk.memo import _retrieve_citations
+
+    sources = {d: {"doc_id": d, "kind": "regulation", "issued": "2020-01-01", "doc_number": d} for d in ("A", "B", "C", "D")}
+
+    def _hits(query: str, k: int) -> list[Hit]:
+        docs = {"q1": ["A", "A", "B"], "q2": ["A", "A", "C"], "q3": ["A", "D", "A"]}[query]
+        return [Hit(chunk={"chunk_id": f"{query}:{i}", "doc_id": d, "citation": f"{d} {i}", "text": "x"},
+                    score=10.0 - i, bm25_rank=i + 1, source=sources[d]) for i, d in enumerate(docs)]
+
+    cits, _ = _retrieve_citations(_StubRetriever(_hits, sources), ["q1", "q2", "q3"], rag_mode="bm25",  # type: ignore[arg-type]
+                                  max_passages=4, as_of=date(2026, 12, 11))
+    assert {c.doc_id for c in cits} == {"A", "B", "C", "D"}
+    assert len(cits) == 4
+
+
+def test_committed_index_returns_trigger_specific_regulations_offline() -> None:
+    """Integration check against the committed index (BM25, no network): the tax-violation amendment
+    (QĐ 1205), the disclosure circular (TT 96) and margin lending (TT 121) are actually retrievable."""
+    ctx = _ctx_with()  # official lists carry today's tax_violation addition; disclosures in window
+    assert any(_TAX_QUERY_MARK in q for q in ctx.retrieval_queries)
+    docs = {c.doc_id for c in ctx.citations}
+    assert {"qd87_2017_ubck", "qd1205_2017_ubck", "tt96_2020", "tt121_2020"} <= docs, docs
+    assert isinstance(build_deterministic_memo(ctx), MemoDraft)
+
+
+class _FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.slept = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, s: float) -> None:
+        self.slept += s
+        self.now += s
+
+
+def test_query_embedding_retries_are_bounded_by_the_retrieval_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    import types
+
+    import rag.embeddings as emb_mod
+    import risk.desk.memo as memo_mod
+
+    clock = _FakeClock()
+    fake_time = types.SimpleNamespace(monotonic=clock.monotonic, sleep=clock.sleep, time=clock.monotonic)
+    monkeypatch.setattr(emb_mod, "time", fake_time)
+    monkeypatch.setattr(memo_mod, "time", fake_time)
+    posts: list[float] = []
+
+    class _QuotaSession:
+        def post(self, *a: Any, timeout: float = 0, **k: Any):
+            posts.append(timeout)
+            clock.now += 1.0  # each request takes a second
+            return types.SimpleNamespace(status_code=429, text="quota", json=lambda: {})
+
+    monkeypatch.setattr(emb_mod.requests, "Session", _QuotaSession)
+    monkeypatch.setattr(memo_mod, "get_gemini_api_key", lambda: "k")
+    cfg = load_desk_workflow_config()["memo"]
+    retriever = memo_mod._default_memo_retriever("hybrid", cfg)
+    ctx = _ctx_with(retriever=retriever)
+    budget = float(cfg["embed_total_budget_seconds"])
+    assert clock.now - 1000.0 <= budget + 1.0, (clock.now - 1000.0, clock.slept)
+    assert all(t <= float(cfg["embed_timeout_seconds"]) for t in posts)
+    assert ctx.mode_used.startswith("bm25") and ctx.citations
