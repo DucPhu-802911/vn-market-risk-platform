@@ -17,6 +17,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from functools import lru_cache
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -1374,6 +1375,13 @@ def _load_prev_call_rows(repo: Any, workspace_id: UUID, as_of: date, policy_id: 
     return rows, prev_date
 
 
+def _draft_request_hash(body: "DraftMemoRequest") -> str:
+    """Hash of the draft request as sent: a retried key must repeat the same request."""
+    canonical = json.dumps({"kind": "draft_memo", "as_of": body.as_of.isoformat() if body.as_of else None,
+                            "use_llm": body.use_llm}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _reject_account_ids_in_text(texts: Any, account_ids: list[str]) -> None:
     from risk.desk.memo import _contains_account_pii
 
@@ -1468,6 +1476,21 @@ def draft_memo(
     if actor.role not in {"maker", "checker"}:
         raise HTTPException(status_code=403, detail="Drafting a memo requires the maker or checker role.",
                             headers=_NO_STORE_HEADERS)
+
+    # A retry of an already answered request replays its stored result before anything is rebuilt:
+    # rebuilding from later state (new decisions, a new snapshot) would differ and turn a retry into 409.
+    request_hash = _draft_request_hash(body)
+    try:
+        replay = repo.rpc("desk_memo_request_replay", {"p_workspace_id": workspace_id,
+                                                       "p_idempotency_key": idem_uuid,
+                                                       "p_actor_id": actor.user_id,
+                                                       "p_request_hash": request_hash})
+    except DeskRepositoryError as exc:
+        _raise_http(map_repository_error(exc))
+    if replay is not None:
+        if not isinstance(replay, dict):
+            raise HTTPException(status_code=503, detail="Desk service unavailable", headers=_NO_STORE_HEADERS)
+        return _json_response(replay, status_code=200)
 
     # Only the latest session can be rebuilt: carried-forward proposals are re-dated to each new run,
     # so an older session's proposal set (and its decisions) cannot be reconstructed from live rows.
@@ -1567,8 +1590,9 @@ def draft_memo(
     )
     try:
         # Atomic: the SQL re-checks the workspace's current snapshot under the workspace row lock.
-        published = repo.rpc("desk_publish_memo_checked", {"p_workspace_id": workspace_id, "p_payload": payload,
-                                                           "p_expected_snapshot_id": meta["snapshot_id"]})
+        published = repo.rpc("desk_publish_memo_requested", {"p_workspace_id": workspace_id, "p_payload": payload,
+                                                             "p_expected_snapshot_id": meta["snapshot_id"],
+                                                             "p_request_hash": request_hash})
     except DeskRepositoryError as exc:
         _raise_http(map_repository_error(exc))
     if not isinstance(published, dict):

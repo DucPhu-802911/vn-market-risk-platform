@@ -1856,3 +1856,80 @@ def test_checked_memo_publish_refuses_a_superseded_snapshot(desk_pg_db: str) -> 
                     cur.execute("SET LOCAL ROLE authenticated")
                     cur.execute("SELECT public.desk_publish_memo_checked(%s, %s::jsonb, %s)",
                                 (ws_id, json.dumps(payload), snap_new))
+
+
+def test_memo_draft_retry_replays_by_request_not_by_regenerated_content(desk_pg_db: str) -> None:
+    """20261222: a retried draft key replays its stored result; another request or caller is a conflict."""
+    import psycopg
+    from psycopg import errors
+
+    ws_id, maker_id, checker_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    h1, h2 = "a" * 64, "b" * 64
+    with psycopg.connect(desk_pg_db, autocommit=True) as conn:
+        ids = _seed_ws_for_memo(conn, ws_id, kind="demo", generation=1, maker_id=maker_id, checker1_id=checker_id)
+        book_id, snap_id = uuid.uuid4(), uuid.uuid4()
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO public.loan_books (workspace_id, id, as_of, source_kind, seed, accounts, content_hash) "
+                "VALUES (%s, %s, '2026-12-11', 'synthetic', 42, '[]'::jsonb, 'book-hash-1')", (ws_id, book_id))
+            cur.execute(
+                "INSERT INTO public.call_snapshots (workspace_id, id, as_of, policy_id, book_id, run_id, data_mode, rows, "
+                "content_hash, created_at) VALUES (%s, %s, '2026-12-11', %s, %s, %s, 'full_market_live', '[]'::jsonb, "
+                "'snap-1', '2026-12-11T10:00:00Z')", (ws_id, snap_id, ids["pol_id"], book_id, ids["run_id"]))
+        key = uuid.uuid4()
+
+        def payload(prompt_hash: str, actor: uuid.UUID = maker_id) -> dict[str, Any]:
+            return {**_publish_memo_payload(run_id=ids["run_id"], policy_id=ids["pol_id"], prompt_hash=prompt_hash),
+                    "actor_role": "maker", "actor_id": str(actor), "idempotency_key": str(key)}
+
+        def requested(p: dict[str, Any], request_hash: str) -> dict[str, Any]:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute("SET LOCAL ROLE service_role")
+                    cur.execute("SELECT public.desk_publish_memo_requested(%s, %s::jsonb, %s, %s)",
+                                (ws_id, json.dumps(p), snap_id, request_hash))
+                    return cur.fetchone()[0]
+
+        def replay(actor: uuid.UUID, request_hash: str, k: uuid.UUID = key) -> Any:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute("SET LOCAL ROLE service_role")
+                    cur.execute("SELECT public.desk_memo_request_replay(%s, %s, %s, %s)", (ws_id, k, actor, request_hash))
+                    return cur.fetchone()[0]
+
+        assert replay(maker_id, h1) is None  # unused key
+        first = requested(payload("gen-1"), h1)
+        assert first["created"] is True
+        assert replay(maker_id, h1)["memo_id"] == first["memo_id"]
+
+        # The session moves on (newer run, pointer moved): the same request still replays, even though a
+        # rebuild would now generate different content and the old snapshot is no longer current.
+        new_run = uuid.uuid4()
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO public.desk_runs (workspace_id, id, as_of, input_hash, evidence, data_mode, model_version, "
+                "config_hash) VALUES (%s, %s, '2026-12-12', 'hash-new', '{}'::jsonb, 'full_market_live', 'v1', 'cfg-1')",
+                (ws_id, new_run))
+            cur.execute("UPDATE public.workspaces SET source_run_id = %s WHERE id = %s", (new_run, ws_id))
+        again = requested(payload("gen-2-different-content"), h1)
+        assert again["memo_id"] == first["memo_id"] and again["replayed"] is True and again["status_code"] == 200
+
+        with pytest.raises(errors.ObjectNotInPrerequisiteState):
+            requested(payload("gen-1"), h2)  # same key, another request
+        with pytest.raises(errors.ObjectNotInPrerequisiteState):
+            replay(checker_id, h1)  # same key, another caller
+        with conn.cursor() as cur:
+            cur.execute("SELECT count(*) FROM public.memos WHERE workspace_id = %s", (ws_id,))
+            assert cur.fetchone()[0] == 1
+            # Insert-only binding.
+            with pytest.raises(errors.ObjectNotInPrerequisiteState):
+                cur.execute("UPDATE public.desk_memo_request_keys SET request_hash = %s WHERE workspace_id = %s",
+                            (h2, ws_id))
+
+        for fn, args in (("desk_publish_memo_requested(%s, %s::jsonb, %s, %s)", (ws_id, json.dumps(payload("x")), snap_id, h1)),
+                         ("desk_memo_request_replay(%s, %s, %s, %s)", (ws_id, key, maker_id, h1))):
+            with pytest.raises(errors.InsufficientPrivilege):
+                with conn.transaction():
+                    with conn.cursor() as cur:
+                        cur.execute("SET LOCAL ROLE authenticated")
+                        cur.execute("SELECT public." + fn, args)

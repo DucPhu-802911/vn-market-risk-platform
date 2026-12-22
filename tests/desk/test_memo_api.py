@@ -42,6 +42,8 @@ class _InMemoryMemoRepo(_InMemoryDeskRepo):
         self.memo_revisions: list[dict[str, Any]] = []
         self.rpc_log: list[tuple[str, dict[str, Any]]] = []
         self._memo_idem: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
+        # 20261222_desk_memo_request_replay.sql: key -> (actor, request hash) of the original request
+        self._memo_requests: dict[tuple[str, str], tuple[str, str]] = {}
         snap = self.call_snapshots[0]
         snap["run_id"] = str(self.run_id)
         # What the run's proposal refresh recorded (the API checks the proposal set against it).
@@ -121,9 +123,31 @@ class _InMemoryMemoRepo(_InMemoryDeskRepo):
                     or (ws.get("source_run_id") and str(ws["source_run_id"]) != str(current["run_id"])):
                 raise DeskRepositoryError("[DESK_CONFLICT] session_changed", status_code=400, code="55000")
             return self._publish_memo(str(params["p_workspace_id"]), p)
+        if name == "desk_memo_request_replay":
+            return self._memo_request_replay(str(params["p_workspace_id"]), str(params["p_idempotency_key"]),
+                                             str(params["p_actor_id"]), params["p_request_hash"])
+        if name == "desk_publish_memo_requested":
+            ws_id, p = str(params["p_workspace_id"]), params["p_payload"]
+            key, actor = str(p["idempotency_key"]), str(p["actor_id"])
+            replay = self._memo_request_replay(ws_id, key, actor, params["p_request_hash"])
+            if replay is not None:
+                return replay
+            res = self.rpc("desk_publish_memo_checked", {k: v for k, v in params.items() if k != "p_request_hash"})
+            if (ws_id, key) in self._memo_idem:
+                self._memo_requests.setdefault((ws_id, key), (actor, params["p_request_hash"]))
+            return res
         if name == "desk_memo_transition":
             return self._memo_transition(params)
         return super().rpc(name, params)
+
+    def _memo_request_replay(self, ws_id: str, key: str, actor: str, request_hash: str) -> dict[str, Any] | None:
+        req = self._memo_requests.get((ws_id, key))
+        if req is None:
+            return None
+        if req != (actor, request_hash):
+            raise DeskRepositoryError("[DESK_CONFLICT] idempotency key used with a different request",
+                                      status_code=400, code="55000")
+        return {**self._memo_idem[(ws_id, key)][1], "replayed": True, "status_code": 200}
 
     def _publish_memo(self, ws_id: str, p: dict[str, Any]) -> dict[str, Any]:
         ws = self._ws_guard(ws_id)
@@ -1074,3 +1098,38 @@ def test_draft_ignores_a_previous_snapshot_of_another_policy(memo_env) -> None:
     assert r.status_code == 201, r.text
     body = next(s["body"] for s in r.json()["memo"]["sections"] if s["id"] == "early_warning_calls")
     assert "Biến động so với phiên trước" not in body
+
+
+# -- deferred review findings (follow-up): idempotent draft retries --------------------------------------
+def test_draft_retry_replays_the_stored_result_without_rebuilding(memo_env, monkeypatch) -> None:
+    import risk.desk.memo as memo_mod
+
+    client, repo = memo_env
+    idem = str(uuid.uuid4())
+    first = _draft(client, repo, idem=idem)
+    assert first.status_code == 201, first.text
+    # State moves on after the first answer: a decision lands and a newer snapshot is published.
+    repo.decisions.append({"workspace_id": str(repo.demo_ws_id), "id": str(uuid.uuid4()),
+                           "proposal_id": str(repo.hbs_prop_id), "proposal_revision": 1, "action": "approve",
+                           "created_at": "2026-12-11T05:00:00+00:00"})
+    new_run = str(uuid.uuid4())
+    repo.call_snapshots.insert(0, {**repo.call_snapshots[0], "id": str(uuid.uuid4()), "run_id": new_run})
+    repo.workspaces[str(repo.demo_ws_id)]["source_run_id"] = new_run
+    built: list[int] = []
+    monkeypatch.setattr(memo_mod, "build_memo_context", lambda *a, **k: built.append(1))
+    retry = _draft(client, repo, idem=idem)
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["memo_id"] == first.json()["memo_id"] and retry.json()["replayed"] is True
+    assert built == [] and len(repo.memos) == 1
+
+
+def test_draft_key_reused_for_another_request_or_caller_is_a_conflict(memo_env) -> None:
+    client, repo = memo_env
+    idem = str(uuid.uuid4())
+    assert _draft(client, repo, idem=idem).status_code == 201
+    other_body = client.post(f"/api/desk/workspaces/{repo.demo_ws_id}/memos/draft", json={"as_of": "2026-12-11"},
+                             headers=_h("maker-token", idem))
+    assert other_body.status_code == 409
+    other_actor = _draft(client, repo, token="checker-token", idem=idem)
+    assert other_actor.status_code == 409
+    assert len(repo.memos) == 1
