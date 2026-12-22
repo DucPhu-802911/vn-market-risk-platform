@@ -468,6 +468,14 @@ def test_eod_memo_reports_decisions_as_unverified_not_zero() -> None:
 
     repo = _InMemoryMemoRepo()
     snap = repo.call_snapshots[0]
+    original = repo.page
+
+    def page(table, *args, **kwargs):  # the session's decisions cannot be read
+        if table == "decisions":
+            raise DeskRepositoryError("[DESK_UNAVAILABLE] decisions", status_code=503, code="08006")
+        return original(table, *args, **kwargs)
+
+    repo.page = page  # type: ignore[method-assign]
     res = publish_daily_memo(
         repo=repo, workspace_id=repo.demo_ws_id, as_of=date(2026, 12, 11), run_id=repo.run_id,
         policy_id=repo.pol_v1_id, proposals=repo.proposals, call_rows=snap["rows"], lists=None, events=None,
@@ -921,3 +929,148 @@ def test_decision_paging_follows_vietnam_business_dates(memo_env, monkeypatch) -
     r = _draft(client, repo)
     assert r.status_code == 201, r.text
     assert pages_read == [None, "page-2"]
+
+
+# -- deferred review findings (follow-up): EOD memo inputs and publish confirmation ----------------------
+def _eod_kwargs(repo: _InMemoryMemoRepo, **over: Any) -> dict[str, Any]:
+    snap = repo.call_snapshots[0]
+    base = dict(
+        workspace_id=repo.demo_ws_id, as_of=date(2026, 12, 11), run_id=repo.run_id, policy_id=repo.pol_v1_id,
+        proposals=[{k: v for k, v in p.items() if k not in {"id", "revision"}} for p in repo.proposals],
+        call_rows=snap["rows"], lists=None, events=None,
+        retriever=HybridRetriever(load_index(), embed_query=None), expected_snapshot_id=snap["id"],
+    )
+    base.update(over)
+    return base
+
+
+def _section(repo: _InMemoryMemoRepo, sid: str) -> str:
+    return next(s["body"] for s in repo.memos[-1]["sections"] if s["id"] == sid)
+
+
+def test_eod_memo_counts_the_sessions_stored_decisions() -> None:
+    from scripts.build_desk_state import publish_daily_memo
+
+    repo = _InMemoryMemoRepo()
+    repo.decisions.extend([
+        {"workspace_id": str(repo.demo_ws_id), "id": str(uuid.uuid4()), "proposal_id": str(repo.hbs_prop_id),
+         "proposal_revision": 1, "action": "approve", "created_at": "2026-12-11T04:00:00+00:00"},
+        # 01:30 ICT on the session day = previous UTC date: still the session's decision
+        {"workspace_id": str(repo.demo_ws_id), "id": str(uuid.uuid4()), "proposal_id": str(repo.aaa_prop_id),
+         "proposal_revision": 1, "action": "override", "created_at": "2026-12-10T18:30:00+00:00"},
+    ])
+    res = publish_daily_memo(repo=repo, **_eod_kwargs(repo))
+    assert res["status"] == "published"
+    body = _section(repo, "proposals_and_decisions")
+    assert "Tiến độ xử lý của bàn rủi ro: 2 lượt xử lý (phê duyệt: 1, ghi đè: 1)." in body
+
+
+def test_eod_memo_reports_a_verified_session_without_decisions_as_zero() -> None:
+    from scripts.build_desk_state import publish_daily_memo
+
+    repo = _InMemoryMemoRepo()
+    res = publish_daily_memo(repo=repo, **_eod_kwargs(repo))
+    assert res["status"] == "published"
+    assert "Tiến độ xử lý của bàn rủi ro: 0 lượt xử lý" in _section(repo, "proposals_and_decisions")
+
+
+def test_eod_memo_decisions_unverified_when_stored_proposals_are_incomplete() -> None:
+    from scripts.build_desk_state import publish_daily_memo
+
+    repo = _InMemoryMemoRepo()
+    kwargs = _eod_kwargs(repo)
+    kwargs["proposals"] = [*kwargs["proposals"], {**kwargs["proposals"][0], "ticker": "CCC"}]  # 3 built, 2 stored
+    res = publish_daily_memo(repo=repo, **kwargs)
+    assert res["status"] == "published"
+    assert "chưa xác minh được dữ liệu xử lý của phiên" in _section(repo, "proposals_and_decisions")
+
+
+def test_eod_memo_keeps_a_verified_empty_disclosure_table() -> None:
+    from ingestion.disclosures import DISCLOSURE_EVENT_COLUMNS
+    import pandas as pd
+    from scripts.build_desk_state import publish_daily_memo
+
+    repo = _InMemoryMemoRepo()
+    res = publish_daily_memo(repo=repo, **_eod_kwargs(repo, events=pd.DataFrame(columns=DISCLOSURE_EVENT_COLUMNS)))
+    assert res["status"] == "published"
+    body = _section(repo, "disclosures_and_watch").lower()
+    assert "không ghi nhận sự kiện công bố thông tin bất thường" in body
+
+
+@pytest.mark.parametrize("response", [None, {}, [], "ok", {"memo_id": None, "created": True},
+                                      {"memo_id": "not-a-uuid", "created": True},
+                                      {"memo_id": str(uuid.UUID(int=7))},
+                                      {"memo_id": str(uuid.UUID(int=7)), "created": "yes"}])
+def test_eod_memo_never_reports_an_unconfirmed_publish_as_published(response) -> None:
+    from scripts.build_desk_state import publish_daily_memo
+
+    repo = _InMemoryMemoRepo()
+    original = repo.rpc
+
+    def rpc(name, params):
+        if name == "desk_publish_memo_checked":
+            return response
+        return original(name, params)
+
+    repo.rpc = rpc  # type: ignore[method-assign]
+    res = publish_daily_memo(repo=repo, **_eod_kwargs(repo))
+    assert res["status"] == "unconfirmed" and res["error"] == "invalid_publish_response"
+    assert "memo_id" not in res
+
+
+def test_eod_memo_compares_with_the_previous_weekdays_snapshot() -> None:
+    from scripts.build_desk_state import publish_daily_memo
+
+    repo = _InMemoryMemoRepo()
+    snap = repo.call_snapshots[0]
+    prev_row = {**snap["rows"][0], "status_stress": "OK", "shortfall_vnd": 0, "newly_crossing": False}
+    repo.call_snapshots.append({**snap, "id": str(uuid.uuid4()), "as_of": "2026-12-10", "run_id": str(uuid.uuid4()),
+                                "rows": [prev_row]})
+    res = publish_daily_memo(repo=repo, **_eod_kwargs(repo))
+    assert res["status"] == "published"
+    assert "Biến động so với phiên trước: gọi ký quỹ" in _section(repo, "early_warning_calls")
+
+
+def test_eod_memo_without_a_previous_snapshot_states_no_comparison() -> None:
+    from scripts.build_desk_state import publish_daily_memo
+
+    repo = _InMemoryMemoRepo()
+    res = publish_daily_memo(repo=repo, **_eod_kwargs(repo))
+    assert res["status"] == "published"
+    assert "Biến động so với phiên trước" not in _section(repo, "early_warning_calls")
+
+
+
+def test_eod_memo_compares_proposals_with_the_previous_session() -> None:
+    from scripts.build_desk_state import publish_daily_memo
+
+    repo = _InMemoryMemoRepo()
+    prev = [{**{k: v for k, v in p.items() if k not in {"id", "revision"}}, "as_of": "2026-12-10",
+             "action": "no_change"} for p in repo.proposals]
+    res = publish_daily_memo(repo=repo, **_eod_kwargs(repo), prev_proposals=prev,
+                             prev_proposals_as_of=date(2026, 12, 10))
+    assert res["status"] == "published"
+    assert "So với phiên trước, số đề xuất cần xử lý" in _section(repo, "market_overview")
+
+
+def test_draft_compares_calls_with_the_previous_weekdays_snapshot(memo_env) -> None:
+    client, repo = memo_env
+    snap = repo.call_snapshots[0]
+    prev_row = {**snap["rows"][0], "status_stress": "OK", "shortfall_vnd": 0, "newly_crossing": False}
+    repo.call_snapshots.append({**snap, "id": str(uuid.uuid4()), "as_of": "2026-12-10", "run_id": str(uuid.uuid4()),
+                                "rows": [prev_row]})
+    r = _draft(client, repo)
+    assert r.status_code == 201, r.text
+    body = next(s["body"] for s in r.json()["memo"]["sections"] if s["id"] == "early_warning_calls")
+    assert "Biến động so với phiên trước: gọi ký quỹ" in body
+
+
+def test_draft_ignores_a_previous_snapshot_of_another_policy(memo_env) -> None:
+    client, repo = memo_env
+    snap = repo.call_snapshots[0]
+    repo.call_snapshots.append({**snap, "id": str(uuid.uuid4()), "as_of": "2026-12-10", "policy_id": str(uuid.uuid4()),
+                                "run_id": str(uuid.uuid4())})
+    r = _draft(client, repo)
+    assert r.status_code == 201, r.text
+    body = next(s["body"] for s in r.json()["memo"]["sections"] if s["id"] == "early_warning_calls")
+    assert "Biến động so với phiên trước" not in body

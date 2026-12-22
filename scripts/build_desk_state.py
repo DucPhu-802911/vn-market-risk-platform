@@ -373,6 +373,9 @@ def build_desk_state(
     ohlcv_dates = pd.to_datetime(ohlcv_cut["date"], errors="coerce").dt.date
     ohlcv_cut = ohlcv_cut.loc[ohlcv_dates.notna() & (ohlcv_dates <= effective_as_of)].copy()
 
+    # Source presence is tracked separately from content: a missing feed is "unavailable" to the memo,
+    # an existing but empty one is a verified empty observation (load_lists returns an empty table either way).
+    lists_available = ("lists" in inp and inp["lists"] is not None) or Path(DEFAULT_LISTS_PATH).exists()
     lists = inp["lists"] if ("lists" in inp and inp["lists"] is not None) else load_lists(DEFAULT_LISTS_PATH)
     universe_history = (
         inp["universe_history"]
@@ -395,10 +398,13 @@ def build_desk_state(
 
     if "events" in inp and inp["events"] is not None:
         events = inp["events"]
+        events_available = True
     elif injected_ohlcv:
         events = pd.DataFrame()
+        events_available = False
     else:
-        events = pd.read_csv(DEFAULT_EVENTS_PATH, dtype=str).fillna("") if DEFAULT_EVENTS_PATH.exists() else pd.DataFrame()
+        events_available = Path(DEFAULT_EVENTS_PATH).exists()
+        events = pd.read_csv(DEFAULT_EVENTS_PATH, dtype=str).fillna("") if events_available else pd.DataFrame()
 
     if "financials" in inp and inp["financials"] is not None:
         financials = inp["financials"]
@@ -862,8 +868,8 @@ def build_desk_state(
         policy_approved_at=policy_snapshot.version.approved_at,
         proposals=proposal_rows,
         call_rows=call_snapshot.rows,
-        lists=lists,
-        events=events,
+        lists=lists if lists_available else None,
+        events=events if events_available else None,
         use_llm=bool(memo_use_llm),
     )
 
@@ -920,6 +926,14 @@ def build_desk_state(
     if job_uuid is not None:
         publish_payload["job_id"] = str(job_uuid)
 
+    if memo_eligible:
+        # The previous session's proposal set exists only until this publish re-dates carried rows to
+        # the new run: read (and verify) it now for the memo's session-over-session comparison.
+        prev_rows, prev_rows_as_of = _read_prev_session_proposals(
+            active_repo, ws_uuid, resolved_expected_source_run_id, call_snapshot.as_of
+        )
+        memo_kwargs.update(prev_proposals=prev_rows, prev_proposals_as_of=prev_rows_as_of)
+
     published = active_repo.rpc(
         "desk_publish_run",
         {
@@ -943,6 +957,167 @@ def build_desk_state(
 # ---------------------------------------------------------------------------
 # Daily memo (Phase 4 Task 4): deterministic Vietnamese memo after each EOD run
 # ---------------------------------------------------------------------------
+_MEMO_READ_PAGE_LIMIT = 200
+_MEMO_PROPOSAL_PAGES = 10
+_MEMO_DECISION_PAGES = 5
+
+
+class _MemoStateUnverifiable(Exception):
+    """Stored workspace state the memo would rely on could not be read completely."""
+
+
+def _memo_page_rows(
+    repo: Any, table: str, workspace_id: UUID, *, filters: Mapping[str, Any] | None, max_pages: int,
+    stop: Any = None,
+) -> list[dict[str, Any]]:
+    """Read up to ``max_pages`` pages; raise instead of silently truncating or accepting malformed pages."""
+    rows: list[dict[str, Any]] = []
+    cursor: Any = None
+    for _ in range(max_pages):
+        page = repo.page(table, workspace_id, cursor=cursor, limit=_MEMO_READ_PAGE_LIMIT,
+                         filters=dict(filters) if filters is not None else None)
+        if not isinstance(page, Mapping):
+            raise _MemoStateUnverifiable(table)
+        items = page.get("items")
+        if items is None:
+            items = []
+        if not isinstance(items, list) or not all(isinstance(r, Mapping) for r in items):
+            raise _MemoStateUnverifiable(table)
+        rows.extend(dict(r) for r in items)
+        cursor = page.get("next_cursor")
+        if cursor is None or (stop is not None and items and stop(items[-1])):
+            return rows
+    raise _MemoStateUnverifiable(table)
+
+
+def _row_vn_date(row: Mapping[str, Any]) -> date:
+    from risk.desk.memo import _to_vn_business_date
+
+    try:
+        d = _to_vn_business_date(row.get("created_at"))
+    except (TypeError, ValueError):
+        d = None
+    return d or date.max  # an unreadable timestamp never stops the read early
+
+
+def _refresh_row_count(repo: Any, workspace_id: UUID, run_id: Any) -> int | None:
+    """Rows the run's proposal refresh recorded in the audit trail (None when no record exists)."""
+    events = _memo_page_rows(repo, "audit_log", workspace_id, max_pages=1, filters={
+        "entity_type": "desk_run", "entity_id": run_id, "action": "proposal_refresh_completed",
+    })
+    for ev in events:
+        count = (ev.get("after_state") or {}).get("row_count") if isinstance(ev.get("after_state"), Mapping) else None
+        if isinstance(count, int) and not isinstance(count, bool):
+            return count
+    return None
+
+
+def _read_prev_session_proposals(
+    repo: Any, workspace_id: UUID, source_run_id: UUID | None, as_of: date,
+) -> tuple[list[dict[str, Any]] | None, date | None]:
+    """The previous session's verified proposal set, read BEFORE this run re-dates carried rows.
+
+    Only the workspace's current run counts, every active row must carry one session date strictly
+    before ``as_of``, and the row count must equal what that run's proposal refresh recorded.
+    Anything else returns ``(None, None)``: the memo then reports the comparison as unavailable.
+    """
+    if repo is None or source_run_id is None:
+        return None, None
+    try:
+        rows = [
+            r for r in _memo_page_rows(repo, "proposals", workspace_id, filters={"run_id": source_run_id},
+                                       max_pages=_MEMO_PROPOSAL_PAGES)
+            if str(r.get("status") or "") != "superseded"
+        ]
+        expected = _refresh_row_count(repo, workspace_id, source_run_id)
+        dates = {str(r.get("as_of") or "")[:10] for r in rows}
+        if expected is None or len(rows) != expected or len(dates) > 1:
+            return None, None
+        prev_date = date.fromisoformat(next(iter(dates))) if dates else None
+    except Exception:  # noqa: BLE001 - a comparison that cannot be verified is reported unavailable
+        return None, None
+    if prev_date is None or prev_date >= as_of:
+        return None, None
+    return rows, prev_date
+
+
+def _read_prev_call_rows(
+    repo: Any, workspace_id: UUID, as_of: date, policy_id: Any,
+) -> tuple[list[dict[str, Any]] | None, date | None]:
+    """The previous weekday's call snapshot under the same policy, when exactly one exists."""
+    from risk.desk.memo import _previous_weekday
+
+    if repo is None or policy_id is None:
+        return None, None
+    prev_date = _previous_weekday(as_of)
+    try:
+        page = repo.page("call_snapshots", workspace_id, cursor=None, limit=2,
+                         filters={"as_of": prev_date.isoformat(), "policy_id": str(policy_id)})
+        items = page.get("items") if isinstance(page, Mapping) else None
+    except Exception:  # noqa: BLE001
+        return None, None
+    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], Mapping):
+        return None, None
+    snap = items[0]
+    rows = snap.get("rows")
+    if str(snap.get("as_of") or "")[:10] != prev_date.isoformat() or not isinstance(rows, list) \
+            or not all(isinstance(r, Mapping) for r in rows):
+        return None, None
+    return [dict(r) for r in rows], prev_date
+
+
+def _read_session_memo_state(
+    repo: Any, workspace_id: UUID, as_of: date, run_id: UUID, expected_count: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
+    """The run's stored proposals of the session and the session's decisions, read after publishing.
+
+    Decisions point at stored proposal ids and revisions, so they are only attributable against the
+    stored rows. Returns None when either cannot be verified (incomplete set, unreadable pages).
+    """
+    try:
+        stored = [
+            r for r in _memo_page_rows(repo, "proposals", workspace_id, filters={"run_id": run_id},
+                                       max_pages=_MEMO_PROPOSAL_PAGES)
+            if str(r.get("status") or "") != "superseded"
+        ]
+        session = [r for r in stored if str(r.get("as_of") or "")[:10] == as_of.isoformat()]
+        if len(stored) != expected_count or len(session) != expected_count:
+            return None
+        decisions = _memo_page_rows(
+            repo, "decisions", workspace_id, filters=None, max_pages=_MEMO_DECISION_PAGES,
+            # newest first; sessions are Vietnam business days (00:00-07:00 ICT is the previous UTC date)
+            stop=lambda row: _row_vn_date(row) < as_of,
+        )
+    except Exception:  # noqa: BLE001 - unverifiable: the memo says the decisions are unverified
+        return None
+    return session, decisions
+
+
+def _memo_publish_status(published: Any) -> dict[str, Any] | None:
+    """Status of a ``desk_publish_memo_checked`` response, or None when it confirms nothing."""
+    if not isinstance(published, Mapping):
+        return None
+    memo_id = published.get("memo_id")
+    try:
+        memo_id = str(UUID(str(memo_id))) if memo_id is not None else None
+    except ValueError:
+        memo_id = None
+    if memo_id is None:
+        return None
+    flags = {k: published.get(k) for k in ("created", "replayed", "skipped")}
+    if any(v is not None and not isinstance(v, bool) for v in flags.values()):
+        return None
+    if flags["skipped"] is True:
+        status = "skipped"
+    elif flags["replayed"] is True:
+        status = "replayed"
+    elif flags["created"] is True:
+        status = "published"
+    else:
+        return None
+    return {"status": status, "memo_id": memo_id, "skip_reason": published.get("skip_reason")}
+
+
 def publish_daily_memo(
     *,
     repo: Any | None,
@@ -960,8 +1135,14 @@ def publish_daily_memo(
     policy_as_of: date | None = None,
     policy_approved_at: Any = None,
     expected_snapshot_id: Any = None,
+    prev_proposals: Any = None,
+    prev_proposals_as_of: date | None = None,
 ) -> dict[str, Any]:
     """Build the day's memo from the run's own inputs and publish it via ``desk_publish_memo_checked``.
+
+    ``lists`` / ``events`` are None only when the source is unavailable; an empty table is a verified
+    empty observation. With a repository, the session's stored proposals and decisions and the previous
+    weekday's call snapshot (same policy) are read; anything unverifiable is passed as unavailable.
 
     ``expected_snapshot_id`` is the call snapshot the run published; the memo is written only while it
     is still the workspace's current snapshot (same lock as ``desk_publish_run``).
@@ -982,18 +1163,45 @@ def publish_daily_memo(
     if (policy_as_of is not None and policy_as_of > as_of) or (approved_on is not None and approved_on > as_of):
         return {"status": "skipped", "skip_reason": "policy_after_as_of"}
 
+    memo_proposals: list[Any] = list(proposals or [])
+    # Decisions are unverified unless read from the database and attributable to stored proposals.
+    decisions: list[dict[str, Any]] | None = None
+    prev_call_rows: list[dict[str, Any]] | None = None
+    prev_call_rows_as_of: date | None = None
+    if repo is not None and not dry_run:
+        state = _read_session_memo_state(repo, workspace_id, as_of, run_id, len(memo_proposals))
+        if state is not None:
+            memo_proposals, decisions = state
+        prev_call_rows, prev_call_rows_as_of = _read_prev_call_rows(repo, workspace_id, as_of, policy_id)
+
+    prev_inputs: dict[str, Any] = {
+        "prev_proposals": list(prev_proposals) if prev_proposals is not None else None,
+        "prev_proposals_as_of": prev_proposals_as_of if prev_proposals is not None else None,
+        "prev_call_rows": prev_call_rows,
+        "prev_call_rows_as_of": prev_call_rows_as_of,
+    }
     try:
-        ctx = build_memo_context(
-            as_of,
-            proposals=list(proposals or []),
-            # The EOD job cannot see the session's human decisions: the memo says so instead of "0".
-            decisions=None,
-            call_rows=list(call_rows or []),
-            call_rows_as_of=as_of,
-            disclosures=events if events is not None and len(events) else None,
-            official_lists=lists,
-            retriever=retriever,
-        )
+        def _context(prev: Mapping[str, Any]) -> Any:
+            return build_memo_context(
+                as_of,
+                proposals=memo_proposals,
+                decisions=decisions,
+                call_rows=list(call_rows or []),
+                call_rows_as_of=as_of,
+                # None = source unavailable; an empty table is a verified "no events" observation.
+                disclosures=events,
+                official_lists=lists,
+                retriever=retriever,
+                **prev,
+            )
+
+        try:
+            ctx = _context(prev_inputs)
+        except ValueError:
+            if not any(v is not None for v in prev_inputs.values()):
+                raise
+            # The previous-session comparison is optional: a snapshot it cannot use never blocks the memo.
+            ctx = _context({k: None for k in prev_inputs})
         result = generate_daily_memo(ctx, use_llm=use_llm)
     except Exception as exc:  # noqa: BLE001 - the run is already published; report, do not fail the EOD job
         # Type only: validation messages can name the offending key or identifier.
@@ -1033,12 +1241,11 @@ def publish_daily_memo(
             # A newer run of this workspace published meanwhile; its own memo step owns the day.
             return {**summary, "status": "superseded", "skip_reason": "session_changed"}
         return {**summary, "status": "failed", "error": type(exc).__name__}
-    published = published if isinstance(published, dict) else {}
-    summary.update({
-        "status": "skipped" if published.get("skipped") else ("replayed" if published.get("replayed") else "published"),
-        "memo_id": published.get("memo_id"),
-        "skip_reason": published.get("skip_reason"),
-    })
+    confirmed = _memo_publish_status(published)
+    if confirmed is None:
+        # An empty or malformed response confirms nothing: never report it as published.
+        return {**summary, "status": "unconfirmed", "error": "invalid_publish_response"}
+    summary.update(confirmed)
     return summary
 
 

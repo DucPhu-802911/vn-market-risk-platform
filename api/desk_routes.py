@@ -1350,6 +1350,30 @@ def _latest_call_meta(repo: Any, workspace_id: UUID) -> dict[str, Any]:
     return {k: page.get(k) for k in ("as_of", "run_id", "policy_id", "snapshot_id", "status")}
 
 
+def _load_prev_call_rows(repo: Any, workspace_id: UUID, as_of: date, policy_id: Any) -> tuple[list[dict[str, Any]] | None, date | None]:
+    """The previous weekday's call snapshot under the same policy, when exactly one exists.
+
+    Optional context for the memo's session-over-session comparison: anything unreadable or ambiguous
+    makes the comparison unavailable instead of failing the draft.
+    """
+    from risk.desk.memo import _previous_weekday
+
+    prev_date = _previous_weekday(as_of)
+    try:
+        page = repo.page("call_snapshots", workspace_id, cursor=None, limit=2,
+                         filters={"as_of": prev_date.isoformat(), "policy_id": str(policy_id)})
+    except DeskRepositoryError:
+        return None, None
+    items = page.get("items") if isinstance(page, dict) else None
+    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
+        return None, None
+    rows = items[0].get("rows")
+    if str(items[0].get("as_of") or "")[:10] != prev_date.isoformat() or not isinstance(rows, list) \
+            or not all(isinstance(r, dict) for r in rows):
+        return None, None
+    return rows, prev_date
+
+
 def _reject_account_ids_in_text(texts: Any, account_ids: list[str]) -> None:
     from risk.desk.memo import _contains_account_pii
 
@@ -1493,17 +1517,32 @@ def draft_memo(
     ):
         raise _memo_conflict("The session changed while the memo inputs were read; retry.", "session_changed")
     events, lists = _load_memo_feeds()
-    try:
-        ctx = build_memo_context(
+    # Previous-session call comparison (G6 / 6.5). The previous session's proposal set cannot be
+    # reconstructed here: carried rows are re-dated to each new run, so prev_proposals stays unavailable.
+    prev_call_rows, prev_call_rows_as_of = _load_prev_call_rows(repo, workspace_id, as_of, meta["policy_id"])
+    retriever = _memo_retriever()
+
+    def _context(with_prev: bool) -> Any:
+        return build_memo_context(
             as_of,
             proposals=proposals,
             decisions=decisions,
             call_rows=call_rows,
             call_rows_as_of=as_of,
+            prev_call_rows=prev_call_rows if with_prev else None,
+            prev_call_rows_as_of=prev_call_rows_as_of if with_prev else None,
             disclosures=events,
             official_lists=lists,
-            retriever=_memo_retriever(),
+            retriever=retriever,
         )
+
+    try:
+        try:
+            ctx = _context(prev_call_rows is not None)
+        except ValueError:
+            if prev_call_rows is None:
+                raise
+            ctx = _context(False)  # an unusable previous snapshot never blocks the session's memo
     except ValueError as exc:
         raise HTTPException(status_code=422, detail={"message": "Memo inputs failed validation.",
                                                        "code": "memo_inputs_invalid"},
