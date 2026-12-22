@@ -2315,18 +2315,6 @@ def test_unknown_exchange_bucket_has_its_own_validator_scope() -> None:
     assert "UNKNOWN: 0 gọi ký quỹ, 1 giải chấp" in draft.rendered_markdown
 
 
-def test_llm_flag_strings_fail_closed() -> None:
-    def _no_llm(*a: Any, **k: Any) -> dict[str, Any]:
-        raise AssertionError("string 'false' must not enable the LLM path")
-
-    cfg = load_desk_workflow_config()
-    for raw in ("false", "nonsense"):
-        memo_cfg = dict(cfg.get("memo", {}), llm_enabled=raw)
-        ctx = _ctx_with(desk_cfg={**cfg, "memo": memo_cfg})
-        res = generate_daily_memo(ctx, generator_fn=_no_llm)
-        assert isinstance(res, MemoDraft) and res.source_kind == MemoSourceKind.DETERMINISTIC_TEMPLATE
-
-
 def test_official_list_changes_compare_with_previous_trading_session() -> None:
     lists = _sample_official_lists()
     weekend = lists.iloc[[0]].copy()
@@ -2666,3 +2654,80 @@ def test_invalid_call_snapshot_dates_are_rejected_before_any_aggregation(
             retriever=_offline_retriever(), **kwargs,
         )
     assert calls == []
+
+
+def _det_sections_and_ctx():
+    ctx = _ctx_with()
+    draft = build_deterministic_memo(ctx)
+    assert isinstance(draft, MemoDraft)
+    return ctx, [{"id": s.id, "title": s.title, "body": s.body} for s in draft.sections]
+
+
+def _validate(ctx, sections):
+    from risk.desk.memo import collect_bound_measure_values
+
+    return validate_memo_output(sections, collect_memo_allowed_numbers(ctx), ctx.citations,
+                                bound_values=collect_bound_measure_values(ctx.prompt_facts))
+
+
+def test_validator_requires_exactly_the_five_fixed_sections() -> None:
+    ctx, secs = _det_sections_and_ctx()
+    assert _validate(ctx, secs).passed
+    dup = _validate(ctx, [*secs, dict(secs[1])])
+    assert not dup.passed and any("Duplicate" in e for e in dup.structure_errors)
+    extra = _validate(ctx, [*secs, {"id": "bonus", "title": "6. Khác", "body": "Ghi chú thêm của người viết."}])
+    assert not extra.passed and any("Unexpected" in e for e in extra.structure_errors)
+    retitled = [dict(s) for s in secs]
+    retitled[0]["title"] = "1. Tổng quan khác"
+    assert not _validate(ctx, retitled).passed
+
+
+def test_validator_rejects_a_non_vietnamese_body() -> None:
+    ctx, secs = _det_sections_and_ctx()
+    secs = [dict(s) for s in secs]
+    secs[3]["body"] = "- No unusual disclosure events were recorded in the window, so nothing needs to be watched today."
+    res = _validate(ctx, secs)
+    assert not res.passed and any("Vietnamese" in e for e in res.structure_errors)
+
+
+def test_llm_json_with_duplicate_or_extra_keys_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    from risk.desk.memo import _parse_llm_sections_json
+
+    ctx, secs = _det_sections_and_ctx()
+    body = {s["id"]: s["body"] for s in secs}
+    good = json.dumps(body, ensure_ascii=False)
+    assert _parse_llm_sections_json(good)[1] == []
+    dup = good[:-1] + ", " + json.dumps({"market_overview": "Bản khác."}, ensure_ascii=False)[1:]
+    assert any("duplicate JSON key" in e for e in _parse_llm_sections_json(dup)[1])
+    extra = json.dumps({**body, "note": "x"}, ensure_ascii=False)
+    assert any("Unexpected JSON key" in e for e in _parse_llm_sections_json(extra)[1])
+
+    calls: list[str] = []
+
+    def _gen(prompt: str, **_: Any) -> dict[str, Any]:
+        calls.append(prompt)
+        return {"text": dup}
+
+    res = generate_daily_memo(ctx, use_llm=True, generator_fn=_gen)
+    assert len(calls) == 2  # rejected, one repair, then deterministic fallback
+    assert isinstance(res, MemoDraft) and res.guard_meta.source == "deterministic_fallback_guard_rejected"
+
+    english = {**body, "disclosures_and_watch": "- No unusual disclosure events were recorded in the window, so nothing needs watching."}
+    res2 = generate_daily_memo(ctx, use_llm=True, generator_fn=lambda p, **_: {"text": json.dumps(english)})
+    assert isinstance(res2, MemoDraft) and res2.source_kind == MemoSourceKind.DETERMINISTIC_TEMPLATE
+
+
+def test_llm_flag_strings_never_call_the_generator() -> None:
+    calls: list[str] = []
+
+    def _gen(prompt: str, **_: Any) -> dict[str, Any]:
+        calls.append(prompt)
+        return {"text": None}
+
+    cfg = load_desk_workflow_config()
+    for raw in ("false", "nonsense", "0", ""):
+        memo_cfg = dict(cfg.get("memo", {}), llm_enabled=raw)
+        ctx = _ctx_with(desk_cfg={**cfg, "memo": memo_cfg})
+        res = generate_daily_memo(ctx, generator_fn=_gen)
+        assert calls == [], raw
+        assert isinstance(res, MemoDraft) and res.guard_meta.source == "deterministic_template"

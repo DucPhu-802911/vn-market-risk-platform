@@ -259,6 +259,8 @@ class MemoValidationResult:
     citation_errors: list[str]
     missing_sections: list[str]
     cited_refs: list[int]
+    # Duplicate/unexpected sections, altered fixed titles, non-Vietnamese bodies.
+    structure_errors: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -2415,6 +2417,8 @@ def validate_memo_output(
     by_id: dict[str, MemoSection] = {}
     missing_sections: list[str] = []
     citation_errors: list[str] = []
+    structure_errors: list[str] = []
+    seen_ids: set[str] = set()
 
     for raw_sec in sections:
         if isinstance(raw_sec, MemoSection):
@@ -2427,10 +2431,23 @@ def validate_memo_output(
             body = _nfc(raw_sec.get("body"))
         else:
             continue
+        # Exactly the five fixed sections, each once, under its fixed title.
+        if sec_id in seen_ids:
+            structure_errors.append(f"Duplicate section '{sec_id}'")
+            continue
+        if sec_id:
+            seen_ids.add(sec_id)
+        if sec_id and sec_id not in FIXED_MEMO_SECTION_TITLES:
+            structure_errors.append(f"Unexpected section '{_nfc(sec_id)[:40]}'")
+            continue
+        if sec_id and _nfc(title) != FIXED_MEMO_SECTION_TITLES[sec_id]:
+            structure_errors.append(f"Section '{sec_id}' does not carry its fixed title")
         if not sec_id or not body:
             if sec_id and sec_id in FIXED_MEMO_SECTION_TITLES and sec_id not in missing_sections:
                 missing_sections.append(sec_id)
             continue
+        if not _looks_vietnamese(body):
+            structure_errors.append(f"Section '{sec_id}' is not written in Vietnamese")
         sec_obj = MemoSection(id=sec_id, title=title or sec_id, body=body)
         normalized_sections.append(sec_obj)
         by_id[sec_id] = sec_obj
@@ -2541,6 +2558,7 @@ def validate_memo_output(
         len(missing_sections) == 0
         and len(rejected_numbers) == 0
         and len(citation_errors) == 0
+        and len(structure_errors) == 0
     )
     return MemoValidationResult(
         passed=passed,
@@ -2549,7 +2567,24 @@ def validate_memo_output(
         citation_errors=citation_errors,
         missing_sections=missing_sections,
         cited_refs=cited_refs_ordered,
+        structure_errors=structure_errors,
     )
+
+
+_WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
+_VI_MIN_WORDS = 8
+_VI_MIN_MARKED_SHARE = 0.2
+
+
+def _looks_vietnamese(body: str) -> bool:
+    """Heuristic output-language check: Vietnamese prose marks a large share of its syllables with
+    diacritics (đ, ă, â, ê, ô, ơ, ư, tone marks); an English draft marks almost none.
+    Short bodies (tickers, figures) are not judged."""
+    words = _WORD_RE.findall(_nfc(body))
+    if len(words) < _VI_MIN_WORDS:
+        return True
+    marked = sum(1 for w in words if any(ord(ch) > 127 for ch in w))
+    return marked / len(words) >= _VI_MIN_MARKED_SHARE
 
 
 _ELIGIBILITY_PASSAGE_RE = re.compile(
@@ -3053,20 +3088,31 @@ def _parse_llm_sections_json(raw_text: str) -> tuple[list[MemoSection], list[str
     if fence_match:
         cleaned = fence_match.group(1).strip()
 
+    def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for k, v in pairs:
+            if k in out:
+                raise ValueError(f"duplicate JSON key '{_nfc(k)[:40]}'")
+            out[k] = v
+        return out
+
     try:
-        parsed = json.loads(cleaned)
+        parsed = json.loads(cleaned, object_pairs_hook=_no_duplicate_keys)
     except ValueError as exc:
         return [], [f"Invalid JSON output: {exc}"]
 
     if not isinstance(parsed, Mapping):
         return [], ["LLM output JSON must be an object keyed by fixed section IDs"]
 
+    errors = [f"Unexpected JSON key '{_nfc(k)[:40]}'" for k in parsed if k not in FIXED_MEMO_SECTION_TITLES]
     sections: list[MemoSection] = []
     for sec_id, title in FIXED_MEMO_SECTIONS:
         val = parsed.get(sec_id)
         if isinstance(val, str) and val.strip():
             sections.append(MemoSection(id=sec_id, title=title, body=_nfc(val)))
-    return sections, []
+        elif val is not None and not isinstance(val, str):
+            errors.append(f"Section '{sec_id}' must be a JSON string")
+    return sections, errors
 
 
 def _build_repair_suffix(
@@ -3239,8 +3285,10 @@ def generate_daily_memo(
             extra_errors.append("Forbidden customer account identifier detected in LLM output")
 
         val = validate_memo_output(
-        sections, allowed_numbers, ctx.citations, bound_values=collect_bound_measure_values(ctx.prompt_facts)
-    )
+            sections, allowed_numbers, ctx.citations, bound_values=collect_bound_measure_values(ctx.prompt_facts)
+        )
+        # Structure/language errors go to the repair turn (a non-Vietnamese draft is repaired or replaced).
+        extra_errors.extend(val.structure_errors)
         return sections, rendered, val, extra_errors, pii_found
 
     rem1 = deadline - time.monotonic()
