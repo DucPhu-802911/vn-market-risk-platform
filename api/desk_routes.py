@@ -38,6 +38,7 @@ from risk.desk.contracts import (
     DeskActor,
     DeskJobStatus,
     ExportReceipt,
+    ProposalAction,
     ProposalStatus,
     TransitionCommand,
     TransitionKind,
@@ -484,6 +485,7 @@ def list_proposals(
     workspace_id: UUID,
     as_of: date | None = Query(default=None),
     status: ProposalStatus | None = Query(default=None),
+    action: list[ProposalAction] | None = Query(default=None),
     cursor: str | None = Query(default=None),
     limit: int = Query(default=DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
     authorization: str | None = Header(default=None),
@@ -499,6 +501,8 @@ def list_proposals(
         filters["as_of"] = as_of
     if status is not None:
         filters["status"] = status.value
+    if action:
+        filters["action"] = sorted({a.value for a in action})
 
     try:
         page = repo.page(

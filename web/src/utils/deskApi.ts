@@ -335,10 +335,12 @@ function buildAuthHeaders(accessToken?: string | null, idempotencyKey?: string):
   return headers;
 }
 
-function buildQuery(params: Record<string, string | number | null | undefined>): string {
+function buildQuery(params: Record<string, string | number | readonly string[] | null | undefined>): string {
   const sp = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
-    if (v !== undefined && v !== null && String(v) !== '') {
+    if (Array.isArray(v)) {
+      v.forEach((item) => sp.append(k, item));
+    } else if (v !== undefined && v !== null && String(v) !== '') {
       sp.set(k, String(v));
     }
   }
@@ -355,13 +357,14 @@ export function fetchDeskSession(accessToken?: string | null): Promise<DeskSessi
 
 export function fetchProposals(
   workspaceId: string,
-  opts?: { asOf?: string; status?: string; cursor?: string | null; limit?: number },
+  opts?: { asOf?: string; status?: string; action?: readonly ProposalRow['action'][]; cursor?: string | null; limit?: number },
   accessToken?: string | null,
   signal?: AbortSignal
 ): Promise<DeskPage<ProposalRow>> {
   const qs = buildQuery({
     as_of: opts?.asOf,
     status: opts?.status,
+    action: opts?.action,
     cursor: opts?.cursor,
     limit: opts?.limit ?? 100,
   });

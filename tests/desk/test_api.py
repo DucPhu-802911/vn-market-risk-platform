@@ -31,6 +31,17 @@ def test_validation_responses_are_never_cacheable(desk_api_env):
     assert response.headers.get("cache-control") == "no-store"
 
 
+def test_proposals_can_be_filtered_by_action(desk_api_env, monkeypatch):
+    client, repo = desk_api_env
+    seen = []
+    page = repo.page
+    monkeypatch.setattr(repo, "page", lambda *a, **k: (seen.append(k["filters"]), page(*a, **k))[1])
+    base = f"/api/desk/workspaces/{repo.demo_ws_id}/proposals"
+    assert client.get(f"{base}?action=remove&action=cut_ratio").status_code == 200
+    assert seen == [{"action": ["cut_ratio", "remove"]}]
+    assert client.get(f"{base}?action=other").status_code == 422
+
+
 def test_read_transport_failure_is_sanitized_503(desk_api_env, monkeypatch):
     client, repo = desk_api_env
 

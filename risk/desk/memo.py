@@ -415,11 +415,12 @@ def _fmt_bn(value: float) -> str:
     """Billion-VND amount at the facts' precision (4 dp), trimmed to at least 2 dp.
 
     Facts keep 4 decimals; printing only 2 turned a 1 million VND shortfall into "0.00".
+    From 1 up never exactly 3 dp: a Vietnamese reader takes "15.172 tỷ" for fifteen thousand billion.
     """
     txt = f"{float(value):.4f}"
-    while txt.endswith("0") and len(txt.split(".")[1]) > 2:
-        txt = txt[:-1]
-    return txt
+    if txt.endswith("00"):
+        return txt[:-2]
+    return txt[:-1] if txt.endswith("0") and abs(float(value)) < 1 else txt
 
 
 def _fmt_delta_vi(delta: int | float, unit: str = "", *, decimals: int = 0) -> str:
