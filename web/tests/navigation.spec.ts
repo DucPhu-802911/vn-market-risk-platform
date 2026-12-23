@@ -25,18 +25,19 @@ test('every address opens its screen without errors', async ({ page }) => {
 });
 
 test('refresh and back keep the screen, ticker and filters', async ({ page }) => {
-  await page.goto('/scorecard?tier=E');
+  await page.goto('/scorecard?level=E');
   const rows = page.locator('[data-panel-id="scorecard"] tbody tr, .scr tbody tr');
   await expect(rows.first()).toBeVisible();
   const count = await rows.count();
-  await rows.first().click();
+  await expect(rows.locator('.tier-badge:not(.tier-E)')).toHaveCount(0);
+  await rows.first().locator('.ticker').click();
   await expect(page).toHaveURL(/\/ticker\/[A-Z0-9]+$/);
   const url = page.url();
   await page.reload();
   expect(page.url()).toBe(url);
   await expect(page.locator('main select').first()).toHaveValue(url.split('/').pop()!);
   await page.goBack();
-  await expect(page).toHaveURL(/\/scorecard\?tier=E$/);
+  await expect(page).toHaveURL(/\/scorecard\?level=E$/);
   await expect(rows).toHaveCount(count);
 });
 

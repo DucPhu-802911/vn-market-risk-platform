@@ -45,6 +45,8 @@ const driver = (r: ScorecardRow) =>
     .replace(/^High 20D Volatility /, 'High volatility, ')
     .replace(/^Contained 20D Volatility /, 'Low volatility, ')
     .replace(/^120D Beta /, 'Beta ')
+    .replace(/^Floor Streak: (\d+)D \| Floor 60D: (\d+)$/, (_, s: string, n: string) =>
+      Number(s) > 1 ? `${s} floor closes in a row` : `At floor, ${plural(Number(n), 'floor close')} in 60 days`)
     .replace(/^Floor-Limit Hits 60D: (\d+)$/, (_, n: string) => `${plural(Number(n), 'floor close')} in 60 days`);
 
 const ScoreCell: React.FC<{ row: ScorecardRow }> = ({ row }) => (
