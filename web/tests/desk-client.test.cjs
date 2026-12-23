@@ -1026,3 +1026,29 @@ test('with no cut on the newest date the overview counts its tickers and ignores
   assert.equal(overview.total, 711);
   assert.ok(requests.length <= 7, `${requests.length} requests`);
 });
+
+test('without the AI, a stress answer says when it is not the case that was asked', () => {
+  const load = (file, deps = {}) => {
+    const filename = path.resolve(__dirname, '../src', file);
+    const { outputText } = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    });
+    const exports = {};
+    vm.runInNewContext(outputText, { exports, require: () => deps, Intl }, { filename });
+    return exports;
+  };
+  const { synthesize, askedStress } = load('views/ai/synthesize.ts', { plural: (k, w) => `${k} ${w}s` });
+  const { verifyNumericGrounding } = load('utils/numericGuard.ts');
+  const bundle = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../public/data/dashboard_bundle.json'), 'utf8'));
+  const answer = (q) => {
+    const { answer: text, facts } = synthesize(bundle, 'shock', null, q);
+    assert.equal(verifyNumericGrounding(text, facts).passed, true, text);
+    return text;
+  };
+  assert.match(answer('Stress a 15% fall with 3 floor sessions'), /^This is not the case you asked about \(15% fall with 3 floor sessions\)/);
+  assert.match(answer('stress test giảm 12,5%'), /\(12\.5% fall\)/);
+  assert.doesNotMatch(answer('What does a 10% fall do to the loan book?'), /not the case/);
+  assert.match(answer('What does a 35% fall do?'), /Historical Replay/);
+  const { pct, floorSessions } = askedStress('giảm 15% với 3 phiên khóa sàn');
+  assert.deepEqual([pct, floorSessions], [15, 3]);
+});

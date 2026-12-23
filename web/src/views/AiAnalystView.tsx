@@ -98,7 +98,7 @@ export const AiAnalystView: React.FC<{ bundle: DashboardBundle; onSelectTicker: 
 
     const offline = (note?: string): Partial<TranscriptEntry> => {
       const t0 = performance.now();
-      const syn = synthesize(bundle, intent, ticker);
+      const syn = synthesize(bundle, intent, ticker, q);
       return {
         status: 'done',
         engine: 'offline',

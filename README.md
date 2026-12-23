@@ -361,7 +361,7 @@ For the initial seven-year backfill (about 20 minutes), run `ingestion/crawl_exp
 # Python suite: 1144 collected tests (510 under tests/desk/; Postgres tests require DESK_TEST_DATABASE_URL)
 .\.venv\Scripts\pytest.exe -v
 
-# Web suite: 34 Node tests (web_utils + desk-client) and 35 Playwright E2E tests (web/tests/desk-workflow.spec.ts)
+# Web suite: 35 Node tests (web_utils + desk-client) and 35 Playwright E2E tests (web/tests/desk-workflow.spec.ts)
 Set-Location web; npm ci; npx playwright install chromium; node --test tests/web_utils.test.mjs; npm run test:desk; Set-Location ..
 ```
 
