@@ -1261,7 +1261,7 @@ def _load_call_snapshot_rows(repo: Any, workspace_id: UUID, as_of: date | None) 
                 headers=_NO_STORE_HEADERS,
             )
         if not meta:
-            meta = {k: page.get(k) for k in ("as_of", "run_id", "policy_id", "snapshot_id")}
+            meta = {k: page.get(k) for k in ("as_of", "run_id", "policy_id", "snapshot_id", "ltv_basis")}
         rows.extend(page.get("items") or [])
         cursor_values = page.get("next_cursor")
         if cursor_values is None:
@@ -1361,8 +1361,9 @@ def _latest_call_meta(repo: Any, workspace_id: UUID) -> dict[str, Any]:
     return {k: page.get(k) for k in ("as_of", "run_id", "policy_id", "snapshot_id", "status")}
 
 
-def _load_prev_call_rows(repo: Any, workspace_id: UUID, as_of: date, policy_id: Any) -> tuple[list[dict[str, Any]] | None, date | None]:
-    """The previous weekday's call snapshot under the same policy, when exactly one exists.
+def _load_prev_call_rows(repo: Any, workspace_id: UUID, as_of: date, policy_id: Any,
+                         ltv_basis: Any) -> tuple[list[dict[str, Any]] | None, date | None]:
+    """The previous weekday's call snapshot under the same policy and LTV basis, when exactly one exists.
 
     Optional context for the memo's session-over-session comparison: anything unreadable or ambiguous
     makes the comparison unavailable instead of failing the draft.
@@ -1378,6 +1379,8 @@ def _load_prev_call_rows(repo: Any, workspace_id: UUID, as_of: date, policy_id: 
     items = page.get("items") if isinstance(page, dict) else None
     if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
         return None, None
+    if (items[0].get("ltv_basis") or "approved_collateral") != (ltv_basis or "approved_collateral"):
+        return None, None  # LTVs on different bases are not comparable
     rows = items[0].get("rows")
     if str(items[0].get("as_of") or "")[:10] != prev_date.isoformat() or not isinstance(rows, list) \
             or not all(isinstance(r, dict) for r in rows):
@@ -1415,7 +1418,10 @@ def _reject_account_ids_in_text(texts: Any, account_ids: list[str]) -> None:
 
 
 def _check_memo_policy_cutoff(repo: Any, workspace_id: UUID, policy_id: Any, as_of: date) -> None:
-    """Refuse before any memo input is built when the policy took effect or was approved after as_of."""
+    """Refuse before any memo input is built when the policy took effect after as_of, or was approved after it.
+
+    Same rule as desk_publish_memo: an approved batch that already priced this session's call snapshot is accepted
+    even when the checker approved it after midnight."""
     from risk.desk.memo import _to_vn_business_date
 
     try:
@@ -1430,7 +1436,7 @@ def _check_memo_policy_cutoff(repo: Any, workspace_id: UUID, policy_id: Any, as_
     approved = _to_vn_business_date(policy.get("approved_at")) if policy.get("approved_at") else None
     if eff is None or approved is None:
         raise _memo_conflict("The policy version has no effective or approval date.", "policy_undated")
-    if eff > as_of or approved > as_of:
+    if eff > as_of or (approved > as_of and policy.get("source_kind") != "approved_batch"):
         raise _memo_conflict(
             "The snapshot's policy took effect or was approved after the memo date; a memo for that session "
             "cannot be built from it.",
@@ -1570,7 +1576,8 @@ def draft_memo(
     # Previous-session comparisons (G6 / 6.5): the previous weekday's call snapshot, and the previous
     # session's proposal set from the immutable snapshot stored when that session was published (live
     # rows are re-dated to each new run, so they cannot be used). Absent or unverifiable -> no comparison.
-    prev_call_rows, prev_call_rows_as_of = _load_prev_call_rows(repo, workspace_id, as_of, meta["policy_id"])
+    prev_call_rows, prev_call_rows_as_of = _load_prev_call_rows(
+        repo, workspace_id, as_of, meta["policy_id"], meta.get("ltv_basis"))
     prev_proposals, prev_proposals_as_of = read_prev_proposal_snapshot(repo, workspace_id, as_of)
     has_prev = prev_call_rows is not None or prev_proposals is not None
     retriever = _memo_retriever()
