@@ -1,4 +1,4 @@
-import { PricePoint, RiskTier, TimeframeKey } from '../types/market';
+import type { PricePoint, RiskTier, TimeframeKey } from '../types/market';
 
 export function fmtPct(val: number | null | undefined, digits = 2, showSign = true): string {
   if (val === null || val === undefined || Number.isNaN(val)) return '—';
@@ -63,10 +63,11 @@ export function filterSeriesByTimeframe<T extends { time: string }>(
     case '6M':
       cutoff.setUTCMonth(cutoff.getUTCMonth() - 6);
       break;
-    case 'YTD':
-      cutoff.setUTCMonth(0);
-      cutoff.setUTCDate(1);
-      break;
+    case 'YTD': {
+      // The base of a year-to-date change is the last close of the year before.
+      const first = points.findIndex((p) => p.time >= `${lastDateStr.slice(0, 4)}-01-01`);
+      return points.slice(Math.max(0, first - 1));
+    }
     case '1Y':
       cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 1);
       break;
