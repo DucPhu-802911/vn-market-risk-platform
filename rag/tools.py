@@ -109,7 +109,7 @@ TOOL_DECLARATIONS: List[Dict[str, Any]] = [
                        "definition, limit or legal question. Query in Vietnamese works best.",
         "parameters": {"type": "object", "properties": {
             "query": {"type": "string", "description": "Search query, ideally in Vietnamese."},
-            "k": {"type": "integer", "description": "Passages to return (1-6). Default 4."}}, "required": ["query"]},
+            "k": {"type": "integer", "description": "Passages to return (3-6). Default 4."}}, "required": ["query"]},
     },
 ]
 
@@ -242,7 +242,8 @@ class ToolBox:
     def search_regulations(self, query: str, k: int = 4) -> Dict[str, Any]:
         if self.retriever is None:
             return {"error": "regulation index is not loaded"}
-        k = max(1, min(int(k or 4), 6))
+        # One passage cannot answer a question about two exchanges or two rules, and the model sometimes asks for one.
+        k = max(3, min(int(k or 4), 6))
         res = self.retriever.search(str(query), k=k + 2, mode=AGENT_SEARCH_MODE, deadline=self.deadline)
         hits = res["hits"]
         texts = [h.chunk["text"] for h in hits]

@@ -636,3 +636,13 @@ def test_annex_with_chapter_before_restarted_articles_keeps_its_label() -> None:
     assert all(c.chapter == "Chương I QUY ĐỊNH CHUNG" for c in restarted)
     assert not any("Quy định, Điều" in c.citation for c in chunks)
 
+
+def test_search_returns_enough_passages_when_the_model_asks_for_one() -> None:
+    class OneList:
+        def search(self, query, k, **_):
+            self.k = k
+            return {"hits": [], "mode_used": "vector"}
+
+    box = _box(OneList())
+    box.search_regulations("HOSE HNX price bands", k=1)
+    assert box.retriever.k == 5  # three passages plus two spares
