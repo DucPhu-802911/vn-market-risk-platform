@@ -179,6 +179,10 @@ export const DeskLogin: React.FC<DeskLoginProps> = ({
     setInitializing(true);
     setError(null);
     if (!sessionRef.current) onPhaseRef.current?.('loading');
+    // A sleeping host can also hold the first request open instead of refusing it.
+    const slow = window.setTimeout(() => {
+      if (authGenRef.current === gen && !sessionRef.current) onPhaseRef.current?.('waking');
+    }, 5000);
     try {
       let anonResp: DeskSessionResponse;
       try {
@@ -190,6 +194,7 @@ export const DeskLogin: React.FC<DeskLoginProps> = ({
         if (!(await wakeApi())) throw err;
         anonResp = await fetchDeskSession(null);
       }
+      window.clearTimeout(slow);
       if (authGenRef.current !== gen) return;
       onPhaseRef.current?.('ready');
       const client = getAuthClient(anonResp.demo_login);
@@ -220,6 +225,7 @@ export const DeskLogin: React.FC<DeskLoginProps> = ({
       if (authGenRef.current !== gen) return;
       publishSession(toDeskSession(anonResp));
     } catch (err) {
+      window.clearTimeout(slow);
       if (authGenRef.current !== gen) return;
       const msg =
         err instanceof DeskApiError

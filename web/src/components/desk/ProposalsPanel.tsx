@@ -462,7 +462,7 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
       }
       if (err.status === 409) {
         setConflictBanner(
-          `Not saved: the data changed while ${contextLabel} (409). ${err.message} Review the new evidence, then save again; your note is kept.`
+          `Not saved: the data changed while ${contextLabel} (409). ${err.message.replace(/[.\s]*$/, '.')} Review the new evidence, then save again; your note is kept.`
         );
         void loadData();
         return;

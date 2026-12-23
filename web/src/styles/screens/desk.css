@@ -31,7 +31,15 @@
 /* Not on the proposals panel: containment would trap its fixed review pane. */
 .desk-section, .desk-list, .desk-batches { container-type: inline-size; }
 @container (max-width: 1040px) { .desk .wide, .panel .wide { display: none; } }
-@container (max-width: 640px) { .mid-w { display: none; } }
+@container (max-width: 950px) { .mid-w { display: none; } }
+@container (max-width: 620px) {
+  .desk-section .table th, .desk-section .table td { padding-inline: 8px; }
+  .desk-calls .desk-pair .desk-arrow { display: none; }
+  .desk-calls .desk-pair > * { display: block; width: max-content; }
+  .desk-calls .status { margin: 2px 0; }
+  .desk-calls .desk-pair > span:only-child { max-width: 90px; white-space: normal; }
+  .desk-time { white-space: normal; }
+}
 
 /* Panels other than the lead have no page of their own: keep their inner boxes quiet. */
 .desk-section { padding-bottom: 8px; }
@@ -109,7 +117,7 @@ tr:hover > .desk-inspect { text-decoration: underline; text-underline-offset: 3p
 .desk-pane .drawer-header { padding: 7px 14px 0 27px; min-height: 52px; }
 .desk-pane .drawer-header h2 { font-size: calc(var(--fs-title) - 1px); }
 .desk-pane .drawer-header .icon-btn { color: var(--ink); }
-.desk-pane .drawer-body { padding: 3px 21px 16px 27px; }
+.desk-pane .drawer-body { overflow-x: clip; padding: 3px 21px 16px 27px; }
 .desk-pane .drawer-footer { gap: 18px; padding: 14px 20px 20px; border: 0; }
 .desk-pane .drawer-footer .button { min-width: 117px; height: 43px; font-size: calc(var(--fs-data) + 1px); }
 .desk-pane-message { display: grid; gap: 8px; padding: 8px 20px 0 27px; }
@@ -136,6 +144,7 @@ tr:hover > .desk-inspect { text-decoration: underline; text-underline-offset: 3p
 .desk-compare b { font-size: calc(var(--fs-page) + 2px); font-weight: 700; line-height: 1.25; }
 .desk-compare .is-cut { color: var(--change); }
 .desk-h { padding: 4px 0 11px; font-size: calc(var(--fs-title) - 1px); font-weight: 700; }
+.desk-facts + .desk-h, .desk-evidence-note + .desk-h { padding-top: 18px; }
 .desk-h-note { color: var(--ink-2); font-size: calc(var(--fs-strong) + 1px); font-weight: 400; }
 .desk-facts { border-top: 1px solid var(--line); }
 .desk-facts > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 40.5px; padding: 0 8px; border-bottom: 1px solid var(--line); }
@@ -153,6 +162,7 @@ tr:hover > .desk-inspect { text-decoration: underline; text-underline-offset: 3p
 .desk-ratio .select-wrap { max-width: 200px; }
 .desk-lock { display: flex; align-items: center; gap: 12px; padding: 8px 4px 0; color: var(--ink-2); font-size: var(--fs-data); }
 .desk-lock svg { flex: none; }
+.desk-form #desk-reason { min-height: 66px; height: 66px; }
 .desk-check-note { margin-top: 16px; }
 .desk-members { border-top: 1px solid var(--line); list-style: none; font-size: var(--fs-small); }
 .desk-members > li { padding: 10px 8px 12px; border-bottom: 1px solid var(--line); }

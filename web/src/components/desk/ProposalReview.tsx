@@ -12,6 +12,9 @@ export interface DecisionDraft {
   reason: string;
 }
 
+// The note sits at the end of a scrolling pane: bring a new error above the buttons.
+const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' });
+
 export const ALLOWED_RATIOS = ['0', '20', '30', '40', '50'];
 
 const STEP: Record<ProposalRow['status'], number> = {
@@ -51,7 +54,7 @@ const Evidence: React.FC<{ proposal: ProposalRow; peers: number; scorecardSize: 
       {text && <p className="desk-evidence-note">{text}</p>}
       {risk?.risk_tier && scorecardSize > 0 && (
         <p className="desk-fine">
-          Ranked among {peers > 1 ? peers : 'all'} {p.exchange} tickers. The Scorecard ranks its own {scorecardSize}.
+          Ranked within {p.exchange}{peers > 1 && ` (${peers} tickers on the desk)`}. The Scorecard ranks its own {scorecardSize}.
         </p>
       )}
       {others.length > 0 && (text
@@ -137,7 +140,7 @@ export const ProposalReview: React.FC<{
               aria-describedby={error ? 'desk-reason-error' : undefined}
               onChange={(e) => onDraft({ ...draft, reason: e.target.value })}
             />
-            {error && <div id="desk-reason-error" className="field-error" role="alert">{error}</div>}
+            {error && <div id="desk-reason-error" ref={intoView} className="field-error" role="alert">{error}</div>}
           </div>
           <p className="desk-lock"><Lock size={20} strokeWidth={1.8} aria-hidden="true" /> A different reviewer must approve this batch.</p>
         </div>

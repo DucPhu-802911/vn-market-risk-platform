@@ -28,12 +28,13 @@ export const BatchReview: React.FC<{
   onOpenTicker?: (ticker: string) => void;
   onReload: () => void;
 }> = ({ batch: b, detail, loading, error, policies, canReview, ownBatch, note, onNote, busy, exportHint, secTickers, onOpenTicker, onReload }) => {
+  const name = batchName(b, policies);
   const base = policies.find((p) => p.id === b.base_policy_id);
   return (
     <>
       <div className="desk-pane-head">
-        <span className="desk-pane-name">{batchName(b, policies)}</span>
-        <span className="desk-chip" title={`Batch ${b.id}, revision ${b.revision}`}>{shortId(b.id)}</span>
+        <span className="desk-pane-name">{name}</span>
+        {!name.includes(shortId(b.id)) && <span className="desk-chip" title={`Batch ${b.id}, revision ${b.revision}`}>{shortId(b.id)}</span>}
         <Status of={BATCH_STATUS[b.status]} fallback={b.status} />
       </div>
       {b.status === 'invalidated'
