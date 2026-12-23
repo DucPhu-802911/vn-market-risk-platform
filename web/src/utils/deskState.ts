@@ -1,4 +1,5 @@
 import { fmtScore } from './format';
+import { featureName } from './modelFeatures';
 import type {
   BatchRow,
   CallPageResponse,
@@ -223,7 +224,7 @@ export function formatProposalReasons(
             typeof tr.contribution === 'number'
               ? ` (${tr.contribution >= 0 ? '+' : ''}${tr.contribution.toFixed(3)})`
               : '';
-          return `${tr.feature}${contrib}`;
+          return `${featureName(tr.feature as string)}${contrib}`;
         });
       if (parts.length === 0) continue;
       text = `Model factors: ${parts.join(', ')}`;
@@ -238,7 +239,7 @@ export function formatProposalReasons(
         typeof reason.contribution === 'number'
           ? ` (${reason.contribution >= 0 ? '+' : ''}${reason.contribution.toFixed(3)})`
           : '';
-      text = `${reason.feature}${contrib}`;
+      text = `${featureName(String(reason.feature))}${contrib}`;
     } else {
       text = String(reason.code ?? reason.category ?? 'rule');
     }
