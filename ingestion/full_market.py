@@ -58,6 +58,12 @@ from ingestion.crawl_expanded_universe import (  # noqa: E402
     fetch_symbol_raw,
     process_symbol,
 )
+from ingestion.ohlcv_corrections import (  # noqa: E402
+    apply_corrections,
+    find_new_corrections,
+    load_corrections,
+    repair_full_market,
+)
 from ingestion.sources.cafef import CafeFSource  # noqa: E402
 from ingestion.sources.fallback_api import FallbackAPISource  # noqa: E402
 from ingestion.update_ohlcv_incremental import (  # noqa: E402
@@ -1543,6 +1549,11 @@ def update_full_market_daily(
         wanted = {str(t).strip().upper() for t in only}
         tickers = [t for t in tickers if t in wanted]
 
+    # Repair stored rows first (a correction may have been added by the VN100 refresh since the last run)
+    folder = Path(data_dir).parent
+    corrections = load_corrections(folder / "ohlcv_corrections.csv")
+    repaired = repair_full_market(corrections, data_dir=data_dir)
+
     # Load stored recent window (and full history only for tickers that actually rescale)
     part_stats, _, _ = _scan_partition_ticker_stats(Path(data_dir))
     global_max_dates = [_parse_optional_date(v["last_date"]) for v in part_stats.values() if v.get("last_date")]
@@ -1631,7 +1642,7 @@ def update_full_market_daily(
             clean["date"] = pd.to_datetime(clean["date"]).dt.normalize()
             # Defense in depth: strictly reject intraday bars after cutoff_ts and post-valid_to rows
             clean = clean.loc[clean["date"] <= cutoff_ts]
-            clean = apply_universe_validity(clean, intervals)
+            clean = apply_corrections(apply_universe_validity(clean, intervals), corrections)
 
         old_win = stored_window_by_tk.get(tk)
         if old_win is None or old_win.empty:
@@ -1715,7 +1726,6 @@ def update_full_market_daily(
                 replace_tickers=set(rescaled_tickers.keys()),
             )
 
-    any_changed = bool(changed_recent_frames or rescaled_tickers)
     if changed_recent_frames:
         write_monthly_partitions(
             pd.concat(changed_recent_frames, ignore_index=True),
@@ -1723,6 +1733,11 @@ def update_full_market_daily(
             fetched_at=fetched_at,
             merge=True,
         )
+
+    recent = load_full_market(window_start_d, effective_end_d, data_dir=data_dir, tickers=tickers)
+    corrections, unadjusted = find_new_corrections(recent, folder)
+    repaired.update(repair_full_market(corrections, data_dir=data_dir))
+    any_changed = bool(changed_recent_frames or rescaled_tickers or repaired)
 
     if any_changed:
         if new_quarantines:
@@ -1744,6 +1759,8 @@ def update_full_market_daily(
             "eod_cutoff_date": effective_end_d.isoformat(),
             "window_start": window_start_d.isoformat(),
             "status_counts": statuses,
+            "corrected_tickers": sorted(repaired),
+            "unconfirmed_adjustments": unadjusted,
             "seconds": round(time.monotonic() - t0, 1),
         }
         _atomic_write_text(Path(audit_path), json.dumps(summary, indent=2, ensure_ascii=False, default=str))

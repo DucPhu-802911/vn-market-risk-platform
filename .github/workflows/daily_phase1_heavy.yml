@@ -135,6 +135,7 @@ jobs:
             data/disclosures_audit.json \
             data/status_snapshots \
             data/corporate_actions.csv \
+            data/ohlcv_corrections.csv \
             data/corporate_actions_audit.json)
           if [ -z "$CHANGED" ]; then
             echo "No meaningful Phase 1 heavy artifact changes — nothing to publish."

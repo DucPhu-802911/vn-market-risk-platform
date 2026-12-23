@@ -12,7 +12,9 @@ market close we only need the last few sessions, so this script:
      A factor other than 1.0 means a dividend / bonus issue / split re-adjusted the source history,
      so the stored adj_close history is rescaled by that factor (returns stay exact). Inconsistent
      factors reject the window for that ticker.
-3. Rejected tickers keep their stored history (they are simply not advanced that day) and are
+3. Applies `data/ohlcv_corrections.csv` to the stored rows and to the fresh window, and adds to it any new
+   corporate action that CafeF left unadjusted, once two other sources confirm it (`ohlcv_corrections`).
+4. Rejected tickers keep their stored history (they are simply not advanced that day) and are
    reported; nothing is ever fabricated.
 
 Usage:
@@ -50,6 +52,7 @@ from ingestion.crawl_expanded_universe import (  # noqa: E402
     index_move_limits,
     process_symbol,
 )
+from ingestion.ohlcv_corrections import apply_corrections, find_new_corrections, load_corrections  # noqa: E402
 from risk.config import load_risk_config, load_universe_config  # noqa: E402
 from risk.trading_calendar import trading_day_on_or_before  # noqa: E402
 
@@ -267,6 +270,8 @@ def run_incremental(
         effective_end = min(req_end, cutoff_dt)
 
     stored = pd.read_csv(dataset_path, parse_dates=["date"])
+    corrections = load_corrections(dataset_path.with_name("ohlcv_corrections.csv"))
+    stored = apply_corrections(stored, corrections)
     stored_last = stored["date"].max()
     start = min((stored_last - timedelta(days=lookback_days)).to_pydatetime(), effective_end)
 
@@ -295,12 +300,16 @@ def run_incremental(
         if not clean.empty:
             clean["date"] = pd.to_datetime(clean["date"])
             # Defense in depth: never accept fresh rows dated after the completed-session cutoff.
-            clean = clean.loc[clean["date"] <= cutoff_ts]
+            clean = apply_corrections(clean.loc[clean["date"] <= cutoff_ts], corrections)
         merged, rep = merge_ticker(old.reset_index(drop=True), clean)
         per_ticker[tk] = rep
         frames.append(merged)
 
     out = pd.concat(frames, ignore_index=True)[OUTPUT_COLUMNS]
+    recent = out.loc[out["date"] >= pd.Timestamp(start)]
+    known = len(corrections)
+    corrections, unadjusted = find_new_corrections(recent, dataset_path.parent)
+    out = apply_corrections(out, corrections)
     out["volume"] = out["volume"].astype("int64")
     out["value_vnd"] = out["value_vnd"].astype("int64")
     out = out.sort_values(["ticker", "date"]).reset_index(drop=True)
@@ -329,6 +338,8 @@ def run_incremental(
         "rejected": {tk: r for tk, r in per_ticker.items() if r["status"].startswith("rejected")},
         "rescaled": {tk: r["basis_factor"] for tk, r in per_ticker.items() if "basis_factor" in r},
         "dq_issues": dq_issues,
+        "corrections_added": len(corrections) - known,
+        "unconfirmed_adjustments": unadjusted,
         "seconds": round(time.monotonic() - t0, 1),
     }
 
@@ -336,6 +347,7 @@ def run_incremental(
         statuses.get("appended", 0)
         + statuses.get("rescaled_and_appended", 0)
         + statuses.get("corrected_last_session", 0)
+        + len(corrections) - known
         > 0
     )
     if changed:

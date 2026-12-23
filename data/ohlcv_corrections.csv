@@ -1,0 +1,258 @@
+date,ticker,kind,open,high,low,close,volume,value_vnd,source,factor,reason,evidence
+2020-03-10,ADC,factor,,,,,,,,0.9125,unadjusted cash_dividend 1400 VND/share,"return was -8.75%, adjusted +0.00%; VNDirect +0.00%, Entrade +0.00%"
+2025-05-16,ADP,factor,,,,,,,,0.95779,unadjusted cash_dividend 1300 VND/share,"return was -2.27%, adjusted +2.03%; VNDirect +2.03%, SSI +2.04%, Entrade +2.09%"
+2026-07-03,ADS,factor,,,,,,,,0.8954,unadjusted cash_dividend 1000 VND/share,"return was -0.36%, adjusted -1.99%; VNDirect -1.99%, SSI -1.99%, Entrade -1.99%"
+2022-12-28,AGR,factor,,,,,,,,0.98423,unadjusted bonus 100000:1602,"return was -0.95%, adjusted +0.41%; VNDirect +0.42%, SSI +0.48%, Entrade +0.32%"
+2024-03-06,ANV,row,,,,34.6,,,vndirect,,wrong CafeF close,was 34.15; 3 of VNDirect/SSI/Entrade imply 34.601
+2020-11-27,API,factor,,,,,,,,0.96809,unadjusted cash_dividend 300 VND/share,"return was +0.00%, adjusted +3.30%; VNDirect +3.29%, SSI +3.41%, Entrade +3.11%"
+2022-09-06,API,factor,,,,,,,,0.45455,unadjusted bonus 120%,"return was -12.53%, adjusted +4.96%; VNDirect +5.04%, SSI +4.95%, Entrade +4.95%"
+2020-10-20,ARM,factor,,,,,,,,0.83333,unadjusted bonus 20%,"return was -8.32%, adjusted +10.00%; VNDirect +10.01%, Entrade +9.97%"
+2021-07-07,ASG,factor,,,,,,,,0.83333,unadjusted stock_dividend 100:20,"return was +19.54%, adjusted -0.42%; VNDirect -0.32%, SSI -0.41%, Entrade -0.31%"
+2025-07-09,BAB,factor,,,,,,,,0.983,unadjusted rights 100:10 @ 10000 VND,"return was -0.84%, adjusted +0.90%; VNDirect +0.83%, SSI +0.95%, Entrade +0.95%"
+2020-11-27,BBS,factor,,,,,,,,0.93694,unadjusted cash_dividend 700 VND/share,"return was -6.27%, adjusted -0.00%; VNDirect +0.00%, Entrade +0.00%"
+2022-08-11,BBS,factor,,,,,,,,0.904,unadjusted cash_dividend 1200 VND/share,"return was -0.75%, adjusted -1.77%; VNDirect -1.77%, SSI -1.73%, Entrade -1.73%"
+2022-01-19,BCM,row,,,,72.7,,,vndirect,,wrong CafeF close,was 71; 3 of VNDirect/SSI/Entrade imply 72.7
+2022-01-20,BCM,row,72.5,75.8,71.0,75.8,,,vndirect,,wrong CafeF session prices,was 75.4; 3 of VNDirect/SSI/Entrade imply 75.8
+2026-10-07,BIC,factor,,,,,,,,0.94457,unadjusted cash_dividend 1200 VND/share,"return was -3.93%, adjusted +1.71%; VNDirect +1.71%, SSI +1.71%, Entrade +1.71%"
+2022-01-20,BID,row,43.1,46.7,42.25,46.7,,,vndirect,,wrong CafeF session prices,was 44.4; 3 of VNDirect/SSI/Entrade imply 46.707
+2024-03-06,BID,row,,,,54.4,,,vndirect,,wrong CafeF close,was 54; 3 of VNDirect/SSI/Entrade imply 54.4
+2025-05-19,BMP,factor,,,,,,,,0.95743,unadjusted cash_dividend 6250 VND/share,"return was -3.95%, adjusted +0.32%; VNDirect +0.32%, SSI +0.33%, Entrade +0.33%"
+2022-01-19,BSI,row,34.55,35.3,34.0,35.3,,,vndirect,,wrong CafeF session prices,was 34.8; 3 of VNDirect/SSI/Entrade imply 35.297
+2022-01-20,BSI,row,,,,36.3,,,vndirect,,wrong CafeF close,was 35.55; 3 of VNDirect/SSI/Entrade imply 36.301
+2024-03-06,BSI,row,,,,58.3,,,vndirect,,wrong CafeF close,was 57.6; 3 of VNDirect/SSI/Entrade imply 58.295
+2023-10-06,BVS,factor,,,,,,,,0.96241,unadjusted cash_dividend 1000 VND/share,"return was +9.45%, adjusted +1.56%; VNDirect +1.56%, SSI +1.57%, Entrade +1.57%"
+2021-06-18,C32,factor,,,,,,,,0.95489,unadjusted cash_dividend 1200 VND/share,"return was -2.96%, adjusted +1.57%; VNDirect +1.57%, SSI +1.64%, Entrade +1.64%"
+2022-05-13,CHP,factor,,,,,,,,0.94208,unadjusted cash_dividend 1500 VND/share,"return was -8.11%, adjusted -2.46%; VNDirect -2.46%, SSI -2.43%, Entrade -2.49%"
+2025-08-26,CHP,factor,,,,,,,,0.96471,unadjusted cash_dividend 1200 VND/share,"return was +4.28%, adjusted +0.61%; VNDirect +0.61%, SSI +0.62%, Entrade +0.62%"
+2021-08-04,CII,row,,,,16.55,,,vndirect,,wrong CafeF close,was 16.65; 3 of VNDirect/SSI/Entrade imply 16.549
+2022-01-20,CII,row,,,,34.25,,,vndirect,,wrong CafeF close,was 35.8; 3 of VNDirect/SSI/Entrade imply 34.25
+2020-07-16,CKV,factor,,,,,,,,0.91228,unadjusted cash_dividend 1000 VND/share,"return was +0.00%, adjusted +9.62%; VNDirect +9.61%, Entrade +9.58%"
+2020-07-29,CLH,factor,,,,,,,,0.77586,unadjusted cash_dividend+stock_dividend 1200 VND/share + 20%,"return was -20.12%, adjusted +2.96%; VNDirect +2.96%, SSI +3.03%, Entrade +2.57%"
+2020-05-11,CLM,factor,,,,,,,,0.89944,unadjusted cash_dividend 1800 VND/share,"return was -0.94%, adjusted +0.00%; VNDirect +0.04%, SSI +11.34%, Entrade +0.00%"
+2025-05-15,CLM,factor,,,,,,,,0.975,unadjusted cash_dividend 2000 VND/share,"return was -0.14%, adjusted +2.44%; VNDirect +2.43%, SSI +2.46%, Entrade +2.46%"
+2022-01-20,CTG,row,33.5,35.45,33.1,35.1,,,vndirect,,wrong CafeF session prices,was 34; 3 of VNDirect/SSI/Entrade imply 35.099
+2022-01-20,DBC,row,72.0,74.0,71.1,74.0,,,vndirect,,wrong CafeF session prices,was 73.3; 3 of VNDirect/SSI/Entrade imply 74.009
+2024-03-06,DBC,row,29.75,29.8,29.05,29.05,,,vndirect,,wrong CafeF session prices,was 29.2; 3 of VNDirect/SSI/Entrade imply 29.051
+2022-01-19,DCM,row,,,,29.4,,,vndirect,,wrong CafeF close,was 29.1; 3 of VNDirect/SSI/Entrade imply 29.4
+2024-03-06,DCM,row,,,,34.2,,,vndirect,,wrong CafeF close,was 33.95; 3 of VNDirect/SSI/Entrade imply 34.2
+2023-12-19,DGC,factor,,,,,,,,0.96801,"wrong or missing adjustment, action not in corporate_actions.csv","return was -1.60%; VNDirect +1.65%, SSI +1.65%, Entrade +1.65%"
+2024-03-06,DGC,row,,,,113.0,,,vndirect,,wrong CafeF close,was 111; 3 of VNDirect/SSI/Entrade imply 113
+2026-05-28,DHM,factor,,,,,,,,0.93478,unadjusted cash_dividend 450 VND/share,"return was +168.75%, adjusted +0.00%; VNDirect +0.00%, SSI +0.00%, Entrade +0.00%"
+2023-07-12,DP3,factor,,,,,,,,1.0,adjusted on a day without an ex-date,"return was +170.39%; VNDirect +8.16%, SSI +8.15%, Entrade +8.15%"
+2022-01-19,DPM,row,,,,43.0,,,vndirect,,wrong CafeF close,was 42.6; 3 of VNDirect/SSI/Entrade imply 43.01
+2022-01-20,DPM,row,,,,43.25,,,vndirect,,wrong CafeF close,was 43; 3 of VNDirect/SSI/Entrade imply 43.252
+2021-08-04,DXG,row,,,,21.8,,,vndirect,,wrong CafeF close,was 21.95; 3 of VNDirect/SSI/Entrade imply 21.799
+2022-01-19,DXG,row,,,,31.7,,,vndirect,,wrong CafeF close,was 31.15; 3 of VNDirect/SSI/Entrade imply 31.7
+2022-01-20,DXG,row,31.85,33.9,31.6,33.9,,,vndirect,,wrong CafeF session prices,was 33; 3 of VNDirect/SSI/Entrade imply 33.901
+2021-08-04,EIB,row,,,,27.45,,,vndirect,,wrong CafeF close,was 27.2; 3 of VNDirect/SSI/Entrade imply 27.45
+2021-08-10,EIB,row,,,,26.7,,,vndirect,,wrong CafeF close,was 26.85; 3 of VNDirect/SSI/Entrade imply 26.702
+2022-01-19,EIB,row,,,,32.35,,,vndirect,,wrong CafeF close,was 31.7; 3 of VNDirect/SSI/Entrade imply 32.353
+2024-11-28,FCM,factor,,,,,,,,0.97561,unadjusted stock_dividend 40:1,"return was +6.32%, adjusted +0.22%; VNDirect +0.25%, SSI +0.35%, Entrade +0.00%"
+2022-01-20,FPT,row,,,,88.8,,,vndirect,,wrong CafeF close,was 90.9; 3 of VNDirect/SSI/Entrade imply 88.802
+2022-01-19,FRT,row,77.9,82.6,73.1,82.6,,,vndirect,,wrong CafeF session prices,was 81.5; 3 of VNDirect/SSI/Entrade imply 82.599
+2024-03-06,FRT,row,,,,145.1,,,vndirect,,wrong CafeF close,was 143.9; 3 of VNDirect/SSI/Entrade imply 145.096
+2022-01-19,FTS,row,45.5,48.95,45.4,48.95,,,vndirect,,wrong CafeF session prices,was 46.25; 3 of VNDirect/SSI/Entrade imply 48.957
+2022-01-20,FTS,row,,,,50.8,,,vndirect,,wrong CafeF close,was 50.1; 3 of VNDirect/SSI/Entrade imply 50.8
+2024-03-06,FTS,row,,,,61.5,,,vndirect,,wrong CafeF close,was 60.3; 3 of VNDirect/SSI/Entrade imply 61.501
+2025-05-14,FTS,factor,,,,,,,,0.89752,unadjusted bonus+cash_dividend 10:1 + 500 VND/share,"return was -8.13%, adjusted +2.35%; VNDirect +14.27%, SSI +2.35%, Entrade +2.35%"
+2022-01-20,GAS,row,107.0,108.6,105.5,108.6,,,vndirect,,wrong CafeF session prices,was 107.2; 3 of VNDirect/SSI/Entrade imply 108.6
+2022-01-20,GEX,row,,,,39.6,,,vndirect,,wrong CafeF close,was 38.9; 3 of VNDirect/SSI/Entrade imply 39.598
+2025-05-14,GEX,factor,,,,,,,,0.95238,unadjusted stock_dividend 20:1,"return was -1.70%, adjusted +3.22%; VNDirect +8.36%, SSI +3.20%, Entrade +3.20%"
+2021-10-07,GKM,factor,,,,,,,,0.90909,unadjusted stock_dividend 10%,"return was +12.51%, adjusted +2.31%; VNDirect +2.31%, SSI +2.28%, Entrade +2.28%"
+2024-03-06,GMD,row,,,,78.8,,,vndirect,,wrong CafeF close,was 78.1; 3 of VNDirect/SSI/Entrade imply 78.804
+2024-07-15,GMD,factor,,,,,,,,0.97381,unadjusted cash_dividend 2200 VND/share,"return was -3.22%, adjusted -0.61%; VNDirect -0.61%, SSI -0.60%, Entrade -0.64%"
+2026-10-07,GMD,factor,,,,,,,,0.66667,unadjusted bonus 2:1,"return was -30.51%, adjusted +4.23%; VNDirect +4.22%, SSI +4.23%, Entrade +4.23%"
+2022-01-19,HAH,row,,,,60.7,,,vndirect,,wrong CafeF close,was 59.1; 3 of VNDirect/SSI/Entrade imply 60.702
+2022-01-20,HAH,row,,,,61.9,,,vndirect,,wrong CafeF close,was 61.4; 3 of VNDirect/SSI/Entrade imply 61.899
+2024-03-06,HAH,row,,,,42.05,,,vndirect,,wrong CafeF close,was 41.8; 3 of VNDirect/SSI/Entrade imply 42.05
+2022-07-21,HAX,factor,,,,,,,,0.84971,unadjusted cash_dividend+stock_dividend 500 VND/share + 100:15,"return was -14.20%, adjusted +1.03%; VNDirect +1.03%, SSI +1.04%, Entrade +1.04%"
+2022-01-19,HCM,row,37.8,39.0,37.5,39.0,,,vndirect,,wrong CafeF session prices,was 38; 3 of VNDirect/SSI/Entrade imply 39.006
+2022-01-20,HCM,row,,,,39.2,,,vndirect,,wrong CafeF close,was 38.9; 3 of VNDirect/SSI/Entrade imply 39.2
+2024-03-06,HCM,row,,,,28.55,,,vndirect,,wrong CafeF close,was 28.4; 3 of VNDirect/SSI/Entrade imply 28.551
+2022-01-19,HDB,row,,,,28.95,,,vndirect,,wrong CafeF close,was 28.75; 3 of VNDirect/SSI/Entrade imply 28.947
+2022-01-20,HDB,row,,,,28.9,,,vndirect,,wrong CafeF close,was 29.1; 3 of VNDirect/SSI/Entrade imply 28.883
+2022-01-19,HDG,row,55.5,59.0,55.5,58.8,,,vndirect,,wrong CafeF session prices,was 56.6; 3 of VNDirect/SSI/Entrade imply 58.796
+2022-01-20,HDG,row,57.3,61.0,57.3,60.5,,,vndirect,,wrong CafeF session prices,was 59.1; 3 of VNDirect/SSI/Entrade imply 60.494
+2020-06-17,HHS,factor,,,,,,,,0.92095,unadjusted cash_dividend 400 VND/share,"return was -13.76%, adjusted -6.44%; VNDirect -6.44%, SSI -6.32%, Entrade -6.34%"
+2020-08-14,HLC,factor,,,,,,,,0.92308,unadjusted cash_dividend 600 VND/share,"return was +0.00%, adjusted +8.33%; VNDirect +8.32%, SSI +8.26%, Entrade +8.26%"
+2025-05-14,HLD,factor,,,,,,,,0.96138,unadjusted cash_dividend 475 VND/share,"return was -1.60%, adjusted +2.33%; VNDirect +2.54%, SSI +2.37%, Entrade +2.37%"
+2021-02-08,HNXINDEX,row,223.85,227.32,219.08,220.76,122171300.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 221.58; two of VNDirect/SSI/Entrade agree on the close
+2021-02-17,HNXINDEX,row,225.37,230.57,224.02,230.57,86305400.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 230.02; two of VNDirect/SSI/Entrade agree on the close
+2021-11-16,HNXINDEX,row,444.87,453.96,439.16,452.25,192351600.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 444.28; two of VNDirect/SSI/Entrade agree on the close
+2023-05-08,HNXINDEX,row,207.74,211.18,207.74,210.92,111610800.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 211.948; two of VNDirect/SSI/Entrade agree on the close
+2025-08-11,HNXINDEX,row,272.46,276.6,272.46,276.46,163924700.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 274.81; two of VNDirect/SSI/Entrade agree on the close
+2025-08-27,HNXINDEX,row,275.79,279.5,275.79,276.38,128729200.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 276; two of VNDirect/SSI/Entrade agree on the close
+2026-03-04,HNXINDEX,row,259.92,260.96,250.48,257.85,132419246.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 252.41; two of VNDirect/SSI/Entrade agree on the close
+2026-07-03,HNXINDEX,row,306.73,313.28,306.37,307.57,86964800.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 308; two of VNDirect/SSI/Entrade agree on the close
+2026-07-06,HNXINDEX,row,307.57,308.91,293.24,296.51,66149100.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 297; two of VNDirect/SSI/Entrade agree on the close
+2026-07-07,HNXINDEX,row,296.51,296.95,289.77,293.74,56796633.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 294; two of VNDirect/SSI/Entrade agree on the close
+2026-07-08,HNXINDEX,row,293.74,301.59,293.63,300.39,68979800.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 300; two of VNDirect/SSI/Entrade agree on the close
+2026-07-09,HNXINDEX,row,306.64,307.46,305.7,306.67,53715638.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 307; two of VNDirect/SSI/Entrade agree on the close
+2026-07-10,HNXINDEX,row,306.67,313.8,303.13,303.76,50956000.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 304; two of VNDirect/SSI/Entrade agree on the close
+2026-07-14,HNXINDEX,row,291.9,297.34,287.59,297.34,52637500.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 297; two of VNDirect/SSI/Entrade agree on the close
+2026-07-31,HNXINDEX,row,275.05,278.5,269.53,271.25,46461300.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 275.05; two of VNDirect/SSI/Entrade agree on the close
+2026-09-30,HNXINDEX,row,269.91,272.07,269.81,271.64,36043100.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 268.66; two of VNDirect/SSI/Entrade agree on the close
+2024-03-06,HPG,row,,,,30.8,,,vndirect,,wrong CafeF close,was 30.6; 3 of VNDirect/SSI/Entrade imply 30.801
+2022-01-19,HSG,row,,,,33.0,,,vndirect,,wrong CafeF close,was 32.75; 3 of VNDirect/SSI/Entrade imply 33.001
+2022-10-21,HUB,factor,,,,,,,,0.83333,unadjusted bonus+stock_dividend 100:5 + 100:15,"return was -8.15%, adjusted -1.18%; VNDirect -1.17%, SSI -1.23%, Entrade -1.23%"
+2025-05-20,HVH,factor,,,,,,,,0.93458,unadjusted stock_dividend 100:7,"return was -0.71%, adjusted +6.23%; VNDirect +6.23%, SSI +6.24%, Entrade +6.24%"
+2020-03-26,ICG,factor,,,,,,,,0.81707,unadjusted cash_dividend 1500 VND/share,"return was +1.05%, adjusted +0.00%; VNDirect +0.00%, SSI +0.00%, Entrade +0.00%"
+2021-11-09,ICT,factor,,,,,,,,0.99163,unadjusted cash_dividend 200 VND/share,"return was +1.29%, adjusted +2.11%; VNDirect +2.11%, SSI +2.13%, Entrade +2.13%"
+2020-07-14,IMP,factor,,,,,,,,0.75624,unadjusted bonus+cash_dividend+stock_dividend 100:20 + 1000 VND/share + 100:10,"return was -12.50%, adjusted +3.42%; VNDirect +3.42%, SSI +3.45%, Entrade +3.34%"
+2020-08-26,INC,factor,,,,,,,,0.86364,unadjusted cash_dividend 1500 VND/share,"return was -9.08%, adjusted +5.26%; VNDirect +5.27%, SSI +5.35%, Entrade +5.12%"
+2022-01-19,KBC,row,,,,53.9,,,vndirect,,wrong CafeF close,was 52.8; 3 of VNDirect/SSI/Entrade imply 53.9
+2021-11-30,KDC,factor,,,,,,,,1.0,adjusted on a day without an ex-date,"return was +3.24%; VNDirect -6.13%, SSI -6.13%, Entrade -6.17%"
+2022-01-19,KDC,row,,,,53.2,,,vndirect,,wrong CafeF close,was 52.8; 3 of VNDirect/SSI/Entrade imply 53.2
+2022-01-20,KDC,row,,,,54.0,,,vndirect,,wrong CafeF close,was 53.7; 3 of VNDirect/SSI/Entrade imply 54
+2024-06-13,KDC,factor,,,,,,,,1.0,adjusted on a day without an ex-date,"return was +3.11%; VNDirect -4.89%, SSI -4.90%, Entrade -4.90%"
+2022-01-19,KDH,row,50.1,51.9,50.1,51.9,,,vndirect,,wrong CafeF session prices,was 51.4; 3 of VNDirect/SSI/Entrade imply 51.904
+2022-01-20,KDH,row,,,,51.7,,,vndirect,,wrong CafeF close,was 52.2; 3 of VNDirect/SSI/Entrade imply 51.699
+2024-03-06,KDH,row,,,,35.95,,,vndirect,,wrong CafeF close,was 35.35; 3 of VNDirect/SSI/Entrade imply 35.949
+2026-10-07,KDH,factor,,,,,,,,0.90909,unadjusted stock_dividend 100:10,"return was -8.75%, adjusted +0.37%; VNDirect +0.37%, SSI +0.37%, Entrade +0.37%"
+2020-04-07,KHS,factor,,,,,,,,0.87288,unadjusted cash_dividend 1500 VND/share,"return was +1.19%, adjusted +0.00%; VNDirect +0.00%, SSI +0.00%, Entrade +0.00%"
+2021-06-23,KST,factor,,,,,,,,0.92917,unadjusted cash_dividend 1700 VND/share,"return was +0.77%, adjusted -0.00%; VNDirect -0.01%, Entrade +0.00%"
+2024-03-06,LCG,row,,,,13.5,,,vndirect,,wrong CafeF close,was 13.4; 3 of VNDirect/SSI/Entrade imply 13.501
+2024-01-24,LHC,row,51.5,51.5,51.5,51.5,,,vndirect,,wrong CafeF session prices,was 52.4; 3 of VNDirect/SSI/Entrade imply 51.5
+2020-02-05,LPB,factor,,,,,,,,0.90909,unadjusted bonus+stock_dividend 0.713% + 9.287%,"return was +15.16%, adjusted +2.67%; VNDirect +2.39%, SSI +2.75%, Entrade +2.75%"
+2025-05-19,LPB,factor,,,,,,,,0.93151,unadjusted cash_dividend 2500 VND/share,"return was -10.41%, adjusted -3.82%; VNDirect -3.82%, SSI -3.83%, Entrade -3.83%"
+2025-05-14,MAC,factor,,,,,,,,0.66667,unadjusted bonus 100:50,"return was -28.61%, adjusted +7.07%; VNDirect +6.88%, SSI +7.12%, Entrade +7.12%"
+2022-01-20,MBB,row,29.7,30.5,29.25,30.2,,,vndirect,,wrong CafeF session prices,was 29.95; 3 of VNDirect/SSI/Entrade imply 30.2
+2021-05-17,MBS,factor,,,,,,,,0.73509,"wrong or missing adjustment, action not in corporate_actions.csv","return was +49.35%; VNDirect +9.64%, SSI +9.75%, Entrade +9.62%"
+2020-08-21,MDG,factor,,,,,,,,0.94915,unadjusted cash_dividend 600 VND/share,"return was +0.00%, adjusted +5.36%; VNDirect +5.36%, SSI +5.33%, Entrade +5.45%"
+2022-06-21,MIG,factor,,,,,,,,0.86957,unadjusted stock_dividend 100:15,"return was +13.33%, adjusted -1.43%; VNDirect -1.43%, SSI -1.44%, Entrade -1.38%"
+2025-09-08,MSB,factor,,,,,,,,0.83333,unadjusted stock_dividend 20%,"return was -21.82%, adjusted -6.10%; VNDirect -6.10%, SSI -6.15%, Entrade -6.15%"
+2022-01-19,MSN,row,,,,147.5,,,vndirect,,wrong CafeF close,was 151.3; 3 of VNDirect/SSI/Entrade imply 147.499
+2022-01-20,MSN,row,,,,149.2,,,vndirect,,wrong CafeF close,was 150.8; 3 of VNDirect/SSI/Entrade imply 149.199
+2024-03-06,MSN,row,,,,76.9,,,vndirect,,wrong CafeF close,was 76.1; 3 of VNDirect/SSI/Entrade imply 76.9
+2021-08-30,MWG,factor,,,,,,,,0.66464,unadjusted cash_dividend+stock_dividend 500 VND/share + 2:1,"return was -32.76%, adjusted +1.16%; VNDirect +1.16%, SSI +1.17%, Entrade +1.17%"
+2022-01-19,MWG,row,,,,133.5,,,vndirect,,wrong CafeF close,was 131.9; 3 of VNDirect/SSI/Entrade imply 133.495
+2022-01-20,MWG,row,133.0,134.0,132.1,134.0,,,vndirect,,wrong CafeF session prices,was 132.7; 3 of VNDirect/SSI/Entrade imply 134
+2023-07-27,MWG,factor,,,,,,,,0.99049,unadjusted cash_dividend 500 VND/share,"return was +2.86%, adjusted +3.84%; VNDirect +3.84%, SSI +3.84%, Entrade +3.82%"
+2025-07-24,MWG,factor,,,,,,,,0.98582,unadjusted cash_dividend 1000 VND/share,"return was +9.68%, adjusted -0.00%; VNDirect +0.00%, SSI +0.00%, Entrade +0.00%"
+2026-10-07,MWG,factor,,,,,,,,0.98684,unadjusted cash_dividend 1000 VND/share,"return was +1.18%, adjusted +2.53%; VNDirect +2.54%, SSI +2.53%, Entrade +2.53%"
+2025-05-13,NFC,factor,,,,,,,,0.95604,unadjusted cash_dividend 2000 VND/share,"return was +1.09%, adjusted +5.75%; VNDirect +5.75%, SSI +5.76%, Entrade +5.76%"
+2022-01-19,NKG,row,,,,33.3,,,vndirect,,wrong CafeF close,was 32.1; 3 of VNDirect/SSI/Entrade imply 33.3
+2022-01-20,NKG,row,,,,33.8,,,vndirect,,wrong CafeF close,was 33.45; 3 of VNDirect/SSI/Entrade imply 33.792
+2024-03-06,NKG,row,,,,24.6,,,vndirect,,wrong CafeF close,was 24.25; 3 of VNDirect/SSI/Entrade imply 24.6
+2022-01-19,NLG,row,,,,51.7,,,vndirect,,wrong CafeF close,was 51.4; 3 of VNDirect/SSI/Entrade imply 51.698
+2022-01-20,NLG,row,,,,53.8,,,vndirect,,wrong CafeF close,was 53.3; 3 of VNDirect/SSI/Entrade imply 53.8
+2024-03-06,NLG,row,42.4,43.9,41.7,43.0,,,vndirect,,wrong CafeF session prices,was 42.1; 3 of VNDirect/SSI/Entrade imply 42.997
+2022-01-19,NVL,row,79.5,80.0,78.1,80.0,,,vndirect,,wrong CafeF session prices,was 78.5; 3 of VNDirect/SSI/Entrade imply 80
+2022-01-20,NVL,row,79.5,80.2,78.3,80.2,,,vndirect,,wrong CafeF session prices,was 78.5; 3 of VNDirect/SSI/Entrade imply 80.2
+2022-01-19,OCB,row,,,,25.7,,,vndirect,,wrong CafeF close,was 25.55; 3 of VNDirect/SSI/Entrade imply 25.69
+2022-01-20,OCB,row,,,,25.85,,,vndirect,,wrong CafeF close,was 26; 3 of VNDirect/SSI/Entrade imply 25.854
+2022-01-19,PC1,row,,,,33.8,,,vndirect,,wrong CafeF close,was 33.55; 3 of VNDirect/SSI/Entrade imply 33.803
+2020-07-21,PCE,factor,,,,,,,,0.92547,unadjusted cash_dividend 1200 VND/share,"return was -0.79%, adjusted -0.00%; VNDirect +0.00%, Entrade +0.00%"
+2023-08-09,PET,factor,,,,,,,,0.92593,unadjusted stock_dividend 100:8,"return was -3.75%, adjusted +1.20%; VNDirect +1.21%, SSI +1.21%, Entrade +1.21%"
+2026-10-07,PIA,factor,,,,,,,,0.94881,unadjusted cash_dividend 1500 VND/share,"return was -11.60%, adjusted -6.83%; VNDirect -6.83%, SSI -6.83%, Entrade -6.83%"
+2023-12-27,PIC,factor,,,,,,,,0.96528,unadjusted cash_dividend 500 VND/share,"return was +10.56%, adjusted +6.47%; VNDirect +6.47%, SSI +6.48%, Entrade +6.48%"
+2021-11-04,PMC,factor,,,,,,,,0.9854,unadjusted cash_dividend 1000 VND/share,"return was +0.16%, adjusted +1.63%; VNDirect +1.63%, SSI +1.64%, Entrade +1.62%"
+2020-08-17,PMG,factor,,,,,,,,0.90909,unadjusted stock_dividend 100:10,"return was +2.41%, adjusted +4.28%; VNDirect +4.28%, SSI +4.25%, Entrade +4.08%"
+2022-01-19,PNJ,row,93.2,93.6,92.0,93.6,,,vndirect,,wrong CafeF session prices,was 92.3; 3 of VNDirect/SSI/Entrade imply 93.6
+2022-01-19,POW,row,,,,16.05,,,vndirect,,wrong CafeF close,was 15.75; 3 of VNDirect/SSI/Entrade imply 16.055
+2022-01-20,POW,row,16.1,17.1,15.8,17.0,,,vndirect,,wrong CafeF session prices,was 16.65; 3 of VNDirect/SSI/Entrade imply 16.999
+2025-12-10,POW,factor,,,,,,,,0.82621,"wrong or missing adjustment, action not in corporate_actions.csv","return was +0.99%; VNDirect +2.64%, SSI +2.67%, Entrade +2.67%"
+2025-03-21,PPP,factor,,,,,,,,0.92147,unadjusted cash_dividend 1500 VND/share,"return was -1.02%, adjusted +7.39%; VNDirect +7.39%, SSI +7.42%, Entrade +7.42%"
+2020-07-02,PPY,factor,,,,,,,,0.97959,unadjusted cash_dividend 500 VND/share,"return was -2.05%, adjusted +0.00%; VNDirect -0.01%, Entrade +0.00%"
+2025-05-14,PRC,factor,,,,,,,,0.3871,unadjusted bonus 12:19,"return was -57.41%, adjusted +10.02%; VNDirect +9.70%, SSI +10.04%, Entrade +10.04%"
+2020-02-13,PSD,factor,,,,,,,,0.92126,unadjusted cash_dividend 1000 VND/share,"return was -7.05%, adjusted +0.85%; VNDirect +0.83%, SSI +0.71%, Entrade +0.95%"
+2022-03-10,PSD,factor,,,,,,,,0.9637,"wrong or missing adjustment, action not in corporate_actions.csv","return was -0.25%; VNDirect +2.26%, SSI +2.28%, Entrade +2.21%"
+2020-11-24,PVC,factor,,,,,,,,0.92969,unadjusted cash_dividend 450 VND/share,"return was -1.52%, adjusted +5.88%; VNDirect +4.98%, SSI +5.84%, Entrade +4.84%"
+2022-01-19,PVD,row,,,,32.8,,,vndirect,,wrong CafeF close,was 32.55; 3 of VNDirect/SSI/Entrade imply 32.8
+2022-01-20,PVD,row,,,,33.25,,,vndirect,,wrong CafeF close,was 33.05; 3 of VNDirect/SSI/Entrade imply 33.246
+2024-03-06,PVD,row,,,,31.2,,,vndirect,,wrong CafeF close,was 30.65; 3 of VNDirect/SSI/Entrade imply 31.199
+2022-09-27,PVS,factor,,,,,,,,0.96761,unadjusted cash_dividend 800 VND/share,"return was -4.86%, adjusted -1.67%; VNDirect -1.67%, SSI -1.67%, Entrade -1.67%"
+2022-01-20,PVT,row,21.3,22.25,21.0,22.25,,,vndirect,,wrong CafeF session prices,was 22; 3 of VNDirect/SSI/Entrade imply 22.25
+2024-03-06,PVT,row,,,,27.4,,,vndirect,,wrong CafeF close,was 27; 3 of VNDirect/SSI/Entrade imply 27.399
+2025-08-28,RAL,factor,,,,,,,,0.97407,unadjusted cash_dividend 2500 VND/share,"return was -2.49%, adjusted +0.11%; VNDirect +0.10%, SSI +0.11%, Entrade +0.10%"
+2022-01-19,REE,row,,,,64.6,,,vndirect,,wrong CafeF close,was 64.3; 3 of VNDirect/SSI/Entrade imply 64.605
+2022-01-20,REE,row,,,,65.0,,,vndirect,,wrong CafeF close,was 65.3; 3 of VNDirect/SSI/Entrade imply 64.993
+2022-01-20,SAB,row,,,,150.0,,,vndirect,,wrong CafeF close,was 148; 3 of VNDirect/SSI/Entrade imply 150.012
+2025-05-22,SAV,factor,,,,,,,,0.90062,unadjusted bonus+cash_dividend 100:5 + 1000 VND/share,"return was -12.51%, adjusted -2.84%; VNDirect -2.84%, SSI -2.85%, Entrade -2.85%"
+2020-04-06,SD5,factor,,,,,,,,0.84,unadjusted cash_dividend 800 VND/share,"return was +3.56%, adjusted +2.38%; VNDirect +2.38%, SSI +2.21%, Entrade +2.21%"
+2025-05-15,SED,factor,,,,,,,,0.92565,unadjusted cash_dividend 2000 VND/share,"return was -9.64%, adjusted -2.41%; VNDirect -2.42%, SSI -2.37%, Entrade -2.37%"
+2020-10-14,SGR,factor,,,,,,,,0.73171,unadjusted cash_dividend+stock_dividend 1024.74 VND/share + 1:0.3175255,"return was -31.95%, adjusted -6.97%; VNDirect -6.97%, SSI -7.05%, Entrade -6.99%"
+2020-02-04,SHB,factor,,,,,,,,0.8253,"wrong or missing adjustment, action not in corporate_actions.csv","return was +25.94%; VNDirect +4.62%, SSI +3.89%, Entrade +4.30%"
+2022-01-19,SHB,row,21.0,21.3,19.35,19.35,,,vndirect,,wrong CafeF session prices,was 20.8; 3 of VNDirect/SSI/Entrade imply 19.352
+2020-01-06,SMN,factor,,,,,,,,0.9,unadjusted cash_dividend 1000 VND/share,"return was -6.01%, adjusted +4.44%; VNDirect +4.44%, SSI +4.39%, Entrade +4.38%"
+2020-11-05,SRA,factor,,,,,,,,0.62212,unadjusted cash_dividend+stock_dividend 2000 VND/share + 100:40,"return was +66.94%, adjusted +3.70%; VNDirect +4.17%, SSI +3.73%, Entrade +4.17%"
+2021-10-07,SRC,factor,,,,,,,,0.95475,unadjusted cash_dividend 1000 VND/share,"return was +0.62%, adjusted +2.13%; VNDirect +2.12%, SSI +2.11%, Entrade +2.04%"
+2022-01-20,SSB,row,38.3,39.25,37.75,39.25,,,vndirect,,wrong CafeF session prices,was 38.15; 3 of VNDirect/SSI/Entrade imply 39.251
+2022-01-19,SSI,row,43.9,45.2,43.35,45.2,,,vndirect,,wrong CafeF session prices,was 43.85; 3 of VNDirect/SSI/Entrade imply 45.2
+2022-01-20,SSI,row,45.4,46.2,44.45,45.7,,,vndirect,,wrong CafeF session prices,was 45; 3 of VNDirect/SSI/Entrade imply 45.7
+2024-03-06,SSI,row,,,,37.1,,,vndirect,,wrong CafeF close,was 36.85; 3 of VNDirect/SSI/Entrade imply 37.099
+2022-01-20,STB,row,32.6,33.9,31.8,33.8,,,vndirect,,wrong CafeF session prices,was 33; 3 of VNDirect/SSI/Entrade imply 33.8
+2024-03-19,STP,factor,,,,,,,,0.89899,unadjusted cash_dividend 1000 VND/share,"return was -13.13%, adjusted -3.37%; VNDirect -3.37%, SSI -3.36%, Entrade -3.36%"
+2023-03-30,TCM,factor,,,,,,,,0.986,unadjusted cash_dividend 700 VND/share,"return was +0.42%, adjusted +1.83%; VNDirect +1.83%, SSI +1.84%, Entrade +0.27%"
+2023-06-16,TDP,factor,,,,,,,,0.89286,unadjusted stock_dividend 100:12,"return was -4.62%, adjusted +6.80%; VNDirect +6.81%, SSI +6.83%, Entrade +6.73%"
+2024-07-16,TDW,factor,,,,,,,,0.97976,unadjusted cash_dividend 1000 VND/share,"return was +4.18%, adjusted +2.07%; VNDirect +2.06%, SSI +2.05%, Entrade +2.09%"
+2023-06-15,THG,factor,,,,,,,,0.85118,unadjusted cash_dividend+stock_dividend 1000 VND/share + 100:15,"return was -14.17%, adjusted +0.84%; VNDirect +0.84%, SSI +0.86%, Entrade +0.81%"
+2021-06-29,THT,factor,,,,,,,,0.92035,unadjusted cash_dividend 900 VND/share,"return was +10.61%, adjusted +9.62%; VNDirect +9.62%, SSI +9.70%, Entrade +9.56%"
+2021-08-23,TMB,factor,,,,,,,,0.96671,"wrong or missing adjustment, action not in corporate_actions.csv","return was -5.34%; VNDirect -2.07%, SSI -1.76%, Entrade -2.11%"
+2020-02-18,TMS,factor,,,,,,,,0.86957,unadjusted stock_dividend 100:15,"return was -6.54%, adjusted +2.22%; VNDirect +2.22%, SSI +2.23%, Entrade +2.32%"
+2021-07-23,TN1,factor,,,,,,,,0.68418,unadjusted cash_dividend+stock_dividend 500 VND/share + 100:45,"return was +45.59%, adjusted -0.36%; VNDirect -0.36%, SSI -0.36%, Entrade -0.36%"
+2025-05-14,TNG,factor,,,,,,,,0.95699,unadjusted cash_dividend 800 VND/share,"return was -4.34%, adjusted -0.00%; VNDirect +0.00%, SSI +0.00%, Entrade +0.00%"
+2025-05-13,TPB,factor,,,,,,,,0.9322,unadjusted cash_dividend 1000 VND/share,"return was -7.80%, adjusted -1.09%; VNDirect -1.09%, SSI -1.09%, Entrade -1.18%"
+2026-07-21,TRA,factor,,,,,,,,0.48688,unadjusted bonus+cash_dividend 1:1 + 2000 VND/share,"return was -49.87%, adjusted +2.96%; VNDirect +2.96%, SSI +2.94%, Entrade +2.97%"
+2023-07-04,TSB,factor,,,,,,,,0.98607,unadjusted cash_dividend 500 VND/share,"return was -2.50%, adjusted -1.13%; VNDirect -1.13%, SSI -1.14%, Entrade -1.14%"
+2026-10-15,TV4,factor,,,,,,,,0.92481,unadjusted cash_dividend 1000 VND/share,"return was -6.02%, adjusted +1.63%; VNDirect +1.63%, SSI +1.63%, Entrade +1.63%"
+2023-06-29,VC3,factor,,,,,,,,0.89686,unadjusted stock_dividend 1000:115,"return was +3.08%, adjusted +8.57%; VNDirect +8.37%, SSI +8.58%, Entrade +8.53%"
+2022-01-19,VCB,row,,,,86.8,,,vndirect,,wrong CafeF close,was 85.4; 3 of VNDirect/SSI/Entrade imply 86.796
+2022-01-20,VCB,row,85.2,87.5,83.1,87.1,,,vndirect,,wrong CafeF session prices,was 84.4; 3 of VNDirect/SSI/Entrade imply 87.1
+2024-03-06,VCB,row,,,,95.6,,,vndirect,,wrong CafeF close,was 96.2; 3 of VNDirect/SSI/Entrade imply 95.604
+2021-07-05,VCG,factor,,,,,,,,1.0,adjusted on a day without an ex-date,"return was +5.49%; VNDirect -3.23%, SSI -3.22%, Entrade -3.22%"
+2022-01-19,VCG,row,,,,47.85,,,vndirect,,wrong CafeF close,was 47.4; 3 of VNDirect/SSI/Entrade imply 47.851
+2022-01-19,VCI,row,55.7,57.5,55.2,57.5,,,vndirect,,wrong CafeF session prices,was 56.4; 3 of VNDirect/SSI/Entrade imply 57.497
+2022-01-20,VCI,row,59.0,60.2,57.3,59.7,,,vndirect,,wrong CafeF session prices,was 59; 3 of VNDirect/SSI/Entrade imply 59.7
+2024-03-06,VCI,row,,,,47.5,,,vndirect,,wrong CafeF close,was 47.2; 3 of VNDirect/SSI/Entrade imply 47.499
+2020-09-14,VDP,factor,,,,,,,,0.97072,unadjusted cash_dividend 1000 VND/share,"return was -1.61%, adjusted +1.36%; VNDirect +1.35%, SSI +2.97%, Entrade +1.40%"
+2020-06-09,VE4,factor,,,,,,,,0.92727,unadjusted cash_dividend 400 VND/share,"return was -9.09%, adjusted -1.96%; VNDirect -1.96%, Entrade -1.96%"
+2022-01-19,VHC,row,62.0,62.7,60.9,62.7,,,vndirect,,wrong CafeF session prices,was 62; 3 of VNDirect/SSI/Entrade imply 62.7
+2022-01-20,VHC,row,,,,63.6,,,vndirect,,wrong CafeF close,was 63.9; 3 of VNDirect/SSI/Entrade imply 63.6
+2024-03-06,VHC,row,73.3,74.5,72.6,74.5,,,vndirect,,wrong CafeF session prices,was 73; 3 of VNDirect/SSI/Entrade imply 74.497
+2020-10-29,VHE,factor,,,,,,,,0.83333,unadjusted stock_dividend 20%,"return was -15.09%, adjusted +1.89%; VNDirect +2.27%, SSI +1.81%, Entrade +2.27%"
+2024-03-06,VHM,row,43.65,44.55,43.05,43.1,,,vndirect,,wrong CafeF session prices,was 43.5; 3 of VNDirect/SSI/Entrade imply 43.093
+2022-01-20,VIB,row,43.6,44.5,42.1,44.0,,,vndirect,,wrong CafeF session prices,was 43; 3 of VNDirect/SSI/Entrade imply 44.006
+2022-01-19,VIC,row,,,,95.8,,,vndirect,,wrong CafeF close,was 93.8; 3 of VNDirect/SSI/Entrade imply 95.8
+2022-12-26,VIC,row,,,,52.9,,,vndirect,,wrong CafeF close,was 52.6; 3 of VNDirect/SSI/Entrade imply 52.9
+2023-03-21,VIC,row,,,,52.8,,,vndirect,,wrong CafeF close,was 52.4; 3 of VNDirect/SSI/Entrade imply 52.8
+2024-03-06,VIC,row,,,,45.3,,,vndirect,,wrong CafeF close,was 45.6; 3 of VNDirect/SSI/Entrade imply 45.3
+2024-07-16,VIF,factor,,,,,,,,0.95277,unadjusted cash_dividend 921 VND/share,"return was +5.09%, adjusted +0.11%; VNDirect +0.01%, SSI +0.12%, Entrade +0.12%"
+2025-07-14,VIT,factor,,,,,,,,0.94681,unadjusted cash_dividend 1000 VND/share,"return was -3.17%, adjusted +2.25%; VNDirect +2.25%, SSI +2.28%, Entrade +2.28%"
+2022-01-19,VIX,row,,,,26.75,,,vndirect,,wrong CafeF close,was 26.4; 3 of VNDirect/SSI/Entrade imply 26.743
+2022-01-19,VJC,row,124.0,126.3,122.0,126.3,,,vndirect,,wrong CafeF session prices,was 122; 3 of VNDirect/SSI/Entrade imply 126.3
+2022-01-20,VJC,row,126.0,126.3,123.6,123.6,,,vndirect,,wrong CafeF session prices,was 125.3; 3 of VNDirect/SSI/Entrade imply 123.6
+2021-02-01,VN30,row,1048.01,1068.93,1029.21,1029.86,175342500.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 1549.81; two of VNDirect/SSI/Entrade agree on the close
+2022-07-19,VN30,row,1213.55,1213.64,1204.61,1211.7,100592900.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 1207.33; two of VNDirect/SSI/Entrade agree on the close
+2022-09-16,VN30,row,1259.9,1263.97,1248.13,1252.78,155329900.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 1254.86; two of VNDirect/SSI/Entrade agree on the close
+2022-10-24,VN30,row,1011.54,1013.24,961.79,973.88,170993600.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 993.5; two of VNDirect/SSI/Entrade agree on the close
+2022-10-25,VN30,row,971.29,1006.69,950.19,991.52,183292900.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 970.32; two of VNDirect/SSI/Entrade agree on the close
+2022-10-26,VN30,row,995.73,999.59,979.4,990.41,77220600.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 980.44; two of VNDirect/SSI/Entrade agree on the close
+2023-11-06,VN30,row,1094.14,1104.04,1093.62,1103.52,169809800.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 1094.14; two of VNDirect/SSI/Entrade agree on the close
+2025-01-07,VN30,row,1316.62,1322.23,1309.55,1315.28,163990900.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 1316.9; two of VNDirect/SSI/Entrade agree on the close
+2025-07-16,VN30,row,1593.84,1614.63,1587.92,1614.42,347232214.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 1603.06; two of VNDirect/SSI/Entrade agree on the close
+2025-08-11,VN30,row,1729.08,1748.67,1726.91,1741.9,610888455.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 1745.96; two of VNDirect/SSI/Entrade agree on the close
+2025-12-18,VN30,row,1897.84,1903.47,1885.01,1903.47,231387971.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 118.75; two of VNDirect/SSI/Entrade agree on the close
+2026-03-04,VN30,row,1948.24,1971.38,1902.57,1956.53,608871686.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 1909.86; two of VNDirect/SSI/Entrade agree on the close
+2026-07-31,VN30,row,1900.86,1900.86,1835.15,1872.07,270033751.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 1886.27; two of VNDirect/SSI/Entrade agree on the close
+2026-09-30,VN30,row,1922.05,1927.51,1895.38,1906.81,176194252.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 1890.57; two of VNDirect/SSI/Entrade agree on the close
+2026-10-27,VN30,row,1889.06,1898.77,1883.46,1888.4,165818153.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 1884.4; two of VNDirect/SSI/Entrade agree on the close
+2022-01-19,VND,row,64.5,66.7,63.7,66.7,,,vndirect,,wrong CafeF session prices,was 63.8; 3 of VNDirect/SSI/Entrade imply 66.695
+2022-01-20,VND,row,67.0,69.5,64.8,67.8,,,vndirect,,wrong CafeF session prices,was 66.3; 3 of VNDirect/SSI/Entrade imply 67.801
+2026-05-29,VND,factor,,,,,,,,0.97191,unadjusted cash_dividend 500 VND/share,"return was -5.34%, adjusted -2.60%; VNDirect -2.60%, SSI -2.60%, Entrade -2.60%"
+2022-09-16,VNINDEX,row,1243.15,1246.17,1230.37,1234.03,594453000.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 1235.74; two of VNDirect/SSI/Entrade agree on the close
+2022-10-25,VNINDEX,row,980.47,1011.39,962.45,997.7,670496541.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 981.18; two of VNDirect/SSI/Entrade agree on the close
+2022-10-26,VNINDEX,row,1000.71,1004.55,984.71,993.36,352504126.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 985.92; two of VNDirect/SSI/Entrade agree on the close
+2025-01-07,VNINDEX,row,1249.19,1254.09,1243.06,1246.95,506059094.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 1248.78; two of VNDirect/SSI/Entrade agree on the close
+2025-07-16,VNINDEX,row,1460.65,1475.47,1457.04,1475.47,1218566877.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 1467.19; two of VNDirect/SSI/Entrade agree on the close
+2025-08-01,VNINDEX,row,1502.52,1509.22,1479.98,1495.21,1378350894.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 1507.63; two of VNDirect/SSI/Entrade agree on the close
+2025-08-11,VNINDEX,row,1584.95,1601.79,1584.95,1596.86,1589742304.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 1600.41; two of VNDirect/SSI/Entrade agree on the close
+2026-03-04,VNINDEX,row,1803.54,1833.33,1766.86,1818.27,1478621201.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 1767.46; two of VNDirect/SSI/Entrade agree on the close
+2026-07-31,VNINDEX,row,1764.45,1764.45,1707.27,1735.78,607287517.0,0.0,vndirect_gapfill,,wrong CafeF index session,was 1744.66; two of VNDirect/SSI/Entrade agree on the close
+2022-01-19,VNM,row,,,,83.4,,,vndirect,,wrong CafeF close,was 82.8; 3 of VNDirect/SSI/Entrade imply 83.401
+2025-06-25,VNR,factor,,,,,,,,0.95536,unadjusted cash_dividend 1000 VND/share,"return was -3.09%, adjusted +1.40%; VNDirect +1.40%, SSI +1.38%, Entrade +1.45%"
+2024-03-06,VPB,row,19.8,19.85,19.3,19.4,,,vndirect,,wrong CafeF session prices,was 19.55; 3 of VNDirect/SSI/Entrade imply 19.399
+2022-01-19,VRE,row,,,,33.25,,,vndirect,,wrong CafeF close,was 32.85; 3 of VNDirect/SSI/Entrade imply 33.249
+2022-01-20,VRE,row,,,,33.6,,,vndirect,,wrong CafeF close,was 33.85; 3 of VNDirect/SSI/Entrade imply 33.6
+2024-03-06,VRE,row,26.55,27.0,25.7,25.85,,,vndirect,,wrong CafeF session prices,was 26.05; 3 of VNDirect/SSI/Entrade imply 25.85
+2020-07-16,WCS,factor,,,,,,,,0.88763,unadjusted cash_dividend 25800 VND/share,"return was -9.84%, adjusted +1.57%; VNDirect +1.57%, SSI +1.57%, Entrade +1.56%"

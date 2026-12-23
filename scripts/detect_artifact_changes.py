@@ -33,6 +33,7 @@ DEFAULT_ARTIFACTS = [
     "data/disclosures_audit.json",
     "data/status_snapshots",  # directory: dated SSI adminStatus snapshots (written only on change)
     "data/corporate_actions.csv",
+    "data/ohlcv_corrections.csv",
     "data/corporate_actions_audit.json",
     "web/public/data/dashboard_bundle.json",
     "web/public/data/tickers",  # directory: lazily-fetched per-ticker history files
