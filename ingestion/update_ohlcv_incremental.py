@@ -280,6 +280,7 @@ def run_incremental(
     if only:
         wanted = {t.upper() for t in only}
         symbols = [s for s in symbols if s.ticker in wanted]
+    home = {s.ticker: s.exchange for s in symbols}
     # An index that has ended is complete once its last session is stored: nothing left to ask the sources.
     last_by_ticker = stored.groupby("ticker")["date"].max()
     ended = {
@@ -326,7 +327,6 @@ def run_incremental(
     out = out.sort_values(["ticker", "date"]).reset_index(drop=True)
 
     # A stock between two venues has no session, whatever the sources quote; any other gap is reported.
-    home = {s.ticker: s.exchange for s in build_symbol_list(universe_cfg) if not only or s.ticker in symbol_set}
     not_expected = expected_missing(home, new_last := out["date"].max())
     printed = set(out.loc[out["date"] == new_last, "ticker"].astype(str))
     missing = sorted(set(home) - printed - set(not_expected))

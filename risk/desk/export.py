@@ -47,6 +47,7 @@ from risk.desk.contracts import (
     PolicySourceKind,
     ensure_utc,
 )
+from risk.venues import venue_on
 
 APPROVED_BATCH_FILENAMES: tuple[str, ...] = (
     "calls.csv",
@@ -322,7 +323,11 @@ def build_export(
     # 1. Policy payloads (approved_batch packages only).
     if package_kind == ExportPackageKind.APPROVED_BATCH:
         assert policy is not None and batch_str is not None and policy_version_num is not None
-        sorted_items = sorted(policy.items, key=_policy_item_sort_key)
+        # A policy approved from an older one keeps its stored venue label; print the venue of the export's day.
+        items_today = [
+            item.model_copy(update={"exchange": venue_on(item.exchange, calls.as_of)}) for item in policy.items
+        ]
+        sorted_items = sorted(items_today, key=_policy_item_sort_key)
         policy_csv_rows: list[list[str]] = []
         policy_json_records: list[dict[str, Any]] = []
         for item in sorted_items:

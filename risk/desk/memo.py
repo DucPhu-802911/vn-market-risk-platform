@@ -1427,9 +1427,8 @@ def _summarize_official_lists(
     # first session with a full list must not report its whole list as "newly added".
     prev_covered = {_norm_exchange(x) for x in _official_list_coverage_at(official_lists, prev_d)}
     prev_covered -= _unsourced_effective_exchanges(official_lists, prev_d)
-    prev_covered = {
-        venue_on(ex, as_of) for ex in prev_covered
-    } - {venue_on(ex, as_of) for ex in {_norm_exchange(x) for x in ("HOSE", "HNX")} - prev_covered}
+    prev_missing = {venue_on(ex, prev_d) for ex in ("HOSE", "HNX")} - prev_covered
+    prev_covered = {venue_on(ex, as_of) for ex in prev_covered} - {venue_on(ex, as_of) for ex in prev_missing}
     comparable = covered & prev_covered
     cur_pairs = {(_norm_exchange(ex), str(tk)) for ex, tk in cur_details}
     prev_pairs = {(_norm_exchange(ex), str(tk)) for ex, tk in prev_details}

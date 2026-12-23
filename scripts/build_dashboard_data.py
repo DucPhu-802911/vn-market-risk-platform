@@ -866,7 +866,7 @@ def build_live_dashboard_bundle(
             "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "build_run_id": build_run_id,
             "universe_name": universe_label,
-            "suspended_tickers": [r["ticker"] for r in scorecard if r["trading_status"] == SUSPENDED_TRANSFER],
+            "suspended_tickers": sorted(r["ticker"] for r in scorecard if r["trading_status"] == SUSPENDED_TRANSFER),
             "venue_changes": _venue_changes_payload(),
             "exchanges": sorted(by_exchange_counts, key=lambda ex: (ex != "HOSE", ex)),
             "tickers_by_exchange": by_exchange_counts,

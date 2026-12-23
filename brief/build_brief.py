@@ -22,7 +22,7 @@ if str(_REPO_ROOT) not in sys.path:  # allow `python brief/build_brief.py`
 from brief.llm_summary import generate_guarded_summary
 from risk.metrics import live_universe_label
 from risk.scoring import generate_alerts
-from risk.venues import index_ended_on, is_suspended
+from risk.venues import is_suspended
 
 TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
 
