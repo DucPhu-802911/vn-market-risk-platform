@@ -257,7 +257,7 @@ def run_langchain_agent(
     t_start = time.perf_counter()
     deadline = t_start + TOTAL_BUDGET_S
     toolbox.start_run(TOTAL_BUDGET_S)
-    user_text = question.strip() + (f"\n(Scope: ticker {ticker.upper()})" if ticker else "")
+    user_text = question.strip() + (f"\n(Scope: ticker {ticker.upper()})" if ticker else "") + toolbox.market_notice()
     allowed: List[str] = extract_numeric_tokens(user_text)
     steps: List[Dict[str, Any]] = []
     models_used: List[str] = []

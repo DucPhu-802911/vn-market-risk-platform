@@ -211,3 +211,15 @@ def test_numeric_guard_does_not_flip_noun_magnitudes_or_price_levels(
 
     ok, _checked, rejected = verify_numeric_grounding(text, allowed)
     assert ok is True, f"False rejection on {text!r}: rejected={rejected}"
+
+
+@pytest.mark.parametrize("source", ["± 10% so với giá tham chiếu", "±10%", "+/-10%", "+/- 10%", "+/\u221210%"])
+@pytest.mark.parametrize("answer", ["HNX: +/-10%.", "HNX: +/- 10%.", "HNX: ±10%.", "HNX: 10%."])
+def test_plus_minus_band_is_not_a_negative_number(source: str, answer: str) -> None:
+    from brief.llm_summary import extract_numeric_tokens, verify_numeric_grounding
+
+    allowed = extract_numeric_tokens(source)
+    assert allowed == ["10"]
+    assert verify_numeric_grounding(answer, allowed)[0] is True
+    assert verify_numeric_grounding("HNX: -10%.", allowed)[0] is False
+    assert verify_numeric_grounding("HNX: +/-9%.", allowed)[0] is False

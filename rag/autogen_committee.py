@@ -330,7 +330,7 @@ async def run_autogen_committee(
     t_start = time.perf_counter()
     budget_s = TOTAL_BUDGET_S if budget_s is None else budget_s
     toolbox.start_run(budget_s)
-    user_text = question.strip() + (f"\n(Scope: ticker {ticker.upper()})" if ticker else "")
+    user_text = question.strip() + (f"\n(Scope: ticker {ticker.upper()})" if ticker else "") + toolbox.market_notice()
     allowed: List[str] = extract_numeric_tokens(user_text)
     steps: List[Dict[str, Any]] = []
     models_used: List[str] = []

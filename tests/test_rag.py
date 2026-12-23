@@ -636,3 +636,47 @@ def test_annex_with_chapter_before_restarted_articles_keeps_its_label() -> None:
     assert all(c.chapter == "Chương I QUY ĐỊNH CHUNG" for c in restarted)
     assert not any("Quy định, Điều" in c.citation for c in chunks)
 
+
+def test_search_returns_enough_passages_when_the_model_asks_for_one() -> None:
+    class OneList:
+        def search(self, query, k, **_):
+            self.k = k
+            return {"hits": [], "mode_used": "vector"}
+
+    box = _box(OneList())
+    box.search_regulations("HOSE HNX price bands", k=1)
+    assert box.retriever.k == 5  # three passages plus two spares
+
+
+def test_empty_model_turn_is_asked_again(retriever: HybridRetriever) -> None:
+    from rag.agent import run_agent
+
+    tk = BUNDLE["scorecard"][0]["ticker"]
+    look = [{"functionCall": {"name": "get_scorecard", "args": {"ticker": tk}}}]
+    llm = ScriptedLLM([look, [{"text": ""}], [{"text": "Volatility drives it."}]])
+    out = run_agent(f"What drives the score of {tk}?", _box(retriever), llm)
+    assert out["source"] == "gemini_agent" and "Volatility drives it." in out["answer"]
+    assert llm.calls[-1]["allow_tools"] is False
+
+    # Still empty: the fallback names the drivers the tool returned.
+    out = run_agent(f"What drives the score of {tk}?", _box(retriever), ScriptedLLM([look]))
+    assert out["source"] == "guard_fallback" and "Main drivers: " in out["answer"] and out["guard"]["passed"]
+
+
+@pytest.mark.parametrize("as_of, shown", [("2026-10-01", False), ("2026-12-23", True), ("2026-12-28", True), ("2027-03-01", False)])
+def test_agent_knows_the_exchange_move_while_it_matters(retriever: HybridRetriever, as_of: str, shown: bool) -> None:
+    from rag.agent import run_agent
+
+    box = ToolBox(lambda: {"meta": {"as_of_date": as_of}, "scorecard": []}, lambda: [], {}, retriever)
+    assert bool(box.market_notice()) is shown
+    if shown:
+        for text in ("Cổ phiếu HNX giao dịch trên HOSE từ 28/12/2026.", "HNX stocks open on HOSE on 2026-12-28."):
+            out = run_agent("Khi nào cổ phiếu HNX giao dịch lại?", box, ScriptedLLM([[{"text": text}]]))
+            assert out["source"] == "gemini_agent", out["guard"]
+
+
+def test_quota_error_reads_as_a_plain_sentence() -> None:
+    from api.main import _upstream_detail
+
+    assert _upstream_detail(Exception("all Gemini models failed (HTTP 429)")) == "it is over its request limit, try again in a minute"
+    assert "HTTP 500" in _upstream_detail(Exception("HTTP 500"))

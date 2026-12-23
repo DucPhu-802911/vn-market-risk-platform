@@ -142,6 +142,13 @@ test('Exchange holidays are not sessions', () => {
   assert.equal(sessionsBetween('2026-08-28', '2026-09-04'), 5);
 });
 
+test('a "+/-" band is not read as a negative number', () => {
+  for (const facts of [{ t: '± 10% so với giá tham chiếu' }, { t: '+/-10%' }]) {
+    for (const ok of ['HNX: +/-10%.', 'HNX: ±10%.', 'HNX: 10%.']) assert.equal(verifyNumericGrounding(ok, facts).passed, true, ok);
+    for (const bad of ['HNX: -10%.', 'HNX: +/-9%.']) assert.equal(verifyNumericGrounding(bad, facts).passed, false, bad);
+  }
+});
+
 test('every model input has a plain name', () => {
   const evaluation = JSON.parse(fs.readFileSync(path.join(__dirname, '../../data/marginability_eval.json'), 'utf8'));
   const features = evaluation.primary.feature_names;

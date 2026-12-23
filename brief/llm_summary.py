@@ -132,6 +132,15 @@ _NUMBER_RE = re.compile(
     r"(?<![A-Za-z0-9])([+\-\u2212]?(?:\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?))(?=(?:[%BKMx](?![A-Za-z0-9])|[^A-Za-z0-9]|$))"
 )
 
+# "+/-7%" is a two-sided band, the same as "±7%": its "-" is not a minus sign.
+_PLUS_MINUS_RE = re.compile(r"\+(/?)[-\u2212](?=\d)")
+
+
+def _neutral_plus_minus(text: str) -> str:
+    """Blank the minus of "+/-" so the number reads as unsigned. Keeps the text length."""
+    return _PLUS_MINUS_RE.sub(r"+\1 ", text)
+
+
 # Directional cues immediately preceding a number (English + Vietnamese with and without diacritics).
 # Multi-word cues are matched before single-word cues; bridge adverbs (up to 2) may sit between cue and number.
 _POS_CUES: Tuple[str, ...] = (
@@ -207,7 +216,7 @@ def _canonicalize_number(token: str) -> str:
 def extract_numeric_tokens(text: str) -> List[str]:
     """Extract all standalone numeric tokens from prose, preserving leading minus signs."""
     tokens: List[str] = []
-    for match in _NUMBER_RE.finditer(text):
+    for match in _NUMBER_RE.finditer(_neutral_plus_minus(text)):
         raw = match.group(1).replace("\u2212", "-")
         tokens.append(raw.lstrip("+"))
     return tokens
@@ -250,6 +259,7 @@ def verify_numeric_grounding(
     checked: List[str] = []
     rejected: List[str] = []
 
+    summary_text = _neutral_plus_minus(summary_text)
     for match in _NUMBER_RE.finditer(summary_text):
         raw = match.group(1).replace("\u2212", "-")
         display_tok = raw if raw.startswith(("+", "-")) else raw

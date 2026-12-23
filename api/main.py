@@ -590,7 +590,7 @@ def ai_chat(req: ChatRequest, request: Request) -> Dict[str, Any]:
     if not res.get("text"):
         status = res.get("status")
         code = 429 if status == 429 else 502
-        raise HTTPException(status_code=code, detail=f"Gemini upstream error ({status}): {res.get('error')}")
+        raise HTTPException(status_code=code, detail=_upstream_detail(Exception(f"{status} {res.get('error')}")))
 
     passed, checked, rejected = verify_numeric_grounding(res["text"], allowed)
     answer, source = res["text"], "gemini"
@@ -647,6 +647,13 @@ def _toolbox():
     return ToolBox(_load_bundle, _load_full_loan_book, bands, _rag_retriever())
 
 
+def _upstream_detail(exc: Exception) -> str:
+    """Text the web page shows after "The AI did not answer"."""
+    if "429" in str(exc):
+        return "it is over its request limit, try again in a minute"
+    return f"Gemini upstream error: {str(exc)[:160]}"
+
+
 class AgentRequest(BaseModel):
     question: str = Field(..., min_length=3, max_length=1000, description="Natural-language question.")
     ticker: Optional[str] = Field(None, pattern=_TICKER_RE, description="Optional ticker scope.")
@@ -687,7 +694,7 @@ def ai_agent(req: AgentRequest, request: Request) -> Dict[str, Any]:
             result = run_agent(req.question, _toolbox(), llm, ticker=req.ticker)
             result.setdefault("engine", "custom")
     except LLMError as exc:
-        raise HTTPException(status_code=502, detail=f"Gemini upstream error: {str(exc)[:160]}") from exc
+        raise HTTPException(status_code=502, detail=_upstream_detail(exc)) from exc
     bundle = _load_bundle()
     result["as_of_date"] = bundle.get("meta", {}).get("as_of_date")
     result["data_mode"] = bundle.get("meta", {}).get("data_mode")
@@ -722,7 +729,7 @@ async def ai_committee(req: CommitteeRequest, request: Request) -> Dict[str, Any
     except asyncio.TimeoutError as exc:
         raise HTTPException(status_code=504, detail="AI committee timed out while loading; retry in a minute.") from exc
     except LLMError as exc:
-        raise HTTPException(status_code=502, detail=f"Gemini upstream error: {str(exc)[:160]}") from exc
+        raise HTTPException(status_code=502, detail=_upstream_detail(exc)) from exc
     bundle = _load_bundle()
     result["as_of_date"] = bundle.get("meta", {}).get("as_of_date")
     result["data_mode"] = bundle.get("meta", {}).get("data_mode")

@@ -9,6 +9,9 @@
 const NUMBER_RE =
   /(?<![A-Za-z0-9])([+\-\u2212]?(?:\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?))(?=(?:[%BKMx](?![A-Za-z0-9])|[^A-Za-z0-9]|$))/g;
 
+/** "+/-7%" is a two-sided band, the same as "±7%": its "-" is not a minus sign. Keeps the text length. */
+const neutralPlusMinus = (text: string): string => text.replace(/\+(\/?)[-\u2212](?=\d)/g, '+$1 ');
+
 const TOLERANCE = 1e-2;
 
 const POS_CUES = [
@@ -75,7 +78,7 @@ function inferWordSign(text: string, start: number): number {
 
 export function extractNumericTokens(text: string): string[] {
   const out: string[] = [];
-  for (const m of text.matchAll(NUMBER_RE)) {
+  for (const m of neutralPlusMinus(text).matchAll(NUMBER_RE)) {
     out.push(m[1].replace(/\u2212/g, '-').replace(/^\+/, ''));
   }
   return out;
@@ -107,12 +110,13 @@ export function verifyNumericGrounding(answer: string, facts: unknown): GuardRes
 
   const checked: string[] = [];
   const rejected: string[] = [];
-  for (const m of answer.matchAll(NUMBER_RE)) {
+  const text = neutralPlusMinus(answer);
+  for (const m of text.matchAll(NUMBER_RE)) {
     const raw = m[1].replace(/\u2212/g, '-');
     checked.push(raw);
     const start = m.index ?? 0;
     const explicitSign = raw.startsWith('+') ? 1 : raw.startsWith('-') ? -1 : 0;
-    const wordSign = inferWordSign(answer, start);
+    const wordSign = inferWordSign(text, start);
     const mag = Math.abs(Number(raw.replace(/,/g, '')));
     if (!Number.isFinite(mag)) {
       rejected.push(raw);

@@ -7,13 +7,14 @@ The same functions back the MCP server (`mcp_server.py`).
 from __future__ import annotations
 
 import time
+from datetime import date, timedelta
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from rag.official_list import contradicts, flagged_tickers, notice, official_citation, with_official_status
 from rag.retriever import HybridRetriever
 from rag.tokens import estimate_tokens, pack_by_budget
 from risk.config import load_alerts_config
-from risk.venues import active_venue_changes
+from risk.venues import active_venue_changes, venue_changes
 
 SEARCH_TOKEN_BUDGET = 2500   # per search_regulations call: passages packed into this many tokens
 # Retrieval mode for the agent, chosen from docs/rag_eval_report.md: on the 31-question set dense vectors beat
@@ -109,7 +110,7 @@ TOOL_DECLARATIONS: List[Dict[str, Any]] = [
                        "definition, limit or legal question. Query in Vietnamese works best.",
         "parameters": {"type": "object", "properties": {
             "query": {"type": "string", "description": "Search query, ideally in Vietnamese."},
-            "k": {"type": "integer", "description": "Passages to return (1-6). Default 4."}}, "required": ["query"]},
+            "k": {"type": "integer", "description": "Passages to return (3-6). Default 4."}}, "required": ["query"]},
     },
 ]
 
@@ -128,6 +129,24 @@ class ToolBox:
     def start_run(self, budget_s: Optional[float] = None) -> None:
         self.citations, self.results = [], []
         self.deadline = time.monotonic() + budget_s if budget_s is not None else None
+
+    def market_notice(self) -> str:
+        """Dates of an exchange move, added to the question while they matter; "" the rest of the time."""
+        as_of = self._as_of()
+        if not as_of:
+            return ""
+        day = date.fromisoformat(str(as_of)[:10])
+
+        def both(d: date) -> str:  # the number check must accept either way of writing the day
+            return f"{d:%d/%m/%Y} ({d})"
+
+        return "".join(
+            f"\n(Platform notice, not from the user; use only if relevant: {c.from_exchange}-listed stocks move to "
+            f"{c.to_exchange}. Last {c.from_exchange} session {both(c.last_session)}; no trading on "
+            f"{', '.join(both(d) for d in sorted(c.suspended))}; first {c.to_exchange} session {both(c.effective)}.)"
+            for c in venue_changes()
+            if c.last_session - timedelta(days=30) <= day <= c.effective + timedelta(days=30)
+        )
 
     # --- official non-marginable list ------------------------------------------------------------------
     def _as_of(self) -> Optional[str]:
@@ -242,7 +261,8 @@ class ToolBox:
     def search_regulations(self, query: str, k: int = 4) -> Dict[str, Any]:
         if self.retriever is None:
             return {"error": "regulation index is not loaded"}
-        k = max(1, min(int(k or 4), 6))
+        # One passage cannot answer a question about two exchanges or two rules, and the model sometimes asks for one.
+        k = max(3, min(int(k or 4), 6))
         res = self.retriever.search(str(query), k=k + 2, mode=AGENT_SEARCH_MODE, deadline=self.deadline)
         hits = res["hits"]
         texts = [h.chunk["text"] for h in hits]
