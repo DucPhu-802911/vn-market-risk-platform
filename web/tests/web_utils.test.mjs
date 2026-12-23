@@ -147,6 +147,7 @@ test('a "+/-" band is not read as a negative number', () => {
     for (const ok of ['HNX: +/-10%.', 'HNX: ±10%.', 'HNX: 10%.']) assert.equal(verifyNumericGrounding(ok, facts).passed, true, ok);
     for (const bad of ['HNX: -10%.', 'HNX: +/-9%.']) assert.equal(verifyNumericGrounding(bad, facts).passed, false, bad);
   }
+});
 
 test('every model input has a plain name', () => {
   const evaluation = JSON.parse(fs.readFileSync(path.join(__dirname, '../../data/marginability_eval.json'), 'utf8'));
