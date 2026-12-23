@@ -42,7 +42,9 @@ def generate_synthetic_loan_book(
     adtv_exp = float(st_cfg.get("adtv_allocation_exponent", 0.4))
     raw_weights = np.array(
         [
-            tier_weight.get(str(row["risk_tier"]), 1.0) * max(float(row["adtv_20d_bn_vnd"]), 0.5) ** adtv_exp
+            0.0
+            if row.get("regulatory_ineligible")  # officially non-marginable: never pledged
+            else tier_weight.get(str(row["risk_tier"]), 1.0) * max(float(row["adtv_20d_bn_vnd"]), 0.5) ** adtv_exp
             for row in scorecard
         ],
         dtype=float,

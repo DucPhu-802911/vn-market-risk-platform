@@ -5,7 +5,7 @@ Zero look-ahead: cross-sectional percentile ranks at date `t` use strictly date 
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -162,8 +162,14 @@ def build_scorecard_records(
     scored_df: pd.DataFrame,
     as_of_date: pd.Timestamp,
     risk_cfg: Optional[Dict[str, Any]] = None,
+    regulatory: Optional[Mapping[str, Mapping[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Format the latest trading date's scored table into `dashboard_bundle.json` scorecard rows."""
+    """Format the latest trading date's scored table into `dashboard_bundle.json` scorecard rows.
+
+    `regulatory` maps a ticker to its citation on the official non-marginable list known at `as_of_date`
+    (`regulatory_by_ticker`). Those rows get `regulatory_ineligible: true`, the citation, and a margin ratio of
+    0%; `risk_score` / `risk_tier` stay what the model says and `model_margin_ratio` keeps the tier's ratio.
+    """
     risk_cfg = risk_cfg or load_risk_config()
     weights = {k: float(v) for k, v in risk_cfg["weights"].items()}
     day_df = scored_df.loc[scored_df["date"] == pd.Timestamp(as_of_date)].sort_values(
@@ -172,6 +178,11 @@ def build_scorecard_records(
 
     records: List[Dict[str, Any]] = []
     for _, row in day_df.iterrows():
+        reg = (regulatory or {}).get(str(row["ticker"]))
+        tier_ratio = int(row["suggested_margin_ratio"])
+        reasons = _build_top_reasons(row, weights)
+        if reg:
+            reasons.insert(0, f"Officially non-marginable on {reg['exchange']} (announced {reg['announce_date']})")
         records.append(
             {
                 "ticker": str(row["ticker"]),
@@ -203,8 +214,13 @@ def build_scorecard_records(
                 "score_change_5d": round(float(row["score_change_5d"]), 2),
                 "risk_tier": str(row["risk_tier"]),
                 "prev_tier_5d": str(row["prev_tier_5d"]),
-                "suggested_margin_ratio": int(row["suggested_margin_ratio"]),
-                "reasons": _build_top_reasons(row, weights),
+                "suggested_margin_ratio": 0 if reg else tier_ratio,
+                "model_margin_ratio": tier_ratio,
+                "regulatory_ineligible": bool(reg),
+                "regulatory": {
+                    k: str(reg.get(k, "")) for k in ("exchange", "announce_date", "reason_code", "reason_text", "source_url")
+                } if reg else None,
+                "reasons": reasons,
                 "pct_ranks": {
                     "vol_20d": round(float(row["pct_vol_20d"]), 1),
                     "adtv_20d_inv": round(float(row["pct_adtv_20d_inv"]), 1),
