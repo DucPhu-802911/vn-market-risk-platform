@@ -35,7 +35,7 @@ export const SettingsPanel: React.FC<{
   const note = preset
     ? `${scenarioNote(preset)}${isCustom ? ' Your own LTV limits.' : ''}`
     : floorLockDays > 0
-      ? minus(`Your settings. At least the floor path: ${floorPath}.`)
+      ? minus(`Your settings. Stocks in scope fall ${Math.abs(shockPct)}%, or to the floor if that is lower: ${floorPath}.`)
       : `Your settings. Stocks in scope fall ${Math.abs(shockPct)}%.`;
 
   return (

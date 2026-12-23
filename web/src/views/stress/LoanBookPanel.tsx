@@ -16,6 +16,9 @@ export const LoanBookPanel: React.FC<{
   const [all, setAll] = useState(false);
   const held = rows.filter((r) => r.accounts_holding > 0);
   const unused = rows.filter((r) => r.accounts_holding === 0);
+  const barred = rows.filter((r) => official.has(r.ticker));
+  const tickers = (list: LoanBookTicker[]) =>
+    list.map((r) => <Button key={r.ticker} variant="link" onClick={() => onSelectTicker(r.ticker)}>{r.ticker}</Button>);
   const shown = all ? held : held.slice(0, FIRST);
   return (
     <div data-panel-id="stress_book">
@@ -24,7 +27,7 @@ export const LoanBookPanel: React.FC<{
         title="Synthetic loan book by stock"
         level="supporting"
         autoHeight
-        meta={`${fmtInt(held.length)} of ${plural(rows.length, 'stock')} held`}
+        subtitle={`${fmtInt(held.length)} of ${plural(rows.length, 'stock')} held`}
         info="The book before any shock. Loan / ADTV compares the loan with one average day of trading over 20 sessions; above 1 the loan is larger than a full day of trading."
         footer={
           <div className="stress-book-foot">
@@ -34,11 +37,9 @@ export const LoanBookPanel: React.FC<{
               </Button>
             )}
             {all && unused.length > 0 && (
-              <p>
-                No loans in this book:{' '}
-                {unused.map((r) => <Button key={r.ticker} variant="link" onClick={() => onSelectTicker(r.ticker)}>{r.ticker}</Button>)}
-              </p>
+              <p>No loans in this book: {tickers(unused)}</p>
             )}
+            {barred.length > 0 && <p>On an exchange's official non-marginable list: {tickers(barred)}</p>}
           </div>
         }
       >

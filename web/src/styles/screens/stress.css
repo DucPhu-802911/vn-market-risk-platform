@@ -22,6 +22,8 @@
 [data-panel-id='stress_scenarios'] .is-selected td:nth-child(n + 4) { font-weight: 700; }
 [data-panel-id='stress_scenarios'] .is-selected td:nth-child(2) { font-weight: 600; }
 
+.stress .table tr.is-selected:hover td { background: var(--surface-selected); }
+
 /* Settings and impact, side by side */
 .stress-split { display: grid; grid-template-columns: minmax(0, 34.5fr) minmax(0, 65.5fr); gap: 15px; }
 .stress-split > div { display: grid; min-height: 436px; }
@@ -29,26 +31,26 @@
 .stress-split .panel-header { min-height: 48px; }
 .stress-settings { display: flex; flex-direction: column; gap: 18px; min-height: 100%; font-size: calc(var(--fs-data) + 0.5px); }
 .stress-settings .button { margin-top: auto; }
-.stress-pick p, .stress-edit p { padding: 8px 2px 0; color: var(--ink-3); }
+.stress-pick p, .stress-edit p { padding: 8px 0 0; color: var(--ink-3); }
 .stress-edit { display: grid; gap: 14px; padding: 12px 0 16px; border-block: 1px solid var(--line-strong); }
 .stress-edit p { padding: 0; font-size: var(--fs-small); }
-.stress-settings dl > div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 4px 8px 2px; border-bottom: 1px solid var(--line-strong); }
+.stress-settings dl > div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--line-strong); }
 .stress-settings dl > div:first-child { border-top: 1px solid var(--line-strong); }
 .stress-settings dt { font-weight: 500; }
 .stress-settings dd { text-align: right; }
 
-.stress-impact { padding: 8px 0 0 4px; font-size: calc(var(--fs-data) + 2px); }
+.stress-impact { padding: 8px 0 0; font-size: calc(var(--fs-data) + 2px); }
 .impact-bars { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 20px 23px; padding-bottom: 20px; border-bottom: 1px solid var(--line-strong); }
 .impact-bars b { min-width: 48px; font-weight: 600; text-align: right; }
 .impact-axis { grid-column: 2; position: relative; height: 34px; border-top: 1px solid var(--ink-3); font-size: var(--fs-data); }
 .impact-axis span { position: absolute; top: 11px; translate: -50% 0; white-space: nowrap; }
 .impact-axis span::before { content: ''; position: absolute; left: 50%; top: -11px; height: 9px; border-left: 1px solid var(--ink-3); }
-.stress-impact dl > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 38px; padding: 0 4px; }
+.stress-impact dl > div { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 38px; }
 .stress-impact dl > div + div { border-top: 1px solid var(--line); }
 .stress-impact dt { display: flex; align-items: center; gap: 6px; }
 .stress-impact .impact-main { min-height: 62px; font-weight: 700; font-size: var(--fs-lead); }
 .impact-main dd { font-size: var(--fs-page); line-height: 1.2; text-align: right; }
-.stress-source { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; min-height: 28px; padding: 0 4px; color: var(--ink-3); font-size: var(--fs-small); }
+.stress-source { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; min-height: 28px; color: var(--ink-3); font-size: var(--fs-small); }
 .stress-source .button { padding: 2px; font-size: inherit; }
 
 /* Wide screens: the drawn proportions */
@@ -68,7 +70,7 @@
 
 /* Below the fold */
 .stress-size { width: 26%; }
-.stress .ticker + .status, .stress .exchange + .status { margin-left: 8px; }
+.stress td .exchange, .stress td .ticker { margin-right: 4px; }
 .stress-book-foot p { padding-top: 6px; color: var(--ink-3); font-size: var(--fs-small); }
 .stress-book-foot p .button { margin-left: 8px; }
 
@@ -80,6 +82,7 @@
 .book-privacy svg { flex: none; margin-top: 2px; color: var(--ink-3); }
 .book-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; align-items: start; }
 .book-pair .table td, .book-pair .table th { padding-inline: 12px; }
+[data-panel-id='book_accounts'] :is(td, th) { padding-inline: 12px; white-space: nowrap; }
 .book-sub { display: block; color: var(--ink-3); font-size: var(--fs-small); }
 .book-note { padding: 8px 16px 12px; color: var(--ink-3); font-size: var(--fs-small); }
 .book-filters { display: flex; flex-wrap: wrap; gap: 10px; padding: 4px 16px 12px; }
@@ -95,6 +98,7 @@
   .stress-stack, .stress-split, .book-pair { gap: 12px; }
   .stress-split { grid-template-columns: minmax(0, 1fr); }
   .stress-split > div { min-height: 0; }
+  .stress .page-header { row-gap: 8px; }
   .stress .page-header > .term, .stress .page-header > span { order: 8; flex-basis: 100%; }
   .stress .stat-strip { display: grid; gap: 0; padding: 4px 16px; font-size: var(--fs-data); }
   .stress .stat-strip > * { justify-content: space-between; min-height: 38px; }
@@ -102,21 +106,27 @@
   .stress .stat-strip > * + *::before { content: none; }
   .stress .button[data-variant='link'] { min-height: 40px; }
 
-  /* A table row becomes a block: name first, then one labelled figure per line. */
+  /* A table row becomes a block: the name, then labelled figures two to a line. */
   .stacked, .stacked tbody { display: block; }
   .stacked thead { display: none; }
-  .stacked tbody tr { display: grid; grid-template-columns: minmax(0, 1fr); padding: 10px 16px; border-top: 1px solid var(--line); }
-  .stacked tbody tr.is-selected, .stacked tbody tr.is-clickable:hover { background: var(--surface-hover); }
-  .stacked tbody tr.is-selected { background: var(--surface-selected); }
-  .stacked tbody tr > td, .stacked tbody tr.is-clickable:hover > td { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: auto; height: auto; min-height: 26px; padding: 1px 0; border: 0; background: none; text-align: right; white-space: normal; }
-  .stacked tbody tr > td:not([data-label]) { justify-content: flex-start; text-align: left; }
-  .stacked td[data-label]::before { content: attr(data-label); color: var(--ink-3); font-weight: 400; text-align: left; }
-  .stacked .stress-size { display: none; }
+  .stacked tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; padding: 12px 16px; border-top: 1px solid var(--line); }
+  .stacked tbody tr.is-clickable:hover { background: var(--surface-hover); }
+  .stacked tbody tr.is-selected, .stacked tbody tr.is-selected:hover { background: var(--surface-selected); }
+  .stress .stacked tbody tr > td { display: block; width: auto; height: auto; padding: 0; border: 0; background: none; text-align: left; white-space: normal; }
+  .stress .stacked tbody tr > td:not([data-label]) { grid-column: 1 / -1; }
+  .stacked td[data-label]::before { content: attr(data-label); display: block; color: var(--ink-3); font-size: var(--fs-note); font-weight: 400; }
+  .stress .stacked .stress-size { display: none; }
 
-  [data-panel-id='stress_scenarios'] .stacked tbody tr { grid-template-columns: 38px minmax(0, 1fr); }
-  [data-panel-id='stress_scenarios'] .stacked tbody tr > td { grid-column: 2; width: auto; height: auto; padding: 1px 0; }
-  [data-panel-id='stress_scenarios'] .stacked tbody tr > td:first-child { grid-column: 1; }
-  [data-panel-id='stress_scenarios'] .stacked tbody tr > td:nth-child(2) { font-weight: 600; }
+  /* Scenarios keep one figure per line, so they compare down the right edge. */
+  [data-panel-id='stress_scenarios'] .stacked tbody tr { grid-template-columns: 38px minmax(0, 1fr); gap: 0; }
+  .stress [data-panel-id='stress_scenarios'] .stacked tbody tr > td { grid-column: 2; display: flex; justify-content: space-between; min-height: 26px; }
+  .stress [data-panel-id='stress_scenarios'] .stacked tbody tr > td:first-child { grid-column: 1; }
+  .stress [data-panel-id='stress_scenarios'] .stacked tbody tr > td:nth-child(2) { align-items: center; font-weight: 600; }
+  [data-panel-id='stress_scenarios'] .stacked td[data-label]::before { font-size: inherit; }
+
+  /* Broker loans: drop the bar and tighten, so nothing scrolls sideways. */
+  .stress .broker :is(.broker-bar, th:nth-child(4):has(.sr-only)) { display: none; }
+  .stress .broker :is(th, td) { padding-inline: 6px; white-space: normal; }
 
   .impact-bars { grid-template-columns: minmax(0, 1fr) auto; grid-auto-flow: dense; gap: 8px 14px; }
   .impact-bars .bar { grid-column: 1 / -1; grid-row: auto; }
@@ -128,5 +138,9 @@
   .impact-axis span:last-child { translate: -100% 0; }
   .impact-axis span:last-child::before { left: 100%; }
   .stress-impact .impact-main { flex-wrap: wrap; gap: 0 16px; padding-block: 10px; }
-  .book-actions .button, .book-filters > * { flex: 1 1 100%; }
+  .book-actions .button, .book-filters > .input-search, .book-filters > .select-wrap { flex: 1 1 100%; }
+}
+
+@media (max-width: 380px) {
+  .stress .broker :is(th, td) { padding-inline: 4px; }
 }

@@ -172,13 +172,13 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
         actions={result && <Button icon={<Download size={17} />} onClick={handleExportResults}>Export results</Button>}
       >
         {s && (
-          isSample ? (
+          <span>{isSample ? (
             <StatusLabel tone="warn" outline icon={<FlaskConical size={18} strokeWidth={1.8} />}>
               Synthetic sample · {plural(s.total_accounts, 'account')}
             </StatusLabel>
           ) : (
             <StatusLabel tone="neutral" outline>{fileName} · {plural(s.total_accounts, 'account')}</StatusLabel>
-          )
+          )}</span>
         )}
       </PageHeader>
 
@@ -202,7 +202,7 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
             title="Analyse a margin loan book"
             level="supporting"
             autoHeight
-            meta={`Prices from ${fmtDate(bundle.meta.as_of_date)}`}
+            subtitle={`Prices from ${fmtDate(bundle.meta.as_of_date)}`}
             pad
           >
             <div className="book-upload">
@@ -286,12 +286,12 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
               <span>Positions <b>{fmtInt(s.total_rows)}</b></span>
             </StatStrip>
 
-            <Panel
+            <div data-panel-id="book_accounts"><Panel
               id="book_accounts"
               title="Accounts"
               level="supporting"
               autoHeight
-              meta={`${fmtInt(s.force_sell_accounts)} force-sell, ${fmtInt(s.margin_call_accounts)} margin call, ${fmtInt(s.ok_accounts)} OK`}
+              subtitle={`${fmtInt(s.force_sell_accounts)} force-sell, ${fmtInt(s.margin_call_accounts)} margin call, ${fmtInt(s.ok_accounts)} OK`}
               info={`Status today, before any shock. Room is the collateral after margin ratios minus the loan; ${plural(s.haircut_breach_accounts, 'account')} ${s.haircut_breach_accounts === 1 ? 'has' : 'have'} borrowed more than the ratios allow.`}
             >
               <div className="book-filters">
@@ -335,7 +335,7 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
                   {showAll ? 'Export the results for all of them.' : <Button variant="link" onClick={() => setShowAll(true)}>Show up to {fmtInt(MAX_ROWS)}</Button>}
                 </div>
               )}
-            </Panel>
+            </Panel></div>
 
             <Panel id="book_scenarios" title="Stress scenarios" level="supporting" autoHeight info="The scenarios of the Stress Test screen, applied to this book.">
               <Table className="table stacked">
@@ -348,7 +348,7 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
                 <tbody>
                   {result.scenarios.map((sc) => (
                     <tr key={sc.id}>
-                      <td title={sc.name}><span>{scenarioLabel(sc)}<span className="book-sub">{scopeLabel(sc.target_sector)}</span></span></td>
+                      <td title={sc.name}><span>{scenarioLabel(bundle.stress_test.scenarios.find((b) => b.id === sc.id) ?? sc)}<span className="book-sub">{scopeLabel(sc.target_sector)}</span></span></td>
                       <td className="num" data-label="Shock">{minus(fmtNum(sc.shock_pct, 1))}%</td>
                       <td className="num" data-label="Floor lock">{sessions(sc.floor_lock_days)}</td>
                       <td className="num" data-label="Calls">{fmtInt(sc.accounts_called)}</td>
@@ -367,7 +367,7 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
               title="Collateral by stock"
               level="supporting"
               autoHeight
-              meta={`Top 1 ${fmtNum(c.top_1_ticker_pct, 1)}%, top 5 ${fmtNum(c.top_5_tickers_pct, 1)}%, HHI ${fmtInt(c.hhi_ticker)}`}
+              subtitle={`Top 1 ${fmtNum(c.top_1_ticker_pct, 1)}%, top 5 ${fmtNum(c.top_5_tickers_pct, 1)}%, HHI ${fmtInt(c.hhi_ticker)}`}
               info="HHI measures concentration, up to 10,000 for a single stock. Days to sell is the time to liquidate the holding at the pace used in the risk score."
             >
               <Table className="table stacked">
