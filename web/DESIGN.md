@@ -1,6 +1,6 @@
 # Design system
 
-React, no UI library. The look comes from `docs/ui-proposals/chosen/`; Today's Risk (`src/views/TodayRiskView.tsx`) is the reference for how the parts go together.
+React, no UI library. Today's Risk (`src/views/TodayRiskView.tsx`) is the reference for how the parts go together.
 
 ## Styles
 
