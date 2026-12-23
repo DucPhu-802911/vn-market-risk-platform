@@ -41,12 +41,26 @@ export interface TickerDataMeta {
   risk_history_days?: number;
 }
 
+/** A whole exchange moving to another (config/venue_changes.yml). */
+export interface VenueChange {
+  from: ExchangeCode;
+  to: ExchangeCode;
+  last_session: string;
+  suspended_sessions: string[];
+  /** First session on the new exchange. */
+  effective: string;
+  ended_indices: string[];
+}
+
 export interface BundleMeta {
+  venue_changes?: VenueChange[];
   project_name?: string;
   as_of_date: string;
   last_completed_session?: string;
   market_timezone?: string;
   market_close_cutoff?: string;
+  /** Weekday closures (ISO dates) from config/trading_holidays.yml. Absent in older bundles. */
+  exchange_holidays?: string[];
   generated_at: string;
   build_run_id?: string;
   universe_name: string;
@@ -72,10 +86,12 @@ export interface MarketIndex {
   code: string;
   name: string;
   close: number;
-  change_1d_pct: number;
-  change_5d_pct: number;
-  change_1m_pct: number;
-  change_ytd_pct: number;
+  change_1d_pct: number | null;
+  change_5d_pct: number | null;
+  change_1m_pct: number | null;
+  change_ytd_pct: number | null;
+  /** Last session of an index that is no longer calculated. */
+  ended_on?: string;
 }
 
 export interface MarketBreadth {
@@ -134,6 +150,9 @@ export interface ScorecardRow {
   ticker: string;
   company_name: string;
   exchange: ExchangeCode;
+  /** `suspended_transfer` while the stock moves exchange: values are those of `last_trade_date`. */
+  trading_status?: string;
+  last_trade_date?: string;
   /** VN30 | HOSE_MIDCAP | HNX30 (ohlcv_live bundles). */
   index_group?: string;
   /** Today's volume / 20D average volume (ohlcv_live). */
@@ -164,6 +183,10 @@ export interface ScorecardRow {
   risk_tier: RiskTier;
   prev_tier_5d: RiskTier;
   suggested_margin_ratio: number;
+  /** On an exchange's official non-marginable list: the ratio is 0% whatever the score. Absent in older bundles. */
+  regulatory_ineligible?: boolean;
+  /** The list entry behind `regulatory_ineligible`. */
+  regulatory?: { exchange: string; announce_date: string; reason_text?: string; source_url?: string } | null;
   reasons: string[];
   pct_ranks: PctRanks;
 }
@@ -254,6 +277,8 @@ export interface StressScenario {
   top_impacted_tickers: TopImpactedTicker[];
   /** Per-ticker shock overrides in % (historical replays such as the 2022 crash). */
   ticker_shocks_pct?: Record<string, number> | null;
+  /** Historical replays: the period searched and the length of the worst drop. */
+  replay_window?: { start: string; end: string; window_days: number };
 }
 
 export interface LoanBookTicker {
@@ -372,6 +397,8 @@ export interface MorningBrief {
   top_turnover: { ticker: string; value_bn_vnd: number; change_pct: number }[];
   unusual_signals: { ticker: string; signal: string; detail: string }[];
   risk_alerts: { ticker: string; alert_type: string; detail: string }[];
+  /** All alerts that session. Briefs without it are older; their `generated_at` is the planned time, not the real one. */
+  risk_alerts_total?: number;
   guarded_summary: {
     text: string;
     guard_passed: boolean;
@@ -413,6 +440,8 @@ export interface QuarantineRecord {
   check_name: string;
   observed_value: string;
   run_date: string;
+  /** Replaced with the second source's figures. */
+  repaired_from_fallback?: boolean;
 }
 
 export interface BandAnomalies {
@@ -715,6 +744,8 @@ export interface DashboardBundle {
   factor_heatmap: FactorHeatmap;
   scorecard: ScorecardRow[];
   alerts: RiskAlert[];
+  /** Alerts found before `max_alerts` cut the list. Absent in older bundles. */
+  alerts_total?: number;
   /** ohlcv_live: index series only (tickers are lazy, see meta.ticker_data). Legacy: every series inline. */
   price_series: Record<string, PricePoint[]>;
   /** Legacy close-only bundles only; ohlcv_live bundles serve this per ticker. */

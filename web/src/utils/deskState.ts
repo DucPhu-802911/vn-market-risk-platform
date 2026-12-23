@@ -1,3 +1,4 @@
+import { fmtScore } from './format';
 import type {
   BatchRow,
   CallPageResponse,
@@ -229,7 +230,7 @@ export function formatProposalReasons(
     } else if (code === 'risk_factors') {
       const bits: string[] = [];
       if (reason.risk_tier) bits.push(`Tier ${reason.risk_tier}`);
-      if (typeof reason.risk_score === 'number') bits.push(`Score ${reason.risk_score.toFixed(1)}`);
+      if (typeof reason.risk_score === 'number') bits.push(`Score ${fmtScore(reason.risk_score)}`);
       if (bits.length === 0) continue;
       text = `Risk factors: ${bits.join(' · ')}`;
     } else if (reason.feature) {

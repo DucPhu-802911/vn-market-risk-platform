@@ -515,6 +515,26 @@ def test_eod_memo_reports_decisions_as_unverified_not_zero() -> None:
     assert "0 lượt xử lý" not in body and "trước khi" not in body  # no guessed timing
 
 
+def test_draft_accepts_a_batch_approved_after_midnight_that_priced_the_session(memo_env) -> None:
+    client, repo = memo_env
+    repo.policy_versions[0].update(approved_at="2026-12-12T01:00:00+00:00", source_kind="approved_batch")
+    assert _draft(client, repo).status_code in (200, 201)
+
+
+def test_previous_calls_on_another_ltv_basis_are_not_compared() -> None:
+    from api.desk_routes import _load_prev_call_rows
+
+    row = {"as_of": "2026-12-10", "rows": [{"account_id": "A"}], "ltv_basis": "approved_collateral"}
+
+    class Repo:
+        def page(self, *a, **k):
+            return {"items": [row]}
+
+    ws = uuid.uuid4()
+    assert _load_prev_call_rows(Repo(), ws, date(2026, 12, 11), "p", "market_collateral") == (None, None)
+    assert _load_prev_call_rows(Repo(), ws, date(2026, 12, 11), "p", "approved_collateral")[0] == row["rows"]
+
+
 def test_eod_memo_skips_policy_approved_after_session() -> None:
     from scripts.build_desk_state import publish_daily_memo
 

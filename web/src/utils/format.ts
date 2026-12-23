@@ -1,13 +1,4 @@
-import { PricePoint, RiskTier, TimeframeKey } from '../types/market';
-
-export const CHART_SERIES_COLORS = [
-  '#7c3aed', // Violet
-  '#2563eb', // Institutional Blue
-  '#ea580c', // Burnt Orange
-  '#0d9452', // Emerald
-  '#db2777', // Magenta
-  '#0891b2', // Cyan
-];
+import type { PricePoint, TimeframeKey } from '../types/market';
 
 export function fmtPct(val: number | null | undefined, digits = 2, showSign = true): string {
   if (val === null || val === undefined || Number.isNaN(val)) return '—';
@@ -28,12 +19,6 @@ export function fmtInt(val: number | null | undefined): string {
   return Math.round(val).toLocaleString('en-US');
 }
 
-export function fmtPrice(val: number | null | undefined): string {
-  if (val === null || val === undefined || Number.isNaN(val)) return '—';
-  if (val >= 100) return val.toFixed(2);
-  return val.toFixed(2);
-}
-
 export function fmtBn(val: number | null | undefined, digits = 1): string {
   if (val === null || val === undefined || Number.isNaN(val)) return '—';
   return `${val.toLocaleString('en-US', {
@@ -42,26 +27,15 @@ export function fmtBn(val: number | null | undefined, digits = 1): string {
   })}B`;
 }
 
+/** Risk score with one decimal. Half rounds up (22.45 is 22.5); `toFixed` alone gives 22.4. */
+export function fmtScore(val: number | null | undefined): string {
+  if (val === null || val === undefined || Number.isNaN(val)) return '—';
+  return (Math.round(val * 10 + 1e-6) / 10).toFixed(1);
+}
+
 export function signClass(val: number | null | undefined): string {
   if (val === null || val === undefined || Number.isNaN(val) || val === 0) return 'num-flat';
   return val > 0 ? 'num-pos' : 'num-neg';
-}
-
-export function tierColor(tier: RiskTier | string): string {
-  switch (tier) {
-    case 'A':
-      return '#0d9452';
-    case 'B':
-      return '#2563eb';
-    case 'C':
-      return '#d97706';
-    case 'D':
-      return '#ea580c';
-    case 'E':
-      return '#d9383a';
-    default:
-      return '#64748b';
-  }
 }
 
 export function filterSeriesByTimeframe<T extends { time: string }>(
@@ -84,10 +58,11 @@ export function filterSeriesByTimeframe<T extends { time: string }>(
     case '6M':
       cutoff.setUTCMonth(cutoff.getUTCMonth() - 6);
       break;
-    case 'YTD':
-      cutoff.setUTCMonth(0);
-      cutoff.setUTCDate(1);
-      break;
+    case 'YTD': {
+      // The base of a year-to-date change is the last close of the year before.
+      const first = points.findIndex((p) => p.time >= `${lastDateStr.slice(0, 4)}-01-01`);
+      return points.slice(Math.max(0, first - 1));
+    }
     case '1Y':
       cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 1);
       break;

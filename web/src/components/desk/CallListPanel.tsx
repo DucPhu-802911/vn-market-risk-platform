@@ -1,18 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AlertTriangle,
-  Download,
-  Loader2,
-  RefreshCw,
-  ShieldAlert,
-} from 'lucide-react';
+import { ArrowDown, ArrowRight, Download, RefreshCw } from 'lucide-react';
 import {
   type CallPageResponse,
   type CallRow,
+  type CallStatus,
   type DeskSession,
   type ExportReceipt,
   formatLtvExact,
-  formatVnd,
 } from '../../types/desk';
 import {
   DeskApiError,
@@ -22,6 +16,9 @@ import {
   registerCallExport,
 } from '../../utils/deskApi';
 import { mergeCallRows } from '../../utils/deskState';
+import { fmtDate, plural } from '../../utils/display';
+import { Button, Notice, Skeleton, StateBlock, StatusLabel, Table, Term, Tone } from '../ui';
+import { shortId, words } from './parts';
 
 export interface CallListPanelProps {
   workspaceId: string;
@@ -32,10 +29,47 @@ export interface CallListPanelProps {
     policyId: string | null;
     policyVersion: number | null;
     status: 'ready' | 'recomputing';
+    asOf: string | null;
   }) => void;
   onExportRegistered?: (receipt: ExportReceipt) => void;
   onWorkspaceRetired?: (activeWorkspaceId: string | null) => void;
 }
+
+const FIRST_ROWS = 15;
+const MORE_ROWS = 50;
+
+const CALL_STATUS: Record<CallStatus, { tone: Tone; label: string }> = {
+  OK: { tone: 'ok', label: 'OK' },
+  MARGIN_CALL: { tone: 'warn', label: 'Margin call' },
+  FORCE_SELL: { tone: 'danger', label: 'Force sell' },
+  DATA_MISSING: { tone: 'neutral', label: 'Missing prices' },
+};
+
+/** What the server divided the loan by. The status follows this figure. */
+const BASIS: Record<string, { label: string; tip: string }> = {
+  approved_collateral: {
+    label: 'loan ÷ approved lending value',
+    tip: 'Approved lending value is the market value of each holding times its approved margin ratio. The status follows this LTV.',
+  },
+  market_collateral: {
+    label: 'loan ÷ market value',
+    tip: 'Market value of all holdings, before any margin ratio. The status follows this LTV.',
+  },
+};
+
+const vnd = (n: number): string => Math.round(n).toLocaleString('en-US');
+
+/** Loan above the approved lending value. Separate from the call status, which follows the LTV. */
+const overLimit = (row: CallRow): number => Math.max(0, row.loan_vnd - row.approved_collateral_now_vnd);
+const OVER_TIP = 'Loan minus approved lending value (market value times the approved margin ratio of each holding, plus cash). It does not trigger a call by itself.';
+
+const Ltv: React.FC<{ value: number | null }> = ({ value }) => (
+  <span title={value === null ? undefined : `Exact ratio ${formatLtvExact(value)}`}>
+    {value === null || !Number.isFinite(value) ? '—' : `${(value * 100).toFixed(1)}%`}
+  </span>
+);
+
+const Arrow = () => <ArrowRight size={16} strokeWidth={1.8} aria-label="to" className="desk-arrow" />;
 
 function statusSeverityRank(row: CallRow): number {
   if (row.status_stress === 'FORCE_SELL' || row.status_now === 'FORCE_SELL') return 0;
@@ -58,6 +92,7 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
   const [downloadingFile, setDownloadingFile] = useState<string | null>(null);
   const [isStaleOffline, setIsStaleOffline] = useState<boolean>(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [shown, setShown] = useState<number>(FIRST_ROWS);
   const [latestCallExport, setLatestCallExport] = useState<ExportReceipt | null>(null);
 
   const idemKeyRef = useRef<Map<string, string>>(new Map());
@@ -125,6 +160,7 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
           policyId: data.policy_id,
           policyVersion: data.policy_version,
           status: data.status,
+          asOf: data.as_of,
         });
       } catch (err) {
         if (
@@ -136,8 +172,8 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
         }
         const msg =
           err instanceof DeskApiError
-            ? `Unable to load call list (${err.status}): ${err.message}`
-            : 'Desk API offline — showing last known call list snapshot.';
+            ? `The call list did not load (${err.status}): ${err.message}`
+            : 'The call list did not load: the desk service is offline.';
         setErrorBanner(msg);
         setIsStaleOffline(true);
       } finally {
@@ -161,6 +197,7 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
       setLatestCallExport(null);
       setCallPage(null);
       setRows([]);
+      setShown(FIRST_ROWS);
       setErrorBanner(null);
       setIsStaleOffline(false);
       idemKeyRef.current.clear();
@@ -233,9 +270,9 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
           onWorkspaceRetired?.(err.activeWorkspaceId);
           return;
         }
-        setErrorBanner(`Call export failed (${err.status}): ${err.message}`);
+        setErrorBanner(`The export failed (${err.status}): ${err.message}`);
       } else {
-        setErrorBanner('Unable to register operational call export.');
+        setErrorBanner('The export failed.');
       }
     } finally {
       setExporting(false);
@@ -257,248 +294,156 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
   };
 
   const isRecomputing = callPage?.status === 'recomputing';
+  const basis = callPage?.ltv_basis ? BASIS[callPage.ltv_basis] ?? { label: words(callPage.ltv_basis).toLowerCase(), tip: 'As reported by the desk service.' } : null;
+  const onMarket = callPage?.ltv_basis === 'market_collateral';
+  const overCount = pricedRows.filter((r) => overLimit(r) > 0).length;
+  const allLoaded = !callPage?.next_cursor;
+  const loadMore = () => {
+    if (shown + MORE_ROWS > pricedRows.length && callPage?.next_cursor) void loadCalls({ append: true, cursor: callPage.next_cursor });
+    setShown((n) => n + MORE_ROWS);
+  };
 
   return (
-    <div className="desk-panel-stack">
-      <div className="desk-panel-toolbar">
-        <div className="desk-toolbar-left">
-          <span className="tag-pill">
-            {callPage?.synthetic === false ? 'Loan Book' : 'Synthetic Book'}
-          </span>
-          <span className="tag-pill mono" data-testid="call-policy-version">
-            {callPage?.policy_version ? `Policy v${callPage.policy_version}` : 'Approved Policy'}
-          </span>
-          {callPage?.as_of && <span className="tag-pill mono">As-of {callPage.as_of}</span>}
-          {callPage?.ltv_basis && (
-            <span className="desk-meta-note">Basis: {callPage.ltv_basis}</span>
-          )}
-          {callPage?.data_mode && (
-            <span className="desk-meta-note mono">{callPage.data_mode}</span>
-          )}
-        </div>
-        <div className="desk-toolbar-right">
-          {isStaleOffline && (
-            <span className="sev-badge sev-HIGH" data-testid="calls-stale-badge">
-              STALE · OFFLINE
+    <div className="desk-section">
+      <div className="desk-bar">
+        <div className="desk-bar-facts">
+          <span>{callPage?.synthetic === false ? 'Loan book' : 'Synthetic book (simulated accounts)'}</span>
+          <span data-testid="call-policy-version">{callPage?.policy_version ? `Policy v${callPage.policy_version}` : 'Approved policy'}</span>
+          {callPage?.as_of && <span>Prices {fmtDate(callPage.as_of)}</span>}
+          {basis && <span>LTV is <Term tip={basis.tip}>{basis.label}</Term></span>}
+          {!isRecomputing && pricedRows.length > 0 && (
+            <span data-testid="calls-over-limit">
+              <Term tip={OVER_TIP}>Over approved limit</Term>: <b>{overCount.toLocaleString('en-US')}</b> of {allLoaded ? '' : 'the first '}{plural(pricedRows.length, 'account')}
             </span>
           )}
-          <button
-            type="button"
-            className="btn btn-xs active"
-            disabled={
-              exporting ||
-              loading ||
-              isRecomputing ||
-              isStaleOffline ||
-              !callPage?.snapshot_id
-            }
+          {callPage?.data_mode && <span className="muted">Data mode {callPage.data_mode}</span>}
+        </div>
+        <div className="desk-buttons">
+          {isStaleOffline && <span data-testid="calls-stale-badge"><StatusLabel tone="warn">STALE · OFFLINE</StatusLabel></span>}
+          <Button variant="ghost" size="s" icon={<RefreshCw size={16} />} disabled={loading || exporting} onClick={() => void loadCalls()}>Refresh</Button>
+          <Button
+            size="s"
+            icon={<Download size={16} />}
+            busy={exporting}
+            disabled={loading || isRecomputing || isStaleOffline || !callPage?.snapshot_id}
             onClick={() => void handleExportCallList()}
-            title="Operational call-list export (no checker approval required; always identifies last approved policy)"
+            title="Needs no checker approval. The file names the approved policy it was made with."
           >
-            <Download size={11} /> {exporting ? 'Exporting…' : 'Export Call List'}
-          </button>
-          <button
-            type="button"
-            className="btn btn-xs"
-            disabled={loading || exporting}
-            onClick={() => void loadCalls()}
-          >
-            <RefreshCw size={11} /> Refresh
-          </button>
+            Export call list
+          </Button>
         </div>
       </div>
 
-      {errorBanner && (
-        <div className="desk-alert-banner desk-alert-error" role="alert">
-          <ShieldAlert size={13} />
-          <span>{errorBanner}</span>
-        </div>
+      {errorBanner && callPage && (
+        <div className="desk-messages"><Notice tone="warn" title={isStaleOffline ? 'Showing the last loaded data.' : undefined}>{errorBanner}</Notice></div>
       )}
 
       {latestCallExport && (
-        <div className="desk-export-receipt" data-testid="call-export-receipt">
-          <div className="desk-export-receipt-head">
-            <span className="mono" style={{ fontWeight: 700 }}>
-              Operational Call Export · Policy v{latestCallExport.policy_version ?? '?'} ·{' '}
-              {latestCallExport.schema_version}
-            </span>
-            <div className="desk-row-actions">
+        <div className="desk-receipt" data-testid="call-export-receipt">
+          <div className="desk-bar">
+            <strong>Call list exported, Policy v{latestCallExport.policy_version ?? '?'}</strong>
+            <div className="desk-buttons">
               {latestCallExport.files.map((fname) => (
-                <button
-                  key={fname}
-                  type="button"
-                  className="btn btn-xs"
-                  disabled={downloadingFile === fname}
-                  onClick={() => void handleDownloadFile(latestCallExport.export_id, fname)}
-                >
-                  <Download size={10} /> {fname}
-                </button>
+                <Button key={fname} size="s" icon={<Download size={15} />} disabled={downloadingFile === fname} onClick={() => void handleDownloadFile(latestCallExport.export_id, fname)}>
+                  {fname}
+                </Button>
               ))}
             </div>
           </div>
           {Array.isArray(latestCallExport.manifest?.files) && (
-            <div className="desk-manifest-hashes mono">
+            <ul className="desk-hashes">
               {latestCallExport.manifest.files.map((f) => (
-                <span key={f.filename}>
-                  {f.filename}: <code>{f.sha256.slice(0, 16)}…</code> ({f.byte_count} B)
-                </span>
+                <li key={f.filename} title={f.sha256}>{f.filename}, {f.byte_count.toLocaleString('en-US')} bytes, SHA-256 {f.sha256.slice(0, 16)}…</li>
               ))}
-            </div>
+            </ul>
           )}
         </div>
       )}
 
       {isRecomputing ? (
-        <div className="desk-recomputing-box" data-testid="call-recomputing-banner" role="status">
-          <Loader2 size={16} className="desk-spin" />
-          <div>
-            <div style={{ fontWeight: 700 }}>
-              Recomputing call list for approved Policy v{callPage?.policy_version ?? '?'}…
-            </div>
-            <div className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
-              HTTP 202 · Job status: {callPage?.job_status ?? 'queued'}
-              {callPage?.job_id ? ` · ${callPage.job_id.slice(0, 8)}` : ''}. Previous policy rows
-              are withheld until the matching snapshot completes.
-            </div>
-          </div>
+        <div data-testid="call-recomputing-banner">
+          <StateBlock kind="waiting" title={`Recomputing the call list for Policy v${callPage?.policy_version ?? '?'}`}>
+            Rows of the previous policy are hidden until the new list is ready. This page checks every 5 seconds.{' '}
+            <span className="muted">Job {callPage?.job_status ?? 'queued'}{callPage?.job_id ? `, ${shortId(callPage.job_id)}` : ''} (HTTP 202).</span>
+          </StateBlock>
         </div>
+      ) : !callPage ? (
+        errorBanner
+          ? <StateBlock kind="error" title="The call list did not load" onRetry={() => void loadCalls()}>{errorBanner}</StateBlock>
+          : <Skeleton rows={6} label="Loading the call list" />
       ) : (
         <>
-          <div className="desk-table-scroll">
-            <table className="k-table k-table-dense" data-testid="calls-table">
+          {pricedRows.length === 0 ? (
+            <StateBlock kind="empty" title="No accounts to call">No account of this book needs a call under the approved policy.</StateBlock>
+          ) : (
+            <Table data-testid="calls-table" className="table desk-calls">
               <thead>
                 <tr>
                   <th>Account</th>
-                  <th className="right">Debt (VND)</th>
-                  <th className="right">Approved Coll. Now → Stress</th>
-                  <th className="right">Desk LTV Now → Stress</th>
-                  <th className="right">Market LTV</th>
-                  <th>Status Now → Stress</th>
-                  <th className="right">Shortfall ↓</th>
+                  <th className="num mid-w">Loan (VND)</th>
+                  <th className="num wide">{onMarket ? 'Market value (VND)' : 'Lending value now → stress (VND)'}</th>
+                  <th>LTV now → stress</th>
+                  {!onMarket && <th className="mid-w">Market LTV</th>}
+                  <th>Status now → stress</th>
+                  <th className="num">Shortfall (VND)</th>
+                  {onMarket && <th className="num mid-w"><Term tip={OVER_TIP}>Over approved limit (VND)</Term></th>}
                 </tr>
               </thead>
               <tbody>
-                {loading && pricedRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="empty-cell">
-                      Loading approved-policy call list…
+                {pricedRows.slice(0, shown).map((row) => (
+                  <tr key={row.account_id}>
+                    <td className="mono nowrap"><b>{row.account_id}</b>{row.newly_crossing && <span className="desk-new">New</span>}</td>
+                    <td className="num mid-w">{vnd(row.loan_vnd)}</td>
+                    <td className="num wide">
+                      {onMarket ? vnd(row.market_collateral_now_vnd) : <>{vnd(row.approved_collateral_now_vnd)}<Arrow />{vnd(row.approved_collateral_stress_vnd)}</>}
                     </td>
-                  </tr>
-                ) : pricedRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="empty-cell">
-                      No early-warning accounts for this approved policy snapshot.
+                    <td className="desk-pair">
+                      {row.zero_capacity && !onMarket ? (
+                        <span title="Every holding has an approved ratio of 0%, so there is nothing to divide by">No lending value</span>
+                      ) : (
+                        <><Ltv value={row.ltv_now} /><Arrow /><b><Ltv value={row.ltv_stress} /></b></>
+                      )}
                     </td>
+                    {!onMarket && <td className="mid-w desk-pair"><Ltv value={row.market_ltv_now} /><Arrow /><Ltv value={row.market_ltv_stress} /></td>}
+                    <td className="desk-pair">
+                      <StatusLabel tone={CALL_STATUS[row.status_now]?.tone ?? 'neutral'}>{CALL_STATUS[row.status_now]?.label ?? row.status_now}</StatusLabel>
+                      <Arrow />
+                      <StatusLabel tone={CALL_STATUS[row.status_stress]?.tone ?? 'neutral'}>{CALL_STATUS[row.status_stress]?.label ?? row.status_stress}</StatusLabel>
+                    </td>
+                    <td className="num"><b>{vnd(row.shortfall_vnd)}</b></td>
+                    {onMarket && <td className="num mid-w">{overLimit(row) > 0 ? vnd(overLimit(row)) : <span className="muted">Within limit</span>}</td>}
                   </tr>
-                ) : (
-                  pricedRows.map((row) => (
-                    <tr key={row.account_id}>
-                      <td className="mono" style={{ fontWeight: 600 }}>
-                        {row.account_id}
-                        {row.newly_crossing && (
-                          <span className="tag-pill" style={{ marginLeft: 5 }}>
-                            NEW
-                          </span>
-                        )}
-                      </td>
-                      <td className="right mono">{formatVnd(row.loan_vnd)}</td>
-                      <td className="right mono">
-                        {formatVnd(row.approved_collateral_now_vnd)} →{' '}
-                        {formatVnd(row.approved_collateral_stress_vnd)}
-                      </td>
-                      <td className="right mono">
-                        {row.zero_capacity ? (
-                          <span className="sev-badge sev-CRITICAL">ZERO CAPACITY</span>
-                        ) : (
-                          <>
-                            <span>{formatLtvExact(row.ltv_now)}</span>
-                            <span style={{ color: 'var(--text-muted)', margin: '0 4px' }}>→</span>
-                            <strong
-                              className={
-                                row.status_stress === 'FORCE_SELL' ||
-                                row.status_stress === 'MARGIN_CALL'
-                                  ? 'num-neg'
-                                  : ''
-                              }
-                            >
-                              {formatLtvExact(row.ltv_stress)}
-                            </strong>
-                          </>
-                        )}
-                      </td>
-                      <td className="right mono" style={{ color: 'var(--text-muted)' }}>
-                        {formatLtvExact(row.market_ltv_now)} →{' '}
-                        {formatLtvExact(row.market_ltv_stress)}
-                      </td>
-                      <td>
-                        <span className={`desk-call-pill call-${row.status_now}`}>
-                          {row.status_now}
-                        </span>
-                        <span style={{ color: 'var(--text-muted)', margin: '0 4px' }}>→</span>
-                        <span className={`desk-call-pill call-${row.status_stress}`}>
-                          {row.status_stress}
-                        </span>
-                      </td>
-                      <td className="right mono">
-                        <strong className={row.shortfall_vnd > 0 ? 'num-neg' : 'num-flat'}>
-                          {formatVnd(row.shortfall_vnd)}
-                        </strong>
-                      </td>
-                    </tr>
-                  ))
-                )}
+                ))}
               </tbody>
-            </table>
+            </Table>
+          )}
+          <div className="desk-more">
+            {pricedRows.length > 0 && (
+              <span className="muted">
+                {Math.min(shown, pricedRows.length).toLocaleString('en-US')} of {plural(callPage.total_rows, 'account')} shown, largest shortfall first
+              </span>
+            )}
+            {(pricedRows.length > shown || callPage.next_cursor) && (
+              <Button variant="link" busy={loading} iconEnd={<ArrowDown size={18} />} onClick={loadMore}>Load more</Button>
+            )}
           </div>
 
           {missingRows.length > 0 && (
-            <div className="desk-subpanel" data-testid="calls-data-missing-group">
-              <div className="desk-subpanel-header">
-                <span className="panel-title">
-                  <AlertTriangle size={11} style={{ marginRight: 4, verticalAlign: -1 }} />
-                  DATA_MISSING · Unpriced Holdings ({missingRows.length})
-                </span>
-                <span className="panel-meta">
-                  Excluded from safe/OK counts; prices are never fabricated
-                </span>
-              </div>
-              <table className="k-table k-table-dense">
-                <thead>
-                  <tr>
-                    <th>Account</th>
-                    <th className="right">Debt (VND)</th>
-                    <th>Status</th>
-                    <th>Missing Tickers</th>
-                  </tr>
-                </thead>
+            <div data-testid="calls-data-missing-group">
+              <h3 className="desk-sub">Missing prices (DATA_MISSING), {plural(missingRows.length, 'account')}</h3>
+              <p className="desk-sub-note">These accounts are not counted as OK. Missing prices are never filled in.</p>
+              <Table>
+                <thead><tr><th>Account</th><th className="num">Loan (VND)</th><th>Tickers without a price</th></tr></thead>
                 <tbody>
                   {missingRows.map((row) => (
                     <tr key={row.account_id}>
-                      <td className="mono" style={{ fontWeight: 600 }}>
-                        {row.account_id}
-                      </td>
-                      <td className="right mono">{formatVnd(row.loan_vnd)}</td>
-                      <td>
-                        <span className="sev-badge sev-MEDIUM">DATA_MISSING</span>
-                      </td>
-                      <td className="mono">{row.missing_tickers.join(', ') || '—'}</td>
+                      <td className="mono"><b>{row.account_id}</b></td>
+                      <td className="num">{vnd(row.loan_vnd)}</td>
+                      <td>{row.missing_tickers.join(', ') || '—'}</td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
-          )}
-
-          {callPage?.next_cursor && (
-            <div className="desk-pagination-bar">
-              <button
-                type="button"
-                className="btn btn-xs"
-                disabled={loading}
-                onClick={() => void loadCalls({ append: true, cursor: callPage.next_cursor })}
-              >
-                Load More Accounts
-              </button>
+              </Table>
             </div>
           )}
         </>

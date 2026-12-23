@@ -96,4 +96,6 @@ def test_frontend_probe_rejects_html_fallback() -> None:
     assert "application/json" in src and "HEALTH_TIMEOUT_MS = 1500" in src
     assert "console." not in src  # silent fallback: zero console noise on the static site
     view = (REPO_ROOT / "web" / "src" / "views" / "StressTestView.tsx").read_text(encoding="utf-8")
-    assert "Engine: Live API" in view and "Engine: Client-Side · 0ms" in view
+    assert "'Live API'" in view  # the top bar names the engine that produced the result
+    impact = (REPO_ROOT / "web" / "src" / "views" / "stress" / "ImpactPanel.tsx").read_text(encoding="utf-8")
+    assert "Estimated in the browser from" in impact

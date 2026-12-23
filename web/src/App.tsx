@@ -1,14 +1,15 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Activity, AlertTriangle, RefreshCw } from 'lucide-react';
-import {
-  DashboardBundle,
-  FunctionCode,
-  SecuritySubTab,
-  ThemeMode,
-  WorkspacePreset,
-} from './types/market';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
+import type { DashboardBundle, FunctionCode, SecuritySubTab, ThemeMode, WorkspacePreset } from './types/market';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
+import { BottomBar } from './components/BottomBar';
+import { ShellProvider } from './components/DataStatus';
+import { SCREEN_TITLES } from './components/nav';
+import { Button, PageHeader, StateBlock } from './components/ui';
+import { publishDeskSession, markDeskOverviewDirty, useDeskOverview } from './utils/deskOverview';
+import { PHONE, useMediaQuery } from './utils/useMediaQuery';
+import { navigate, parseRoute, replaceUrl, screenUrl, scrollPage, takeReturnScroll, tickerUrl, useUrl } from './utils/route';
 import { CommandPalette } from './components/CommandPalette';
 import { TodayRiskView } from './views/TodayRiskView';
 import { ScorecardView } from './views/ScorecardView';
@@ -29,13 +30,20 @@ export const App: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [activeFn, setActiveFn] = useState<FunctionCode>('RISK');
-  const [selectedTicker, setSelectedTicker] = useState<string>('SHS');
-  const [secSubTab, setSecSubTab] = useState<SecuritySubTab>('snapshot');
-  const [scorecardSectorFilter, setScorecardSectorFilter] = useState<string>('ALL');
-  const [stressPresetId, setStressPresetId] = useState<string | null>(null);
+  const url = useUrl();
+  const route = useMemo(() => parseRoute(url), [url]);
+  const activeFn = route.fn;
+  // The last ticker opened, for the menu and the palette's Security Analysis entry.
+  const [lastTicker, setLastTicker] = useState<string>('SHS');
+  const selectedTicker = route.ticker ?? lastTicker;
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
+  // `null` follows the window width until the user chooses.
+  const [collapseChoice, setCollapseChoice] = useState<boolean | null>(null);
+  const narrow = useMediaQuery('(max-width: 1180px)');
+  const sidebarCollapsed = collapseChoice ?? narrow;
+  const phone = useMediaQuery(PHONE);
+  const [menuOpen, setMenuOpen] = useState<boolean>(false);
+  const deskRole = useDeskOverview().role;
   const [paletteOpen, setPaletteOpen] = useState<boolean>(false);
   const [gridLocked, setGridLocked] = useState<boolean>(true);
   const [workspacePreset, setWorkspacePreset] = useState<WorkspacePreset>('default');
@@ -75,7 +83,7 @@ export const App: React.FC = () => {
       setBundle(data);
       if (data.scorecard?.length > 0) {
         const sorted = [...data.scorecard].sort((a, b) => b.risk_score - a.risk_score);
-        setSelectedTicker((prev) =>
+        setLastTicker((prev) =>
           data.scorecard.some((r) => r.ticker === prev) ? prev : sorted[0].ticker
         );
       }
@@ -115,33 +123,43 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const handleNavigateFn = (fn: FunctionCode) => {
-    if (fn === 'SCR') {
-      setScorecardSectorFilter('ALL');
-    }
-    setActiveFn(fn);
-  };
-
-  const handleSelectTicker = (ticker: string, subTab: SecuritySubTab = 'snapshot') => {
-    setSelectedTicker(ticker);
-    setSecSubTab(subTab);
-    setActiveFn('SEC');
-  };
-
-  const handleFilterSectorInScorecard = (sector: string) => {
-    setScorecardSectorFilter(sector);
-    setActiveFn('SCR');
-  };
+  const handleSelectTicker = useCallback((ticker: string, subTab: SecuritySubTab = 'snapshot') => navigate(tickerUrl(ticker, subTab)), []);
+  const handleNavigateFn = (fn: FunctionCode) => navigate(fn === 'SEC' ? tickerUrl(selectedTicker) : screenUrl(fn));
+  const handleOpenDesk = (ticker?: string) => navigate(screenUrl('DESK', ticker ? { ticker } : {}));
+  const handleFilterSectorInScorecard = (sector: string) => navigate(screenUrl('SCR', { sector }));
 
   const secTickers = useMemo(() => new Set((bundle?.scorecard ?? []).map((r) => r.ticker)), [bundle]);
 
   const isDeskView =
     activeFn === 'DESK' || activeFn === 'CALL' || activeFn === 'AUDIT' || activeFn === 'MEMO' || activeFn === 'MLST';
 
+  // Decisions may have been taken on the Risk Desk: Today's Risk reads them again.
+  useEffect(() => {
+    if (isDeskView) markDeskOverviewDirty();
+  }, [isDeskView]);
+
+  // Each screen starts at its top; Back returns to where the page was left.
+  const shownFn = useRef<FunctionCode | null>(null);
+  useEffect(() => {
+    if (!bundle) return;
+    const back = takeReturnScroll();
+    if (!isDeskView && (back !== null || shownFn.current !== activeFn)) scrollPage(back ?? 0);
+    shownFn.current = activeFn;
+  }, [url, activeFn, isDeskView, bundle]);
+
+  useEffect(() => {
+    if (route.ticker && secTickers.has(route.ticker)) setLastTicker(route.ticker);
+  }, [route.ticker, secTickers]);
+
+  useEffect(() => {
+    if (!route.known) replaceUrl(screenUrl('RISK'));
+    document.title = `${route.ticker ?? SCREEN_TITLES[activeFn]} | VN Market Risk`;
+  }, [route, activeFn]);
+
   const handleSelectPreset = (preset: WorkspacePreset) => {
     setWorkspacePreset(preset);
     setRiskResetSignal((n) => n + 1);
-    setActiveFn('RISK');
+    navigate(screenUrl('RISK'));
   };
 
   const handleResetGrid = () => {
@@ -152,105 +170,98 @@ export const App: React.FC = () => {
     }
   };
 
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+
   const handleToggleTheme = () => {
     setTheme((prev) => (prev === 'classic' ? 'dark' : 'classic'));
   };
 
   const handleRunQuickStress = () => {
-    setStressPresetId(bundle?.stress_test.scenarios[0]?.id ?? null);
-    setActiveFn('STRS');
+    const scenario = bundle?.stress_test.scenarios[0]?.id;
+    navigate(screenUrl('STRS', scenario ? { scenario } : {}));
   };
 
   if (loading) {
     return (
-      <div className="center-screen">
-        <Activity size={26} style={{ color: '#a5b4cf' }} />
-        <div className="mono" style={{ fontSize: 13, fontWeight: 600 }}>
-          VN MARKET RISK PLATFORM · INITIALIZING WORKSPACE...
-        </div>
-        <div style={{ fontSize: 11.5, color: '#8b93a7' }}>
-          Loading Gold-layer risk scorecard, price series &amp; stress book
-        </div>
+      <div className="center-screen" role="status">
+        <h1>VN Market Risk</h1>
+        <p>Loading scores, prices and the stress book…</p>
       </div>
     );
   }
 
   if (error || !bundle) {
     return (
-      <div className="center-screen">
-        <AlertTriangle size={28} style={{ color: '#f59e0b' }} />
-        <div className="mono" style={{ fontSize: 13, fontWeight: 700 }}>
-          DATA BUNDLE UNAVAILABLE
-        </div>
-        <div style={{ fontSize: 12, color: '#9ca3af', maxWidth: 460 }}>
-          {error || 'Could not load ./data/dashboard_bundle.json.'}
-          <br />
-          Run <code>python scripts/build_dashboard_data.py</code> to generate the static market risk
-          bundle into <code>web/public/data/dashboard_bundle.json</code>.
-        </div>
-        <button
-          type="button"
-          className="btn"
-          style={{ marginTop: 6 }}
-          onClick={fetchBundle}
-        >
-          <RefreshCw size={12} /> Retry Load
-        </button>
+      <div className="center-screen" role="alert">
+        <h1>Market data did not load</h1>
+        <p>{error || 'The data file is missing.'} Check the connection and try again.</p>
+        <p>
+          Running locally? Build the file with <code>python scripts/build_dashboard_data.py</code>.
+        </p>
+        <Button variant="primary" icon={<RefreshCw size={16} />} onClick={fetchBundle}>Try again</Button>
       </div>
     );
   }
 
   return (
+    <ShellProvider meta={bundle.meta}>
+    <a className="skip-link" href="#content">Skip to content</a>
     <div className="app-shell">
-      <TopBar
-        meta={bundle.meta}
+      <Sidebar
+        collapsed={sidebarCollapsed}
+        onToggleCollapsed={() => setCollapseChoice(!sidebarCollapsed)}
+        phone={phone}
+        open={menuOpen}
+        onClose={closeMenu}
         activeFn={activeFn}
-        sidebarCollapsed={sidebarCollapsed}
-        onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
-        onOpenPalette={() => setPaletteOpen(true)}
-        theme={theme}
-        onToggleTheme={handleToggleTheme}
-        gridLocked={gridLocked}
-        onToggleGridLock={() => setGridLocked((l) => !l)}
-        onResetGrid={handleResetGrid}
         onNavigateFn={handleNavigateFn}
+        activePreset={workspacePreset}
+        onSelectPreset={handleSelectPreset}
+        onResetGrid={handleResetGrid}
+        selectedTicker={selectedTicker}
+        onSelectTicker={handleSelectTicker}
       />
 
-      <div className="app-body">
-        <Sidebar
-          collapsed={sidebarCollapsed}
+      <div className="app-main">
+        <TopBar
           activeFn={activeFn}
-          onNavigateFn={handleNavigateFn}
-          activePreset={workspacePreset}
-          onSelectPreset={handleSelectPreset}
+          menuOpen={menuOpen}
+          onOpenMenu={() => setMenuOpen(true)}
+          onOpenPalette={() => setPaletteOpen(true)}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          gridTools={isDeskView}
+          gridLocked={gridLocked}
+          onToggleGridLock={() => setGridLocked((l) => !l)}
           onResetGrid={handleResetGrid}
-          scorecard={bundle.scorecard}
-          selectedTicker={selectedTicker}
-          onSelectTicker={handleSelectTicker}
-          activeSecSubTab={secSubTab}
-          alertCount={bundle.alerts.length}
+          onNavigateFn={handleNavigateFn}
+          role={deskRole}
         />
 
-        <main className="workspace-main">
+        <main className="workspace-main" id="content" tabIndex={-1}>
+          {/* For screens without their own PageHeader; shell.css hides it as soon as one renders. */}
+          <div className="shell-header">
+            <PageHeader className="is-shell" title={SCREEN_TITLES[activeFn]} />
+          </div>
+
           {activeFn === 'RISK' && (
             <TodayRiskView
               bundle={bundle}
               theme={theme}
               gridLocked={gridLocked}
+              onToggleGridLock={setGridLocked}
               preset={workspacePreset}
+              onSelectPreset={handleSelectPreset}
               resetSignal={riskResetSignal}
               onNavigateFn={handleNavigateFn}
+              onOpenDesk={handleOpenDesk}
               onSelectTicker={handleSelectTicker}
               onFilterSectorInScorecard={handleFilterSectorInScorecard}
             />
           )}
 
           {activeFn === 'SCR' && (
-            <ScorecardView
-              bundle={bundle}
-              initialSectorFilter={scorecardSectorFilter}
-              onSelectTicker={handleSelectTicker}
-            />
+            <ScorecardView bundle={bundle} onSelectTicker={handleSelectTicker} />
           )}
 
           {activeFn === 'ALRT' && (
@@ -260,7 +271,7 @@ export const App: React.FC = () => {
           {activeFn === 'STRS' && (
             <StressTestView
               bundle={bundle}
-              presetScenarioId={stressPresetId}
+              presetScenarioId={route.query.get('scenario')}
               onSelectTicker={handleSelectTicker}
             />
           )}
@@ -277,6 +288,8 @@ export const App: React.FC = () => {
               onSelectTicker={handleSelectTicker}
               marginability={bundle?.marginability ?? null}
               secTickers={secTickers}
+              focusTicker={activeFn === 'DESK' ? route.query.get('ticker') : null}
+              onSessionPublished={publishDeskSession}
             />
           )}
 
@@ -284,23 +297,41 @@ export const App: React.FC = () => {
             <BriefView bundle={bundle} onSelectTicker={handleSelectTicker} />
           )}
 
-          {activeFn === 'VAL' && <ValidationView bundle={bundle} theme={theme} />}
+          {activeFn === 'VAL' && <ValidationView bundle={bundle} theme={theme} onNavigateFn={handleNavigateFn} />}
 
           {activeFn === 'PIPE' && <PipelineView bundle={bundle} />}
 
           {activeFn === 'AI' && <AiAnalystView bundle={bundle} onSelectTicker={handleSelectTicker} />}
 
-          {activeFn === 'SEC' && (
+          {activeFn === 'SEC' && !secTickers.has(selectedTicker) && (
+            <div className="screen">
+              <PageHeader title={selectedTicker} crumbs={[{ label: 'Scorecard', onClick: () => handleNavigateFn('SCR') }, { label: selectedTicker }]} />
+              <section className="panel">
+                <StateBlock
+                  kind="empty"
+                  title={`${selectedTicker} is not in ${bundle.meta.universe_name}`}
+                  action={<Button size="s" onClick={() => handleNavigateFn('SCR')}>Open Scorecard</Button>}
+                >
+                  Scores and charts cover the {bundle.meta.total_tickers} stocks in the Scorecard.
+                </StateBlock>
+              </section>
+            </div>
+          )}
+
+          {activeFn === 'SEC' && secTickers.has(selectedTicker) && (
             <SecurityView
               bundle={bundle}
               ticker={selectedTicker}
-              subTab={secSubTab}
+              subTab={route.tab}
               theme={theme}
               onSelectTicker={handleSelectTicker}
-              onChangeSubTab={setSecSubTab}
+              onChangeSubTab={(tab) => handleSelectTicker(selectedTicker, tab)}
+              onOpenScorecard={() => handleNavigateFn('SCR')}
             />
           )}
         </main>
+
+        <BottomBar activeFn={activeFn} onNavigateFn={handleNavigateFn} menuOpen={menuOpen} onOpenMenu={() => setMenuOpen(true)} />
       </div>
 
       <CommandPalette
@@ -316,6 +347,7 @@ export const App: React.FC = () => {
         onRunQuickStress={handleRunQuickStress}
       />
     </div>
+    </ShellProvider>
   );
 };
 

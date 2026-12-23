@@ -10,8 +10,8 @@
   "insufficient_evidence_count": 0,
   "pii_leak_count": 0,
   "latency_ms": {
-    "median": 172.0,
-    "max": 312.0
+    "median": 179.5,
+    "max": 234.0
   },
   "per_day": [
     {
@@ -41,7 +41,7 @@
       "has_pii_leak": false,
       "citation_errors": [],
       "rejected_numbers": [],
-      "latency_ms": 312.0,
+      "latency_ms": 234.0,
       "fallback": false,
       "insufficient_evidence": false,
       "model_status": {
@@ -59,7 +59,7 @@
           "HOSE"
         ],
         "official_list_rows": 4643,
-        "disclosure_rows": 4225
+        "disclosure_rows": 4070
       }
     },
     {
@@ -89,7 +89,7 @@
       "has_pii_leak": false,
       "citation_errors": [],
       "rejected_numbers": [],
-      "latency_ms": 172.0,
+      "latency_ms": 156.0,
       "fallback": false,
       "insufficient_evidence": false,
       "model_status": {
@@ -107,7 +107,7 @@
           "HOSE"
         ],
         "official_list_rows": 4643,
-        "disclosure_rows": 4225
+        "disclosure_rows": 4070
       }
     },
     {
@@ -137,7 +137,7 @@
       "has_pii_leak": false,
       "citation_errors": [],
       "rejected_numbers": [],
-      "latency_ms": 172.0,
+      "latency_ms": 204.0,
       "fallback": false,
       "insufficient_evidence": false,
       "model_status": {
@@ -155,7 +155,7 @@
           "HOSE"
         ],
         "official_list_rows": 4643,
-        "disclosure_rows": 4225
+        "disclosure_rows": 4070
       }
     },
     {
@@ -203,7 +203,7 @@
           "HOSE"
         ],
         "official_list_rows": 4643,
-        "disclosure_rows": 4225
+        "disclosure_rows": 4070
       }
     },
     {
@@ -233,7 +233,7 @@
       "has_pii_leak": false,
       "citation_errors": [],
       "rejected_numbers": [],
-      "latency_ms": 203.0,
+      "latency_ms": 187.0,
       "fallback": false,
       "insufficient_evidence": false,
       "model_status": {
@@ -251,7 +251,7 @@
           "HOSE"
         ],
         "official_list_rows": 4643,
-        "disclosure_rows": 4225
+        "disclosure_rows": 4070
       }
     },
     {
@@ -281,7 +281,7 @@
       "has_pii_leak": false,
       "citation_errors": [],
       "rejected_numbers": [],
-      "latency_ms": 172.0,
+      "latency_ms": 156.0,
       "fallback": false,
       "insufficient_evidence": false,
       "model_status": {
@@ -299,10 +299,10 @@
           "HOSE"
         ],
         "official_list_rows": 4643,
-        "disclosure_rows": 4225
+        "disclosure_rows": 4070
       }
     }
   ],
-  "run_at": "2026-12-23 01:43",
-  "note": "Offline mode only: the Gemini drafting path is off by default (`memo.llm_enabled: false`), so no live numbers are reported. Marginability model: model scores withheld on 6 of 6 sessions (2024-01-05, 2024-04-03, 2024-09-05, 2025-01-08, 2025-04-03, 2026-03-31): the model's last label announcement (2026-10-08) is after the session. Withheld sessions build proposals without model scores, never with a model that saw later labels. The synthetic book is stressed: most accounts are in warning on every evaluated day, so the call figures test grounding, not realism."
+  "run_at": "2026-12-23 17:08",
+  "note": "Offline mode only: the Gemini drafting path is off by default (`memo.llm_enabled: false`), so no live numbers are reported. Marginability model: model scores withheld on 6 of 6 sessions (2024-01-05, 2024-04-03, 2024-09-05, 2025-01-08, 2025-04-03, 2026-03-31): the model's last label announcement (2026-10-08) is after the session. Withheld sessions build proposals without model scores, never with a model that saw later labels. The loan book is synthetic: the call figures test grounding, not a real broker's exposure."
 }

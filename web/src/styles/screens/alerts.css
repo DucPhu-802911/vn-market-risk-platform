@@ -1,0 +1,11 @@
+/* Alerts: screen-only styles. */
+.alrt .table td { height: 42px; }
+.alrt-name { display: flex; align-items: center; gap: 12px; }
+.alrt-name .exchange { margin-left: -4px; }
+.alrt-day h3 { display: flex; justify-content: space-between; padding: 9px 14px; background: var(--surface-2); font-weight: 600; }
+.alrt-day h3 span { color: var(--ink-2); font-weight: 400; }
+.alrt .list button { grid-template-columns: 36px 56px minmax(0, 1fr) 20px; gap: 2px 6px; padding: 10px 12px 10px 14px; }
+.alrt-rule { grid-column: 3 / -1; color: var(--ink-3); font-size: var(--fs-small); }
+@media (max-width: 1180px) {
+  .alrt-sector { display: none; }
+}

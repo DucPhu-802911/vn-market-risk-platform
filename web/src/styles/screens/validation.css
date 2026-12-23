@@ -1,0 +1,26 @@
+/* Validation: screen-only styles. */
+.val-finding { max-width: 105ch; padding: 0 16px 12px; color: var(--ink-2); line-height: 1.5; text-wrap: pretty; }
+.val-finding b { color: var(--ink); font-weight: 600; }
+.panel[data-level='primary'] .val-finding { padding: 0 24px 16px; font-size: calc(var(--fs-data) + 1px); }
+.panel[data-level='primary'] .table :is(th, td):first-child { padding-left: 24px; }
+.val td b { font-weight: 600; }
+.val-bar { width: 26%; }
+.val-chart { display: grid; gap: 8px; padding: 0 12px 10px 16px; }
+.val-legend { display: flex; flex-wrap: wrap; gap: 4px 20px; color: var(--ink-2); }
+.val-legend span { display: inline-flex; align-items: center; gap: 8px; }
+.val-canvas { height: 270px; min-width: 0; }
+.val-note { padding: 10px 16px 14px; border-top: 1px solid var(--line-soft); color: var(--ink-3); font-size: var(--fs-small); line-height: 1.45; }
+.val-method { padding: 0 16px 8px; }
+.val-method > div { display: grid; grid-template-columns: 150px minmax(0, 105ch); gap: 4px 20px; padding: 10px 0; border-top: 1px solid var(--line-soft); }
+.val-method dt { font-weight: 600; }
+.val-method dd { color: var(--ink-2); overflow-wrap: anywhere; }
+
+@media (max-width: 899px) {
+  .panel[data-level='primary'] .val-finding { padding: 0 16px 14px; }
+  .panel[data-level='primary'] .table :is(th, td):first-child { padding-left: 16px; }
+  .val .table :is(th, td) { padding-inline: 8px; white-space: normal; }
+  .val .table :is(th, td):first-child { padding-left: 16px; }
+  .val .table :is(th, td):last-child { padding-right: 16px; }
+  .val-canvas { height: 220px; }
+  .val-method > div { grid-template-columns: minmax(0, 1fr); }
+}

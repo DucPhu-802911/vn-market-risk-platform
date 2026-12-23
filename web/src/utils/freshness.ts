@@ -3,6 +3,9 @@
  *
  * Evaluates staleness in the Vietnam market timezone (`Asia/Ho_Chi_Minh`, UTC+7)
  * using the configured EOD cutoff (default `15:30`), independent of the user's browser timezone.
+ *
+ * `holidays` are the exchange's weekday closures as ISO dates: `meta.exchange_holidays` in the bundle, which the
+ * build writes from config/trading_holidays.yml. Without it (older bundles) only weekends are skipped.
  */
 
 const DEFAULT_TZ = 'Asia/Ho_Chi_Minh';
@@ -48,10 +51,18 @@ function localPartsInTz(now: Date, tz: string): { year: number; month: number; d
   }
 }
 
+const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+
+/** Whether the exchange trades on a UTC-midnight date. */
+export function isSession(d: Date, holidays: readonly string[] = []): boolean {
+  return d.getUTCDay() % 6 !== 0 && !holidays.includes(isoDay(d));
+}
+
 export function lastCompletedSessionDate(
   now: Date = new Date(),
   cutoffHHMM: string = DEFAULT_CUTOFF,
-  tz: string = DEFAULT_TZ
+  tz: string = DEFAULT_TZ,
+  holidays: readonly string[] = []
 ): string {
   const [cutH, cutM] = parseCutoff(cutoffHHMM);
   const { year, month, day, hour, minute } = localPartsInTz(now, tz || DEFAULT_TZ);
@@ -59,24 +70,35 @@ export function lastCompletedSessionDate(
   if (hour < cutH || (hour === cutH && minute < cutM)) {
     d.setUTCDate(d.getUTCDate() - 1);
   }
-  while (d.getUTCDay() === 0 || d.getUTCDay() === 6) {
+  while (!isSession(d, holidays)) {
     d.setUTCDate(d.getUTCDate() - 1);
   }
-  const yyyy = String(d.getUTCFullYear()).padStart(4, '0');
-  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(d.getUTCDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
+  return isoDay(d);
 }
 
 export function isAsOfStale(
   asOfDate: string | null | undefined,
   now: Date = new Date(),
   cutoffHHMM: string = DEFAULT_CUTOFF,
-  tz: string = DEFAULT_TZ
+  tz: string = DEFAULT_TZ,
+  holidays: readonly string[] = []
 ): boolean {
   if (!asOfDate || !/^\d{4}-\d{2}-\d{2}/.test(asOfDate.trim())) {
     return true;
   }
-  const expected = lastCompletedSessionDate(now, cutoffHHMM, tz);
+  const expected = lastCompletedSessionDate(now, cutoffHHMM, tz, holidays);
   return asOfDate.trim().slice(0, 10) < expected;
+}
+
+/** Sessions after `from` up to and including `to`. */
+export function sessionsBetween(from: string, to: string, holidays: readonly string[] = []): number {
+  const d = new Date(`${from.slice(0, 10)}T00:00:00Z`);
+  const end = new Date(`${to.slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(d.getTime()) || Number.isNaN(end.getTime())) return 0;
+  let n = 0;
+  while (d < end) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    if (isSession(d, holidays)) n += 1;
+  }
+  return n;
 }

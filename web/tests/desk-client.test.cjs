@@ -79,13 +79,13 @@ test('HTML fallback cannot be downloaded as an export file', async () => {
     /invalid.*export|export.*invalid/i);
 });
 
-function loadState() {
-  const filename = path.resolve(__dirname, '../src/utils/deskState.ts');
+function loadState(name = 'deskState') {
+  const filename = path.resolve(__dirname, `../src/utils/${name}.ts`);
   const source = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const exports = {};
-  vm.runInNewContext(source, { exports }, { filename });
+  vm.runInNewContext(source, { exports, require: (id) => loadState(path.basename(id)) }, { filename });
   return exports;
 }
 
@@ -495,9 +495,19 @@ function createComponentHarness(componentRelPath, exportName, deskApiOverrides) 
     ...deskApiOverrides,
   };
 
+  // Shared controls become plain host elements, so the panel's own props and handlers can be checked.
+  const HOST = { Button: 'button', Input: 'input', Choice: 'input', Textarea: 'textarea', Select: 'select', Table: 'table' };
+  const uiMock = new Proxy({}, {
+    get: (_t, name) => name === 'rowAction' ? (onActivate) => ({ onClick: onActivate }) : HOST[name] ?? 'div',
+  });
+
   const mod = loadTsModule(componentRelPath, {
     react: { ...mockReact, default: mockReact },
     '../../utils/deskApi': deskApiMock,
+    '../ui': uiMock,
+    './ReviewPane': {
+      ReviewPane: ({ message, footer, children }) => mockReact.createElement('div', null, children, message, footer),
+    },
   });
   const Component = mod[exportName];
 
@@ -523,7 +533,22 @@ function createComponentHarness(componentRelPath, exportName, deskApiOverrides) 
     }
   };
 
-  const walk = (node, pred, out = []) => {
+  // Function components in the tree hold no state of their own, so they can be expanded in place.
+  const expand = (node) => {
+    let n = node;
+    while (n && typeof n === 'object' && typeof n.type === 'function') {
+      const { children } = n.props ?? {};
+      n = n.type({ ...n.props, children });
+    }
+    return n;
+  };
+
+  const walk = (raw, pred, out = []) => {
+    const node = expand(raw);
+    if (Array.isArray(node)) {
+      for (const c of node) walk(c, pred, out);
+      return out;
+    }
     if (!node || typeof node !== 'object') return out;
     if (pred(node)) out.push(node);
     const ch = node.props?.children;
@@ -533,7 +558,8 @@ function createComponentHarness(componentRelPath, exportName, deskApiOverrides) 
     return out;
   };
 
-  const textOf = (node) => {
+  const textOf = (raw) => {
+    const node = expand(raw);
     if (node === null || node === undefined || typeof node === 'boolean') return '';
     if (typeof node === 'string' || typeof node === 'number') return String(node);
     if (Array.isArray(node)) return node.map(textOf).join('');
@@ -811,16 +837,18 @@ test('ProposalsPanel hydrates all 200 decided proposals across paginated pages i
   const page1Boxes = harness.findAll(
     (n) => n.type === 'input' && n.props?.type === 'checkbox' && /^Select T\d+ for batch$/.test(n.props?.['aria-label'] || '')
   );
-  assert.equal(page1Boxes.length, 100);
-  assert.equal(page1Boxes.filter((b) => !b.props.disabled).length, 100);
+  // The list opens short; every row shown can be selected.
+  assert.equal(page1Boxes.length, 15);
+  assert.equal(page1Boxes.filter((b) => !b.props.disabled).length, 15);
 
-  const loadMoreBtn = harness.findAll(
-    (n) => n.type === 'button' && /Load More Proposals/i.test(harness.textOf(n))
-  )[0];
-  assert.ok(loadMoreBtn, 'Expected Load More Proposals button for page 2');
-
-  loadMoreBtn.props.onClick();
-  await harness.settle(40);
+  for (let i = 0; i < 2; i += 1) {
+    const loadMoreBtn = harness.findAll(
+      (n) => n.type === 'button' && /Load more/i.test(harness.textOf(n))
+    )[0];
+    assert.ok(loadMoreBtn, 'Expected a Load more button while rows are hidden');
+    loadMoreBtn.props.onClick();
+    await harness.settle(40);
+  }
 
   const allBoxes = harness.findAll(
     (n) => n.type === 'input' && n.props?.type === 'checkbox' && /^Select T\d+ for batch$/.test(n.props?.['aria-label'] || '')
@@ -856,11 +884,11 @@ for (const check of ['button', 'handler']) {
     const button = (label) => harness.findAll(
       (n) => n.type === 'button' && harness.textOf(n).trim() === label
     )[0];
-    const reason = () => harness.findAll((n) => n.props?.['aria-label'] === 'Override Reason')[0];
+    const reason = () => harness.findAll((n) => n.type === 'textarea' && n.props?.id === 'desk-reason')[0];
     const attemptBlocked = async (expectedMutations = 1) => {
-      if (check === 'button') assert.equal(button('Submit Override').props.disabled, true);
+      if (check === 'button') assert.equal(button('Save decision').props.disabled, true);
       // Invoke even a disabled control to verify the handler's own guard.
-      button('Submit Override').props.onClick();
+      button('Save decision').props.onClick();
       await harness.settle();
       assert.equal(mutations.length, expectedMutations);
       assert.equal(reason().props.value, 'liquidity cut');
@@ -870,7 +898,10 @@ for (const check of ['button', 'handler']) {
       session: { role: 'maker', accessToken: 'maker-token' },
     });
     await harness.settle();
-    button('Override').props.onClick();
+    // Open the proposal from its row, then choose to override it.
+    harness.findAll((n) => n.type === 'tr' && n.props?.onClick && /AAA/.test(harness.textOf(n)))[0].props.onClick();
+    await harness.settle();
+    harness.findAll((n) => n.type === 'input' && n.props?.label === 'Override ratio')[0].props.onChange();
     await harness.settle();
     reason().props.onChange({ target: { value: 'liquidity cut' } });
     await harness.settle();
@@ -880,7 +911,7 @@ for (const check of ['button', 'handler']) {
     await attemptBlocked(0);
     refresh.resolve(page([proposal]));
     await harness.settle();
-    button('Submit Override').props.onClick();
+    button('Save decision').props.onClick();
     await harness.settle();
     assert.equal(mutations.length, 1);
     await attemptBlocked();
@@ -899,8 +930,8 @@ for (const check of ['button', 'handler']) {
     await attemptBlocked();
     refresh.resolve(page([proposal]));
     await harness.settle();
-    assert.equal(button('Submit Override').props.disabled, false);
-    button('Submit Override').props.onClick();
+    assert.equal(button('Save decision').props.disabled, false);
+    button('Save decision').props.onClick();
     await harness.settle();
     assert.equal(mutations.length, 2);
     assert.deepEqual(mutations[1], mutations[0]);

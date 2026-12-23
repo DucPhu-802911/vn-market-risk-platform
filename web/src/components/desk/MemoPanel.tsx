@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, FilePlus2, Loader2, RefreshCw, Save, Send, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ExternalLink, FilePlus2, RefreshCw } from 'lucide-react';
 import type {
   DeskSession,
   MemoCitation,
@@ -18,18 +18,33 @@ import {
   submitMemo,
 } from '../../utils/deskApi';
 
+import { fmtDate } from '../../utils/display';
+import { Button, Input, Notice, Select, Skeleton, StateBlock, StatusLabel, Textarea, Tone } from '../ui';
+import { fmtStamp, words } from './parts';
+
 export interface MemoPanelProps {
   workspaceId: string;
   session: DeskSession | null;
   refreshToken?: number;
+  /** Date of the newest proposals, to say when the memo is behind them. */
+  proposalsAsOf?: string | null;
+  /** Price date of the loaded call list. */
+  callsAsOf?: string | null;
   onDataChanged?: () => void;
   onWorkspaceRetired?: (activeWorkspaceId: string | null) => void;
 }
 
 const SOURCE_LABELS: Record<string, string> = {
-  deterministic_template: 'Deterministic template',
+  deterministic_template: 'Standard template',
   gemini: 'Gemini draft',
   maker_edit: 'Maker edit',
+};
+
+const STATUS_TONE: Record<string, Tone> = {
+  draft: 'neutral', submitted: 'info', approved: 'ok', rejected: 'danger', superseded: 'neutral',
+};
+const SKIP_REASONS: Record<string, string> = {
+  existing_demo_memo_protected: 'someone already worked on this memo',
 };
 
 /** Splits prose into text runs and clickable `[n]` citation pills (only refs that exist are pills). */
@@ -71,6 +86,8 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
   workspaceId,
   session,
   refreshToken = 0,
+  proposalsAsOf = null,
+  callsAsOf = null,
   onDataChanged,
   onWorkspaceRetired,
 }) => {
@@ -178,7 +195,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
       setOrphans((prev) => [...prev, ...copies]);
       setNotice(
         'A draft you were editing is no longer an editable live draft (replaced, submitted, approved or not ' +
-          'loadable). Your unsaved text is kept below (read-only) to copy; press "Chỉnh sửa" to edit the current draft.'
+          'loadable). Your unsaved text is kept below (read-only) to copy; press "Edit" to edit the current draft.'
       );
     }
   };
@@ -224,7 +241,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         setErrorBanner(
           err instanceof DeskApiError && !err.isNetworkError
             ? `Unable to load memo (${err.status}): ${err.message}`
-            : 'Desk API offline — showing the last loaded memo (stale).'
+            : 'The memo did not load: the desk service is offline.'
         );
         if (!(err instanceof DeskApiError) || err.isNetworkError || err.status >= 500) setIsStaleOffline(true);
       }
@@ -272,7 +289,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         setErrorBanner(
           err instanceof DeskApiError && !err.isNetworkError
             ? `Unable to load memos (${err.status}): ${err.message}`
-            : 'Desk API offline — memo list is stale; no writes are possible offline.'
+            : 'The memos did not load: the desk service is offline. Nothing can be saved until it is back.'
         );
         setIsStaleOffline(true);
       } finally {
@@ -302,7 +319,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
       setErrorBanner(
         err instanceof DeskApiError && !err.isNetworkError
           ? `Unable to load older memos (${err.status}): ${err.message}`
-          : 'Desk API offline — older memos could not be loaded.'
+          : 'Older memos did not load: the desk service is offline.'
       );
     } finally {
       if (reqWs === workspaceGenRef.current && actorGen === actorGenRef.current) setLoadingOlder(false);
@@ -371,17 +388,21 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         onWorkspaceRetired?.(err.activeWorkspaceId);
         return;
       }
+      if (label === 'draft' && err.code?.startsWith('policy_')) {
+        setNotice(`No memo was made: ${err.message}`);
+        return;
+      }
       if (err.status === 409) {
         setConflictBanner(
-          `Conflict (409) during ${label}: ${err.message} The memo was reloaded; your unsaved text is kept.`
+          `Not saved: the memo changed meanwhile (409). ${err.message} It was reloaded; your unsaved text is kept.`
         );
         void loadList(selectedId);
         return;
       }
       const prefix: Record<number, string> = {
         401: 'Session expired (401)',
-        403: 'Permission denied (403)',
-        422: 'Rejected by the grounding guard (422)',
+        403: 'Not allowed (403)',
+        422: 'Not accepted, a figure or citation does not match the data (422)',
         503: 'Desk service unavailable (503)',
       };
       setErrorBanner(`${prefix[err.status] ?? `Service error (${err.status})`}: ${err.message}`);
@@ -508,9 +529,9 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
       idemKeys.current.delete(`draft:${workspaceId}`);
       setNotice(
         res.skipped
-          ? `No new draft: the existing memo was kept (${res.skip_reason ?? 'protected'}).`
+          ? `No new draft: ${SKIP_REASONS[res.skip_reason ?? ''] ?? 'the existing memo is protected'}, so it was kept (${res.skip_reason ?? 'protected'}).`
           : res.replayed
-            ? 'Draft request replayed: no new draft was created.'
+            ? 'This request was already handled, so no new draft was made.'
             : null
       );
       return res.memo_id;
@@ -521,7 +542,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
     if (!editBase || editBase.memoId !== memo.id) {
       // Never a silent no-op: an edit without its starting revision cannot be checked for conflicts.
       setEditingId(null);
-      setConflictBanner('This edit session is no longer valid. Press "Chỉnh sửa" to start again from the current revision.');
+      setConflictBanner('This edit session is no longer valid. Press "Edit" to start again from the current revision.');
       return;
     }
     const changedByMe = memo.sections
@@ -613,261 +634,242 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
 
   if (!workspaceId) return null;
 
+  /** Lines starting with "- " are bullets. */
+  const prose = (body: string) => {
+    const blocks: { list: boolean; lines: string[] }[] = [];
+    for (const raw of body.split('\n')) {
+      if (!raw.trim()) continue;
+      const list = /^\s*[-*•]\s+/.test(raw);
+      const line = list ? raw.replace(/^\s*[-*•]\s+/, '') : raw;
+      const last = blocks[blocks.length - 1];
+      if (last && last.list && list) last.lines.push(line);
+      else blocks.push({ list, lines: [line] });
+    }
+    const text = (line: string) => renderWithCitations(line, refs, setActiveRef, activeRef);
+    return blocks.map((b, i) => (b.list ? <ul key={i}>{b.lines.map((l, j) => <li key={j}>{text(l)}</li>)}</ul> : <p key={i}>{text(b.lines[0])}</p>));
+  };
+
+  const newest = memos.reduce<string | null>((max, m) => (!max || m.as_of > max ? m.as_of : max), null);
+  const newer = !newest ? [] : [
+    proposalsAsOf && newest < proposalsAsOf ? `the proposals are for ${fmtDate(proposalsAsOf)}` : null,
+    callsAsOf && newest < callsAsOf ? `the call list is for ${fmtDate(callsAsOf)}` : null,
+  ].filter(Boolean);
+  const behind = Boolean(listOk && newer.length);
+
   return (
-    <div className="desk-panel-stack memo-panel" data-testid="memo-panel">
-      <div className="desk-panel-toolbar">
-        <div className="desk-toolbar-left">
-          <select
-            className="k-select"
-            aria-label="Memo session"
-            value={selectedId ?? ''}
-            disabled={memos.length === 0}
-            onChange={(e) => {
-              // Drop the previous memo at once: nothing may act on it while the new one loads.
-              setSelectedId(e.target.value);
-              setMemo(null);
-              setRevisions([]);
-              setEditingId(null);
-              setConflictSections([]);
-              setActiveRef(null);
-              setNotice(null);
-              void loadDetail(e.target.value);
-            }}
-          >
-            {memos.length === 0 && <option value="">No memo yet</option>}
-            {memos.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.as_of} · rev {m.revision} · {m.status}
-              </option>
-            ))}
-          </select>
+    <div className="desk-section memo-panel" data-testid="memo-panel">
+      <div className="desk-bar">
+        <div className="desk-bar-facts">
+          <span className="memo-pick">
+            <Select
+              aria-label="Memo session"
+              value={selectedId ?? ''}
+              disabled={memos.length === 0}
+              onChange={(e) => {
+                // Drop the previous memo at once: nothing may act on it while the new one loads.
+                setSelectedId(e.target.value);
+                setMemo(null);
+                setRevisions([]);
+                setEditingId(null);
+                setConflictSections([]);
+                setActiveRef(null);
+                setNotice(null);
+                void loadDetail(e.target.value);
+              }}
+            >
+              {memos.length === 0 && <option value="">No memo yet</option>}
+              {memos.map((m) => (
+                <option key={m.id} value={m.id}>{fmtDate(m.as_of)}, {m.status}</option>
+              ))}
+            </Select>
+          </span>
           {memo && (
             <>
-              <span className={`desk-status-pill status-${memo.status}`} data-testid="memo-status">
-                {memo.status}
+              <span data-testid="memo-status" className="memo-status"><StatusLabel tone={STATUS_TONE[memo.status] ?? 'neutral'}>{memo.status}</StatusLabel></span>
+              <span data-testid="memo-guard-badge" title={`The guard compares every number and citation with the data. Rule search: ${memo.guard_meta.mode_used}`}>
+                <StatusLabel tone={memo.guard_meta.guard_passed ? 'neutral' : 'danger'}>
+                  {SOURCE_LABELS[memo.source_kind] ?? memo.source_kind}, {memo.guard_meta.guard_passed ? 'number guard passed' : 'number guard failed'}
+                  {memo.guard_meta.repaired ? ' after a repair' : ''}
+                </StatusLabel>
               </span>
-              <span
-                className={`memo-guard-badge ${memo.guard_meta.guard_passed ? 'ok' : 'bad'}`}
-                data-testid="memo-guard-badge"
-                title={`retrieval: ${memo.guard_meta.mode_used}`}
-              >
-                {memo.guard_meta.guard_passed ? <ShieldCheck size={11} /> : <ShieldAlert size={11} />}
-                {SOURCE_LABELS[memo.source_kind] ?? memo.source_kind}
-                {memo.guard_meta.repaired ? ' · repaired' : ''}
-                {memo.guard_meta.guard_passed ? ' · guard passed' : ' · guard failed'}
-              </span>
+              <span className="muted">Revision {memo.revision}</span>
             </>
           )}
-          {isStaleOffline && <span className="desk-readonly-note">Stale · offline</span>}
+          {isStaleOffline && <StatusLabel tone="warn">STALE · OFFLINE</StatusLabel>}
         </div>
-        <div className="desk-toolbar-right">
+        <div className="desk-buttons">
+          {olderCursor && (
+            <Button variant="ghost" size="s" disabled={loading || loadingOlder} onClick={() => void loadOlder()}>Older sessions</Button>
+          )}
+          <Button variant="ghost" size="s" icon={<RefreshCw size={16} />} disabled={loading} onClick={() => void loadList(selectedId)}>Refresh</Button>
           {canDraft && (
-            <button
-              type="button"
-              className="btn btn-xs"
+            <Button
+              size="s"
+              icon={<FilePlus2 size={16} />}
+              busy={busy === 'draft'}
               disabled={busy !== null || !draftReady}
               title={draftReady ? undefined : 'Waiting for the selected memo to load'}
               onClick={() => void onDraft()}
             >
-              <FilePlus2 size={11} /> Tạo / Làm mới nháp
-            </button>
+              Create or refresh draft
+            </Button>
           )}
-          {olderCursor && (
-            <button
-              type="button"
-              className="btn btn-xs"
-              disabled={loading || loadingOlder}
-              onClick={() => void loadOlder()}
-            >
-              Older sessions
-            </button>
-          )}
-          <button type="button" className="btn btn-xs" disabled={loading} onClick={() => void loadList(selectedId)}>
-            <RefreshCw size={11} /> Refresh
-          </button>
         </div>
       </div>
 
-      {conflictBanner && (
-        <div className="desk-alert-banner desk-alert-warn" role="status" data-testid="memo-conflict-banner">
-          <ShieldAlert size={13} />
-          <span>{conflictBanner}</span>
-          {conflictSections.length > 0 && (
-            <button type="button" className="btn btn-xs" onClick={acceptServerForConflicts}>
-              Dùng bản mới cho phần xung đột
-            </button>
+      {(conflictBanner || notice || behind || (errorBanner && memo)) && (
+        <div className="desk-messages">
+          {conflictBanner && (
+            <div data-testid="memo-conflict-banner">
+              <Notice tone="warn" action={conflictSections.length > 0 ? <Button size="s" onClick={acceptServerForConflicts}>Use the new version for conflicts</Button> : undefined}>
+                {conflictBanner}
+              </Notice>
+            </div>
           )}
+          {notice && <div data-testid="memo-notice"><Notice tone="warn">{notice}</Notice></div>}
+          {behind && (
+            <Notice tone="info" title={`The newest memo is for ${fmtDate(newest)}, ${newer.join(' and ')}.`}>
+              No memo was made for the later date{canDraft ? '. Create a draft to make one, or to see why it is refused.' : '. The nightly run does not report why.'}
+            </Notice>
+          )}
+          {errorBanner && memo && <Notice tone="danger">{errorBanner}</Notice>}
         </div>
       )}
-      {notice && (
-        <div className="desk-alert-banner desk-alert-warn" role="status" data-testid="memo-notice">
-          <span>{notice}</span>
-        </div>
-      )}
-      {errorBanner && (
-        <div className="desk-alert-banner desk-alert-error" role="alert">
-          <ShieldAlert size={13} />
-          <span>{errorBanner}</span>
-        </div>
-      )}
-      {role === 'visitor' && <div className="desk-readonly-note">Read-only: sign in as maker or checker to act.</div>}
       {orphans.map((o) => (
-        <div key={o.key} className="memo-orphan" data-testid="memo-orphan-draft" data-memo-id={o.memoId}>
-          <div className="memo-orphan-head">
-            <span>Unsaved text from a draft that is no longer editable (read-only, rev {o.revision})</span>
-            <button type="button" className="btn btn-xs" onClick={() => discardOrphan(o.key)}>
-              Bỏ bản cũ
-            </button>
+        <div key={o.key} className="desk-receipt memo-orphan" data-testid="memo-orphan-draft" data-memo-id={o.memoId}>
+          <div className="desk-bar">
+            <strong>Unsaved text from a draft that can no longer be edited (revision {o.revision}, read only)</strong>
+            <Button size="s" onClick={() => discardOrphan(o.key)}>Discard copy</Button>
           </div>
           {o.sections.map(([sid, text]) => (
-            <label key={sid} className="memo-orphan-section">
-              <span className="mono">{sid}</span>
-              <textarea readOnly className="memo-orphan-text" data-testid={`memo-orphan-${sid}`} value={text} />
+            <label key={sid}>
+              <span>{words(sid)}</span>
+              <Textarea readOnly data-testid={`memo-orphan-${sid}`} value={text} />
             </label>
           ))}
           {o.note && (
-            <label className="memo-orphan-section">
-              <span className="mono">edit_note</span>
-              <textarea readOnly className="memo-orphan-text" data-testid="memo-orphan-note" value={o.note} />
+            <label>
+              <span>Edit note</span>
+              <Textarea readOnly data-testid="memo-orphan-note" value={o.note} />
             </label>
           )}
         </div>
       ))}
 
-      {loading && !memo ? (
-        <div className="desk-empty-inline">
-          <Loader2 size={14} className="desk-spin" /> Loading memo…
-        </div>
-      ) : !memo ? (
-        <div className="desk-empty-inline">No memo for this workspace yet.</div>
+      {!memo ? (
+        loading ? <Skeleton rows={6} label="Loading the memo" />
+        : errorBanner ? <StateBlock kind="error" title="The memo did not load" onRetry={() => void loadList(selectedId)}>{errorBanner}</StateBlock>
+        : <StateBlock kind="empty" title="No memo for this workspace yet.">The nightly run makes one from the proposals. The maker or checker can also create a draft.</StateBlock>
       ) : (
-        <div className="memo-body">
-          <div className="memo-title">{memo.title}</div>
-          {memo.status === 'rejected' && memo.checker_reason && (
-            <div className="desk-alert-banner desk-alert-warn">Checker rejected: {memo.checker_reason}</div>
-          )}
-          {memo.sections.map((s) => (
-            <section key={s.id} className="memo-section" data-testid={`memo-section-${s.id}`}>
-              <h4>
-                {s.title}
-                {editing && conflictSections.includes(s.id) && (
-                  <span className="desk-status-pill status-submitted memo-conflict-pill" data-testid={`memo-conflict-${s.id}`}>
-                    conflict
-                  </span>
+        <div className="memo-layout">
+          <article className="memo-body" lang="vi">
+            <h3>{memo.title}</h3>
+            {memo.status === 'rejected' && memo.checker_reason && (
+              <div lang="en"><Notice tone="warn" title="The checker rejected this memo:">{memo.checker_reason}</Notice></div>
+            )}
+            {memo.sections.map((s) => (
+              <section key={s.id} data-testid={`memo-section-${s.id}`}>
+                <h4>
+                  {s.title}
+                  {editing && conflictSections.includes(s.id) && (
+                    <span lang="en" data-testid={`memo-conflict-${s.id}`}><StatusLabel tone="warn">Conflict</StatusLabel></span>
+                  )}
+                </h4>
+                {editing && role === 'maker' && editable && detailReady ? (
+                  <Textarea
+                    className="input memo-editor"
+                    aria-label={`Edit ${s.title}`}
+                    aria-invalid={conflictSections.includes(s.id) || undefined}
+                    disabled={busy !== null}
+                    value={editBuffer[`${memo.id}:${s.id}`] ?? s.body}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setEditBuffer((prev) => ({ ...prev, [`${memo.id}:${s.id}`]: v }));
+                    }}
+                  />
+                ) : (
+                  prose(s.body)
                 )}
-              </h4>
-              {editing && role === 'maker' && editable && detailReady ? (
-                <textarea
-                  className={`memo-editor${conflictSections.includes(s.id) ? ' memo-editor-conflict' : ''}`}
-                  aria-label={`Edit ${s.title}`}
-                  disabled={busy !== null}
-                  value={editBuffer[`${memo.id}:${s.id}`] ?? s.body}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    setEditBuffer((prev) => ({ ...prev, [`${memo.id}:${s.id}`]: v }));
-                  }}
-                />
-              ) : (
-                <div className="memo-prose">{renderWithCitations(s.body, refs, setActiveRef, activeRef)}</div>
-              )}
-            </section>
-          ))}
+              </section>
+            ))}
+          </article>
 
-          {activeCitation && (
-            <div className="memo-citation-card" data-testid="memo-citation-card">
-              <div className="memo-citation-head">
-                [{activeCitation.ref}] {activeCitation.citation}
-                <button type="button" className="btn btn-xs" onClick={() => setActiveRef(null)}>
-                  Close
-                </button>
+          <aside className="memo-side">
+            {activeCitation && (
+              <div className="memo-citation" data-testid="memo-citation-card">
+                <h4>Source [{activeCitation.ref}]</h4>
+                <div lang="vi">
+                  <p><b>{activeCitation.citation}</b></p>
+                  {activeCitation.doc_title && <p>{activeCitation.doc_title}</p>}
+                  {activeCitation.doc_number && <p>{activeCitation.doc_number}</p>}
+                  {activeCitation.status_note && <p className="muted">{activeCitation.status_note}</p>}
+                </div>
+                <div className="desk-buttons">
+                  {activeCitation.url && (
+                    <a href={activeCitation.url} target="_blank" rel="noopener noreferrer">Open document <ExternalLink size={14} aria-hidden="true" /></a>
+                  )}
+                  <Button variant="link" onClick={() => setActiveRef(null)}>Close</Button>
+                </div>
               </div>
-              {activeCitation.doc_title && <div>{activeCitation.doc_title}</div>}
-              {activeCitation.doc_number && <div className="mono">{activeCitation.doc_number}</div>}
-              {activeCitation.status_note && <div className="desk-meta-note">{activeCitation.status_note}</div>}
-              {activeCitation.url && (
-                <a className="desk-source-link" href={activeCitation.url} target="_blank" rel="noopener noreferrer">
-                  <ExternalLink size={10} /> Source
-                </a>
-              )}
-            </div>
-          )}
+            )}
 
-          {isMaker && editable && (
-            <div className="memo-actions">
-              {editing ? (
-                <>
-                  <input
-                    className="k-input"
-                    placeholder="Ghi chú chỉnh sửa (tuỳ chọn)"
-                    disabled={busy !== null}
-                    value={editNote}
-                    onChange={(e) => setEditNote(e.target.value)}
-                  />
-                  <button type="button" className="btn btn-xs" disabled={busy !== null} onClick={() => void onSaveEdit()}>
-                    <Save size={11} /> Lưu chỉnh sửa
-                  </button>
-                  <button type="button" className="btn btn-xs" onClick={() => setEditingId(null)}>
-                    Đóng
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button type="button" className="btn btn-xs" onClick={startEdit}>
-                    Chỉnh sửa
-                  </button>
-                  <button type="button" className="btn btn-xs" disabled={busy !== null} onClick={() => void onSubmit()}>
-                    <Send size={11} /> Trình duyệt
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-
-          {isChecker && memo.status === 'submitted' && (
-            <div className="memo-actions">
-              {ownDraft ? (
-                <span className="desk-readonly-note">You edited this memo: another checker must review it.</span>
-              ) : (
-                <>
-                  <button type="button" className="btn btn-xs" disabled={busy !== null} onClick={() => void onReview('approve')}>
-                    Phê duyệt
-                  </button>
-                  <input
-                    className="k-input"
-                    placeholder="Lý do từ chối (bắt buộc)"
-                    disabled={busy !== null}
-                    value={rejectReason}
-                    onChange={(e) => setRejectReason(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-xs"
-                    disabled={busy !== null || rejectReason.trim() === ''}
-                    onClick={() => void onReview('reject')}
-                  >
-                    Từ chối
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-
-          {revisions.length > 0 && (
-            <div className="memo-timeline" data-testid="memo-timeline">
-              {revisions
-                .slice()
-                .sort((a, b) => b.revision - a.revision)
-                .map((r) => (
-                  <div key={r.id} className="memo-timeline-row mono">
-                    <span>rev {r.revision}</span>
-                    <span>{r.editor_role}</span>
-                    <span>{SOURCE_LABELS[r.source_kind] ?? r.source_kind}</span>
-                    <span>{r.created_at.slice(0, 16).replace('T', ' ')}</span>
-                    {r.edit_note && <span className="desk-meta-note">{r.edit_note}</span>}
+            <h4>Review</h4>
+            {role === 'visitor' && <p>Read-only: sign in as the maker to edit, or as the checker to approve.</p>}
+            {isMaker && editable && (
+              editing ? (
+                <div className="desk-form">
+                  <Input placeholder="Edit note (optional)" aria-label="Edit note" disabled={busy !== null} value={editNote} onChange={(e) => setEditNote(e.target.value)} />
+                  <div className="desk-buttons">
+                    <Button variant="primary" busy={busy === 'edit'} disabled={busy !== null} onClick={() => void onSaveEdit()}>Save changes</Button>
+                    <Button onClick={() => setEditingId(null)}>Stop editing</Button>
                   </div>
-                ))}
-            </div>
-          )}
+                </div>
+              ) : (
+                <>
+                  <p>Edit the text if needed, then send it to the checker.</p>
+                  <div className="desk-buttons">
+                    <Button variant="primary" busy={busy === 'submit'} disabled={busy !== null} onClick={() => void onSubmit()}>Submit for review</Button>
+                    <Button onClick={startEdit}>Edit</Button>
+                  </div>
+                </>
+              )
+            )}
+            {isMaker && memo.status === 'submitted' && <p>Waiting for a checker. A different reviewer must approve this memo.</p>}
+            {isChecker && memo.status === 'submitted' && (
+              ownDraft ? (
+                <p>You edited this memo, so another checker must review it.</p>
+              ) : (
+                <div className="desk-form">
+                  <Button variant="primary" busy={busy === 'approve'} disabled={busy !== null} onClick={() => void onReview('approve')}>Approve memo</Button>
+                  <Input placeholder="Reason for rejection (required)" aria-label="Reason for rejection" disabled={busy !== null} value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} />
+                  <Button variant="danger" busy={busy === 'reject'} disabled={busy !== null || rejectReason.trim() === ''} onClick={() => void onReview('reject')}>Reject memo</Button>
+                </div>
+              )
+            )}
+            {isChecker && editable && <p>Waiting for the maker to submit this memo.</p>}
+            {memo.status === 'approved' && <p>Approved{memo.reviewed_at ? ` on ${fmtStamp(memo.reviewed_at)}` : ''}.</p>}
+
+            {revisions.length > 0 && (
+              <>
+                <h4>Revisions</h4>
+                <ol className="memo-timeline" data-testid="memo-timeline">
+                  {revisions
+                    .slice()
+                    .sort((a, b) => b.revision - a.revision)
+                    .map((r) => (
+                      <li key={r.id}>
+                        <b>{r.revision}</b>
+                        <span>
+                          {SOURCE_LABELS[r.source_kind] ?? r.source_kind} by {r.editor_role}
+                          <small title={r.created_at}>{fmtStamp(r.created_at)}</small>
+                          {r.edit_note && <small>“{r.edit_note}”</small>}
+                        </span>
+                      </li>
+                    ))}
+                </ol>
+              </>
+            )}
+          </aside>
         </div>
       )}
     </div>
