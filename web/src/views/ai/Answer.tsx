@@ -29,8 +29,10 @@ export interface TranscriptEntry {
   repaired?: boolean;
 }
 
+const links = (text: string) =>
+  text.split(/(https?:\/\/[^\s)\]]+)/).map((part, i) => (i % 2 ? <a key={i} href={part} target="_blank" rel="noopener noreferrer">{part}</a> : part));
 const bold = (line: string) =>
-  line.split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? <b key={i}>{part}</b> : part));
+  line.split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? <b key={i}>{links(part)}</b> : <React.Fragment key={i}>{links(part)}</React.Fragment>));
 
 /** Paragraphs, headings and lists: the only marks the answers use. Text only, never HTML. */
 export const AnswerText: React.FC<{ text: string }> = ({ text }) => {
@@ -55,8 +57,17 @@ const words = (code: string) => {
   return s.charAt(0).toUpperCase() + s.slice(1);
 };
 
+/** The server did not use the model's text; what it wrote instead comes from the data. */
+const FALLBACKS: Record<string, string> = {
+  guard_fallback: 'The AI’s own text had numbers that are not in the data, so a summary of the data is shown.',
+  grounded_fallback_guard_rejected: 'The AI’s own text had numbers that are not in the data, so a summary of the data is shown.',
+  grounded_fallback_official_list: 'The AI’s own text went against the official non-marginable list, so a summary of the data is shown.',
+  time_budget_fallback: 'The AI ran out of time, so a summary of what it looked up is shown.',
+};
+const isFallback = (source: string | undefined) => Boolean(source && /fallback/.test(source));
+
 function writer(e: TranscriptEntry): string {
-  if (e.engine !== 'live') return 'Written from the published data';
+  if (e.engine !== 'live' || isFallback(e.source)) return 'Written from the published data';
   if (e.mode === 'committee') return 'Committee of three AI roles';
   if (e.mode === 'langchain') return 'AI agent, LangChain';
   if (e.mode === 'agent') return 'AI agent';
@@ -65,7 +76,6 @@ function writer(e: TranscriptEntry): string {
 
 export const Answer: React.FC<{ entry: TranscriptEntry }> = ({ entry: e }) => {
   const g = e.guard;
-  const replaced = e.source === 'guard_fallback' || e.source === 'grounded_fallback_guard_rejected';
   return (
     <article className="ai-entry" aria-busy={e.status === 'pending' || undefined}>
       <header>
@@ -80,7 +90,7 @@ export const Answer: React.FC<{ entry: TranscriptEntry }> = ({ entry: e }) => {
       ) : (
         <>
           {e.note && <p className="muted">{e.note}</p>}
-          {replaced && <p className="muted">The AI’s own text had numbers that are not in the data, so a summary of the data is shown.</p>}
+          {isFallback(e.source) && <p className="muted">{FALLBACKS[e.source ?? ''] ?? 'The AI’s own text could not be used, so a summary of the data is shown.'}</p>}
           <AnswerText text={e.answer ?? ''} />
           {e.turns && e.turns.length > 0 && (
             <details>

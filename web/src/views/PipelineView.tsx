@@ -1,9 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CircleCheck, Database, Layers, Server, Timer, TriangleAlert } from 'lucide-react';
 import type { DashboardBundle, PipelineRun } from '../types/market';
 import { useFreshness } from '../components/DataStatus';
 import { StaleNotice } from '../components/StaleNotice';
 import { PageHeader, Panel, Select, StatStrip, StateBlock, StatusLabel, Table, Term, Tone } from '../components/ui';
+import { ScheduleHealth, fetchScheduleHealth } from '../utils/apiEngine';
 import { fmtDate, minus, plural } from '../utils/display';
 import { fmtInt, fmtNum } from '../utils/format';
 import { useQueryParam } from '../utils/route';
@@ -53,6 +54,43 @@ function overall(runs: PipelineRun[], rate: number | null, unknown: number, stal
   return { label: 'All steps succeeded', tone: 'ok' };
 }
 
+const JOBS: Record<string, string> = {
+  'daily_ingest.yml': 'Prices',
+  'morning_brief.yml': 'Morning brief',
+  'daily_phase1_heavy.yml': 'Full market',
+  'desk_refresh.yml': 'Risk Desk refresh',
+  'desk_sandbox_reset.yml': 'Demo reset',
+};
+
+/** Live check of the job starts. Nothing is shown until the API answers. */
+const Starts: React.FC = () => {
+  const [health, setHealth] = useState<ScheduleHealth | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetchScheduleHealth().then((h) => live && setHealth(h));
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!health || health.status === 'unknown') return <span className="muted">GitHub Actions, started by Supabase</span>;
+  const failed = health.workflows.filter((w) => w.ok !== true).length;
+  const [label, tone]: [string, Tone] =
+    health.status === 'ok' ? ['Last starts succeeded', 'ok'] : health.status === 'stale' ? ['Starts not checked recently', 'warn'] : [`${plural(failed, 'start')} failed`, 'danger'];
+  return (
+    <Term
+      plain
+      tip={
+        <>
+          {health.workflows.map((w) => <p key={w.workflow}>{JOBS[w.workflow] ?? w.workflow}: {w.ok === true ? 'started' : 'failed'} {vnTime(w.dispatched_at)}</p>)}
+          {health.failures_7d != null && <p>{plural(health.failures_7d, 'failed start')} in 7 days.</p>}
+        </>
+      }
+    >
+      <StatusLabel tone={tone}>{label}</StatusLabel>
+    </Term>
+  );
+};
+
 export const PipelineView: React.FC<{ bundle: DashboardBundle }> = ({ bundle }) => {
   const phone = useMediaQuery(PHONE);
   const { stale } = useFreshness(bundle.meta);
@@ -73,7 +111,7 @@ export const PipelineView: React.FC<{ bundle: DashboardBundle }> = ({ bundle }) 
       icon: <Timer size={22} strokeWidth={1.7} />,
       name: 'Start on time',
       text: 'Monday to Friday: prices at 16:23 and 19:37 ICT, morning brief at 07:30 ICT.',
-      fact: 'GitHub Actions, started by Supabase',
+      fact: <Starts />,
     },
     {
       icon: <Server size={22} strokeWidth={1.7} />,
@@ -109,7 +147,7 @@ export const PipelineView: React.FC<{ bundle: DashboardBundle }> = ({ bundle }) 
               <li key={s.name}>
                 <h2>{s.icon} {s.name}</h2>
                 <p>{s.text}</p>
-                <span className="muted">{s.fact}</span>
+                {typeof s.fact === 'string' ? <span className="muted">{s.fact}</span> : s.fact}
               </li>
             ))}
           </ol>

@@ -18,9 +18,12 @@ export function minus(text: string): string {
   return text.replace(/-(?=\d)/g, '\u2212');
 }
 
-/** Generated text for reading: ISO dates in words, true minus signs. */
+/** Generated text for reading: ISO dates in words, true minus signs. Links and names such as `TT-96` stay as they are. */
 export function readable(text: string): string {
-  return minus(text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, (d) => fmtDate(d)));
+  return text
+    .split(/(https?:\/\/\S+)/)
+    .map((part, i) => (i % 2 ? part : part.replace(/\b\d{4}-\d{2}-\d{2}\b/g, (d) => fmtDate(d)).replace(/(?<![\p{L}\d])-(?=\d)/gu, '\u2212')))
+    .join('');
 }
 
 export function plural(n: number, one: string, many = `${one}s`): string {

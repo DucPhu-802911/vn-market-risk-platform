@@ -23,8 +23,7 @@ th[aria-sort] .th-sort { color: var(--ink); font-weight: 700; }
 .scr-score { display: flex; align-items: center; gap: 10px; min-width: 120px; }
 .scr-score > :first-child { min-width: 34px; text-align: right; }
 .scr-score .bar { min-width: 60px; }
-.scr-margin { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.scr-margin b, .scr td b { font-weight: 600; }
+.scr td b { font-weight: 600; }
 .scr .table-group th { padding: 0; }
 .scr-group { display: flex; align-items: center; flex-wrap: wrap; gap: 0 10px; width: 100%; min-height: 36px; padding: 4px 16px 4px 10px; border: 0; background: none; text-align: left; }
 .scr-group:hover { color: var(--accent-text); }

@@ -34,7 +34,7 @@ interface CommandPaletteProps {
 
 const DESCRIPTIONS: Record<FunctionCode, string> = {
   RISK: 'Margin cuts to review, riskiest stocks and the market',
-  SCR: 'Every stock with its score, tier and margin',
+  SCR: 'Every stock with its score, level and margin',
   ALRT: 'Downgrades, floor closes and volume spikes',
   MLST: 'Stocks an exchange may stop allowing on margin',
   STRS: 'What a market fall does to the loan book',

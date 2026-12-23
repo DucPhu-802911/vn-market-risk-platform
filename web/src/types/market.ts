@@ -380,6 +380,8 @@ export interface MorningBrief {
   top_turnover: { ticker: string; value_bn_vnd: number; change_pct: number }[];
   unusual_signals: { ticker: string; signal: string; detail: string }[];
   risk_alerts: { ticker: string; alert_type: string; detail: string }[];
+  /** All alerts that session. Briefs without it are older; their `generated_at` is the planned time, not the real one. */
+  risk_alerts_total?: number;
   guarded_summary: {
     text: string;
     guard_passed: boolean;

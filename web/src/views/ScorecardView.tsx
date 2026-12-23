@@ -89,14 +89,14 @@ const COLUMNS: ColumnDef<ScorecardRow>[] = [
     cell: ({ row: { original: r } }) => <ScoreCell row={r} />,
   },
   {
-    accessorKey: 'score_change_5d', header: '5-session change', meta: { align: 'num', tip: 'Change in the risk score. A plus sign means riskier.' },
+    accessorKey: 'score_change_5d', header: 'Score change', meta: { align: 'num', tip: 'Change in the risk score over five sessions. A plus sign means riskier.' },
     cell: ({ row: { original: r } }) => signedScore(r.score_change_5d),
   },
   { accessorKey: 'risk_tier', header: 'Level', meta: { align: 'mid', tip: 'A is the lowest risk, E the highest.' }, cell: ({ row: { original: r } }) => <TierBadge tier={r.risk_tier} size="m" /> },
   {
     id: 'suggested_margin_ratio', accessorFn: (r) => (r.regulatory_ineligible ? 0 : r.suggested_margin_ratio), header: 'Margin',
     meta: { tip: 'Share of the stock’s value the scorecard would lend. The approved policy is on the Risk Desk.' },
-    cell: ({ row: { original: r } }) => <span className="scr-margin"><b>{marginText(r)}</b>{r.regulatory_ineligible && <Official row={r} />}</span>,
+    cell: ({ row: { original: r } }) => r.regulatory_ineligible ? <Official row={r} /> : <b>{marginText(r)}</b>,
   },
   {
     accessorKey: 'reasons', header: 'Main driver', enableSorting: false,

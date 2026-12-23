@@ -295,7 +295,7 @@ export const AiAnalystView: React.FC<{ bundle: DashboardBundle; onSelectTicker: 
           >
             {contextRow ? (
               <>
-                <p className="ai-context"><TierBadge tier={contextRow.risk_tier} /> Score <b>{fmtScore(contextRow.risk_score)}</b> Margin <b>{fmtNum(contextRow.suggested_margin_ratio, 0)}%</b></p>
+                <p className="ai-context"><TierBadge tier={contextRow.risk_tier} /> Score <b>{fmtScore(contextRow.risk_score)}</b> {contextRow.regulatory_ineligible ? <StatusLabel tone="danger">Not marginable</StatusLabel> : <>Margin <b>{fmtNum(contextRow.suggested_margin_ratio, 0)}%</b></>}</p>
                 <Table>
                   <thead><tr><th>Factor</th><th className="num">Weight</th><th className="num">Points</th></tr></thead>
                   <tbody>
@@ -314,7 +314,7 @@ export const AiAnalystView: React.FC<{ bundle: DashboardBundle; onSelectTicker: 
                       <td className="ticker">{r.ticker}</td>
                       <td className="num">{fmtScore(r.risk_score)}</td>
                       <td><TierBadge tier={r.risk_tier} /></td>
-                      <td className="num">{fmtNum(r.suggested_margin_ratio, 0)}%</td>
+                      <td className="num">{fmtNum(r.regulatory_ineligible ? 0 : r.suggested_margin_ratio, 0)}%</td>
                       {!phone && <td className="num">{r.score_change_5d > 0 ? '+' : ''}{minus(fmtScore(r.score_change_5d))}</td>}
                     </tr>
                   ))}

@@ -69,7 +69,23 @@ function latestPerTicker(alerts: RiskAlert[]): RiskAlert[] {
   );
 }
 
+/** Margin wording. A stock on an exchange's official list gets none, whatever its score. */
+const margin = (r: ScorecardRow): string =>
+  r.regulatory_ineligible ? 'no margin allowed (official non-marginable list)' : `suggested margin ${n(r.suggested_margin_ratio)}%`;
+
+const officialNotice = (r: ScorecardRow): string =>
+  `${r.ticker} is on the official non-marginable list${r.regulatory ? ` of ${r.regulatory.exchange}, announced ${r.regulatory.announce_date}` : ''}. ` +
+  'No margin may be lent against it, whatever its score.';
+
+/** Answers about one stock on the official list start by saying so. */
 export function synthesize(bundle: DashboardBundle, intent: Intent, scopeTicker: string | null): Synthesis {
+  const result = write(bundle, intent, scopeTicker);
+  const row = bundle.scorecard.find((r) => r.ticker === result.ticker);
+  if (!row?.regulatory_ineligible) return result;
+  return { ...result, answer: `${officialNotice(row)}\n${result.answer}`, facts: { ...result.facts, official_list: row.regulatory ?? null } };
+}
+
+function write(bundle: DashboardBundle, intent: Intent, scopeTicker: string | null): Synthesis {
   const asOf = bundle.meta.as_of_date;
   const ranked = rankByRisk(bundle.scorecard);
   const allDowngrades = bundle.alerts.filter((a) => a.alert_type === 'TIER_DOWNGRADE');
@@ -108,7 +124,7 @@ export function synthesize(bundle: DashboardBundle, intent: Intent, scopeTicker:
       ...top.map(
         (r) =>
           `- ${r.ticker} (${r.sector}): score ${n(r.risk_score)}, level ${r.risk_tier} (${r.prev_tier_5d} five sessions ago), ` +
-          `suggested margin ${n(r.suggested_margin_ratio)}%, score change over five sessions ${signed(r.score_change_5d)}`
+          `${margin(r)}, score change over five sessions ${signed(r.score_change_5d)}`
       ),
       `Margin cuts: ${plural(allDowngrades.length, 'downgrade')} across ${plural(downgrades.length, 'stock')} in the recent alerts. The latest for each:`,
       ...(topCuts.length
@@ -119,7 +135,7 @@ export function synthesize(bundle: DashboardBundle, intent: Intent, scopeTicker:
     if (scoped && scopedRank) {
       lines.push(
         `${scoped.ticker}: rank ${scopedRank} of ${bundle.scorecard.length}, score ${n(scoped.risk_score)}, ` +
-          `level ${scoped.risk_tier}, suggested margin ${n(scoped.suggested_margin_ratio)}%.`
+          `level ${scoped.risk_tier}, ${margin(scoped)}.`
       );
     }
     return { answer: lines.join('\n'), facts, ticker: scopeTicker };
@@ -156,7 +172,7 @@ export function synthesize(bundle: DashboardBundle, intent: Intent, scopeTicker:
     };
     const lines = [
       `${row.ticker} (${row.sector})${scopeTicker ? '' : ', the riskiest stock because none was chosen'}: ` +
-        `risk score ${n(row.risk_score)}, level ${row.risk_tier}, suggested margin ${n(row.suggested_margin_ratio)}% as of ${asOf}.`,
+        `risk score ${n(row.risk_score)}, level ${row.risk_tier}, ${margin(row)} as of ${asOf}.`,
       `The ${keys.length} factors, with how risky the stock ranks on each (100 is riskiest) and the weight in the score:`,
       ...keys.map((k) => `- ${FACTOR_LABELS[k]}: ${raw[k]}, rank ${n(row.pct_ranks[k], 1)}, weight ${n(w[k])}`),
       `${FACTOR_LABELS[driver]} adds the most to the score.`,

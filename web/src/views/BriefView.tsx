@@ -60,11 +60,12 @@ export const BriefView: React.FC<{ bundle: DashboardBundle; onSelectTicker: (tic
   const { guarded_summary: summary, breadth } = brief;
   const { guard_passed: ok, checked_numbers: checked, rejected_numbers: rejected } = summary;
   const names = new Map(bundle.market_overview.indices.map((i) => [i.code, i.name]));
-  // The brief keeps a short list. The feed knows the full count, except for its oldest session, which may be cut.
+  // The brief keeps a short list. Older briefs do not say of how many: the feed knows the full count, except for its oldest session, which may be cut.
   const oldest = bundle.alerts.reduce((min, a) => (a.date < min ? a.date : min), brief.date);
   const inFeed = brief.date > oldest ? bundle.alerts.filter((a) => a.date === brief.date).length : 0;
+  const total = brief.risk_alerts_total ?? inFeed;
   const listed = brief.risk_alerts.length;
-  const alertMeta = inFeed > listed ? `${listed} of ${inFeed} that day` : plural(listed, 'alert');
+  const alertMeta = total > listed ? `${listed} of ${total} that day` : plural(listed, 'alert');
 
   const box = (id: string, title: string, children: React.ReactNode, meta?: React.ReactNode) => (
     <div data-panel-id={id}><Panel id={id} title={title} level="supporting" autoHeight={phone} maximizable={!phone} meta={meta}>{children}</Panel></div>
@@ -115,7 +116,10 @@ export const BriefView: React.FC<{ bundle: DashboardBundle; onSelectTicker: (tic
                 <h2 id="brf-title">{headline(brief)}</h2>
                 <p>{readable(summary.text)}</p>
                 <div className="brf-guard">
-                  <span className="muted">Session of {fmtDate(brief.date)}</span>
+                  <span className="muted">
+                    Session of {fmtDate(brief.date)}
+                    {brief.risk_alerts_total !== undefined && `, written ${fmtDay(brief.generated_at)} at ${brief.generated_at.slice(11, 16)} ICT`}
+                  </span>
                   <Status status={brief.status} />
                   <Term
                     plain
