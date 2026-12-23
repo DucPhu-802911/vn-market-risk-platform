@@ -15,6 +15,7 @@ export interface DeskOverview {
   role: DeskRole | null;
   /** Lowered or removed ratios on the newest proposal date, open ones first. */
   cuts: ProposalRow[];
+  /** Proposals on that date; when there are cuts, only their number. */
   total: number;
   asOf: string | null;
   loadedAt: number | null;
@@ -27,6 +28,7 @@ export const isOpenProposal = (p: ProposalRow): boolean => OPEN.has(p.status);
 
 const MAX_AGE_MS = 60_000;
 const MAX_PAGES = 30;
+const CUT_ACTIONS = ['cut_ratio', 'remove'] as const;
 
 let state: DeskOverview = {
   phase: 'idle', role: null, cuts: [], total: 0, asOf: null, loadedAt: null, refreshFailed: false,
@@ -80,23 +82,33 @@ async function read(): Promise<Partial<DeskOverview>> {
       token = null;
     }
   }
-  const rows = new Map<string, ProposalRow>();
-  let cursor: string | null = null;
-  let pages = 0;
-  do {
-    const page: Awaited<ReturnType<typeof fetchProposals>> = await fetchProposals(session.workspace_id, { cursor, limit: 200 }, token);
-    page.items.forEach((p) => rows.set(p.id, p));
-    cursor = page.next_cursor;
-    pages += 1;
-  } while (cursor && pages < MAX_PAGES);
-  // A partial list would give a wrong count, so treat it as a failure.
-  if (cursor) throw new DeskApiError(503, 'Too many proposal pages.');
-
-  const live = [...rows.values()].filter((p) => p.status !== 'superseded');
-  const asOf = live.reduce<string | null>((max, p) => (!max || p.as_of > max ? p.as_of : max), null);
-  const latest = live.filter((p) => p.as_of === asOf);
-  const cuts = latest
-    .filter((p) => p.action === 'cut_ratio' || p.action === 'remove')
+  // Pages come newest date first and every session adds 711 rows, so stop after the newest date.
+  const newestDate = async (action?: typeof CUT_ACTIONS): Promise<ProposalRow[]> => {
+    const rows = new Map<string, ProposalRow>();
+    let cursor: string | null = null;
+    for (let pages = 0; pages < MAX_PAGES; pages += 1) {
+      const page: Awaited<ReturnType<typeof fetchProposals>> = await fetchProposals(
+        session.workspace_id,
+        { action, cursor, limit: 200 },
+        token
+      );
+      page.items.forEach((p) => rows.set(p.id, p));
+      cursor = page.next_cursor;
+      const live = [...rows.values()].filter((p) => p.status !== 'superseded');
+      const date = live[0]?.as_of;
+      const last = page.items[page.items.length - 1];
+      if (!cursor || !last || (date && last.as_of < date)) return live.filter((p) => p.as_of === date);
+    }
+    // A partial list would give a wrong count, so treat it as a failure.
+    throw new DeskApiError(503, 'Too many proposal pages.');
+  };
+  const [head, listed] = await Promise.all([
+    fetchProposals(session.workspace_id, { limit: 1 }, token),
+    newestDate(CUT_ACTIONS),
+  ]);
+  const asOf = head.items[0]?.as_of ?? null;
+  const cuts = listed
+    .filter((p) => p.as_of === asOf && (p.action === 'cut_ratio' || p.action === 'remove'))
     .sort(
       (a, b) =>
         Number(isOpenProposal(b)) - Number(isOpenProposal(a)) ||
@@ -104,7 +116,9 @@ async function read(): Promise<Partial<DeskOverview>> {
         (parseProbability(b.p_ineligible_next) ?? 0) - (parseProbability(a.p_ineligible_next) ?? 0) ||
         a.ticker.localeCompare(b.ticker)
     );
-  return { role: session.role, cuts, total: latest.length, asOf };
+  // Only the "nothing to cut" message needs the number of checked tickers.
+  const total = cuts.length || (asOf ? (await newestDate()).length : 0);
+  return { role: session.role, cuts, total, asOf };
 }
 
 export async function loadDeskOverview(force = false): Promise<void> {

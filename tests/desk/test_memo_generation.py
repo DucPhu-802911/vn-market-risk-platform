@@ -3035,3 +3035,10 @@ def test_the_word_nguyen_is_not_a_currency_prefix() -> None:
     assert _amount_unit(text, text.index("1") + 1, text.index("1")) is None
     for foreign in ("yên 25", "US$25", "$25", "tổng USD 25"):
         assert _amount_unit(foreign, len(foreign), foreign.index("25")) == "other"
+
+
+def test_billion_amounts_cannot_be_read_as_thousands() -> None:
+    from risk.desk.memo import _fmt_bn
+
+    shown = {15.172: "15.1720", 15.17: "15.17", 15.1725: "15.1725", 4.5: "4.50", 0.025: "0.025", 0.0: "0.00"}
+    assert {v: _fmt_bn(v) for v in shown} == shown

@@ -985,3 +985,44 @@ test('memo mutations send the caller Idempotency-Key', async () => {
     'token', 'idem-123');
   assert.equal(seen, 'idem-123');
 });
+
+/** Today's Risk store over a fake API that pages newest date first, like the live one. */
+async function overviewOver(rows) {
+  const filename = path.resolve(__dirname, '../src/utils/deskOverview.ts');
+  const source = ts.transpileModule(fs.readFileSync(filename, 'utf8') + '\nexport const readForTest = read;', {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const requests = [];
+  const api = {
+    API_BASE_URL: '', DeskApiError: class extends Error {}, useSyncExternalStore: () => null, formatProposalReasons: () => [],
+    parseDecimalRatio: Number, parseProbability: Number,
+    fetchDeskSession: async () => ({ workspace_id: 'ws', role: 'visitor', demo_login: {} }),
+    fetchProposals: async (_ws, { action, cursor, limit }) => {
+      requests.push({ action, limit });
+      const from = Number(cursor ?? 0);
+      const all = rows.filter((r) => !action || action.includes(r.action));
+      return { items: all.slice(from, from + limit), next_cursor: from + limit < all.length ? String(from + limit) : null };
+    },
+  };
+  const exports = {};
+  vm.runInNewContext(source, { exports, require: () => api, localStorage: { getItem: () => null }, URL, window: {} }, { filename });
+  return { overview: await exports.readForTest(), requests };
+}
+const session711 = (as_of, status, cuts) => Array.from({ length: 711 }, (_, i) => ({
+  id: `${as_of}-${i}`, ticker: `T${i}`, as_of, status, action: i < cuts ? 'cut_ratio' : 'no_change', proposed_ratio_pct: 40, p_ineligible_next: 0.1,
+}));
+const oldSessions = Array.from({ length: 20 }, (_, i) => session711(`2026-11-${String(28 - i).padStart(2, '0')}`, 'superseded', 5)).flat();
+
+test('the overview finds the cuts in two small requests however long the history is', async () => {
+  const { overview, requests } = await overviewOver([...session711('2026-12-23', 'proposed', 7), ...oldSessions]);
+  assert.equal(overview.cuts.length, 7);
+  assert.equal(overview.asOf, '2026-12-23');
+  assert.equal(requests.length, 2);
+});
+
+test('with no cut on the newest date the overview counts its tickers and ignores older cuts', async () => {
+  const { overview, requests } = await overviewOver([...session711('2026-12-23', 'proposed', 0), ...oldSessions]);
+  assert.equal(overview.cuts.length, 0);
+  assert.equal(overview.total, 711);
+  assert.ok(requests.length <= 7, `${requests.length} requests`);
+});
