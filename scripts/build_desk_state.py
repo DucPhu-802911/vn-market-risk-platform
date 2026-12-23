@@ -725,6 +725,9 @@ def build_desk_state(
     # referencing the latest completed EOD session) while keeping strict backtest defaults.
     # The EOD run of the last closed session gets the same allowance: it may run after midnight,
     # when a checker has already approved a batch on the new calendar day.
+    late_approval_ok = _allow_post_session_approval(
+        policy_snapshot.version.source_kind, effective_as_of, is_recompute=is_recompute
+    )
     call_snapshot = build_call_list(
         effective_as_of,
         loan_book.accounts,
@@ -737,9 +740,7 @@ def build_desk_state(
         snapshot_id=existing_snapshot_id,
         data_mode=inp.get("data_mode"),
         created_at=snapshot_created_at,
-        allow_post_session_approval=_allow_post_session_approval(
-            policy_snapshot.version.source_kind, effective_as_of, is_recompute=is_recompute
-        ),
+        allow_post_session_approval=late_approval_ok,
     )
 
     # Prebuild immutable export artifacts (never downloadable until registered in exports).
@@ -885,6 +886,7 @@ def build_desk_state(
         policy_id=policy_snapshot.version.id,
         policy_as_of=policy_snapshot.version.as_of,
         policy_approved_at=policy_snapshot.version.approved_at,
+        allow_post_session_approval=late_approval_ok,
         proposals=proposal_rows,
         call_rows=call_snapshot.rows,
         lists=lists if lists_available else None,
@@ -1178,6 +1180,7 @@ def publish_daily_memo(
     prev_proposals: Any = None,
     prev_proposals_as_of: date | None = None,
     ltv_basis: str = "market_collateral",
+    allow_post_session_approval: bool = False,
 ) -> dict[str, Any]:
     """Build the day's memo from the run's own inputs and publish it via ``desk_publish_memo_checked``.
 
@@ -1199,9 +1202,12 @@ def publish_daily_memo(
         memo_publish_payload,
     )
 
-    # Point-in-time: a policy that took effect or was approved after the session never feeds its memo.
+    # Point-in-time: a policy that took effect or was approved after the session never feeds its memo, except
+    # in the live run of the last closed session, where the call list just published uses it too.
     approved_on = _to_vn_business_date(policy_approved_at) if policy_approved_at is not None else None
-    if (policy_as_of is not None and policy_as_of > as_of) or (approved_on is not None and approved_on > as_of):
+    late = approved_on is not None and approved_on > as_of and not allow_post_session_approval
+    if (policy_as_of is not None and policy_as_of > as_of) or late:
+        print(f"::warning::Daily memo skipped for {as_of.isoformat()}: the policy is newer than the session", file=sys.stderr)
         return {"status": "skipped", "skip_reason": "policy_after_as_of"}
 
     memo_proposals: list[Any] = list(proposals or [])

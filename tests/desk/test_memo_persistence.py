@@ -1858,6 +1858,45 @@ def test_checked_memo_publish_refuses_a_superseded_snapshot(desk_pg_db: str) -> 
                                 (ws_id, json.dumps(payload), snap_new))
 
 
+def test_memo_accepts_a_late_approval_only_with_its_own_call_snapshot(desk_pg_db: str) -> None:
+    """20261226 (audit M11): a batch approved after midnight may drive the memo of the run whose calls used it."""
+    import psycopg
+    from psycopg import errors
+
+    ws_id = uuid.uuid4()
+    with psycopg.connect(desk_pg_db, autocommit=True) as conn:
+        ids = _seed_ws_for_memo(conn, ws_id, kind="demo", generation=1)
+        book_id, late = uuid.uuid4(), {k: uuid.uuid4() for k in ("approved_batch", "bootstrap")}
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO public.loan_books (workspace_id, id, as_of, source_kind, seed, accounts, content_hash) "
+                "VALUES (%s, %s, '2026-12-11', 'synthetic', 42, '[]'::jsonb, 'book-hash-1')", (ws_id, book_id))
+            cur.execute("SET session_replication_role = replica")  # the batch itself is not needed here
+            for version, (kind, pol_id) in enumerate(late.items(), start=2):
+                cur.execute(
+                    "INSERT INTO public.policy_versions (workspace_id, id, version, batch_id, approved_by, as_of, "
+                    "approved_at, source_kind) VALUES (%s, %s, %s, %s, %s, '2026-12-11', '2026-12-11T18:30:00Z', %s)",
+                    (ws_id, pol_id, version, uuid.uuid4(), uuid.uuid4(), kind))
+            cur.execute("SET session_replication_role = origin")
+
+        def add_snapshot(pol_id: uuid.UUID, tag: str) -> None:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO public.call_snapshots (workspace_id, id, as_of, policy_id, book_id, run_id, data_mode, "
+                    "rows, content_hash) VALUES (%s, %s, '2026-12-11', %s, %s, %s, 'full_market_live', '[]'::jsonb, %s)",
+                    (ws_id, uuid.uuid4(), pol_id, book_id, ids["run_id"], tag))
+
+        payload = _publish_memo_payload(run_id=ids["run_id"], policy_id=late["approved_batch"])
+        with pytest.raises(errors.InvalidParameterValue, match="approval business date"):
+            _call_publish_memo(conn, ws_id, payload)
+        add_snapshot(late["approved_batch"], "snap-late")
+        assert _call_publish_memo(conn, ws_id, payload)["created"] is True
+
+        add_snapshot(late["bootstrap"], "snap-bootstrap")
+        with pytest.raises(errors.InvalidParameterValue, match="approval business date"):
+            _call_publish_memo(conn, ws_id, _publish_memo_payload(run_id=ids["run_id"], policy_id=late["bootstrap"]))
+
+
 def test_memo_draft_retry_replays_by_request_not_by_regenerated_content(desk_pg_db: str) -> None:
     """20261222: a retried draft key replays its stored result; another request or caller is a conflict."""
     import psycopg
