@@ -475,3 +475,22 @@ def test_vietcap_resume_safe_cache_and_failure_recording(tmp_path: Path) -> None
     assert set(fin_df["ticker"]) == {"AAN", "MIC"}
     assert "MIC" in set(loss_df["ticker"])
 
+
+
+def test_standing_ssi_status_is_an_event_only_when_it_changes(tmp_path: Path) -> None:
+    """The feed repeats every standing status daily; only a change may become a disclosure event (audit M10)."""
+    from ingestion.disclosures import _latest_snapshot_statuses, keep_status_changes, parse_ssi_exchange_payload
+
+    def day(iso: str, **admin: str) -> list[str]:
+        items = [{"stockSymbol": t, "adminStatus": a, "tradingStatus": "N", "stockType": "s"} for t, a in admin.items()]
+        when = date.fromisoformat(iso)
+        events, statuses = parse_ssi_exchange_payload({"data": items}, exchange="HOSE", snapshot_date=when, source_url="u")
+        events = keep_status_changes(events, statuses, _latest_snapshot_statuses(tmp_path, when))
+        archive_ssi_status_snapshot(statuses, snapshot_date=when, snapshots_dir=tmp_path)
+        return sorted(events["ticker"])
+
+    assert day("2026-12-14", AAA="WFR", BBB="NRM") == ["AAA"]
+    assert day("2026-12-15", AAA="WFR", BBB="NRM") == []
+    assert day("2026-12-16", AAA="CTR", BBB="WFR") == ["AAA", "BBB"]
+    assert day("2026-12-17", AAA="NRM", BBB="WFR") == []
+    assert day("2026-12-18", AAA="WFR", BBB="WFR") == ["AAA"]

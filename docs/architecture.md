@@ -141,7 +141,7 @@ flowchart TD
     subgraph DATA["Phase 1 PIT Datasets (data/)"]
         FM["Full-market OHLCV<br/>711 HOSE+HNX tickers, 1,136,609 rows<br/>(data/full_market/, ohlcv_live_full_market)"]
         ML["Official Non-Marginable Lists<br/>4,643 rows, announce_date ≤ as_of<br/>(data/margin_ineligible_lists.csv)"]
-        DISC["Disclosures & PIT Financials<br/>4,144 events / 607 tickers<br/>(data/disclosure_events.csv, financials_pit.csv)"]
+        DISC["Disclosures & PIT Financials<br/>4,070 events / 607 tickers<br/>(data/disclosure_events.csv, financials_pit.csv)"]
     end
 
     subgraph COMPUTE["Batch Scoring, Proposals & Early Warning"]

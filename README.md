@@ -163,7 +163,7 @@ Phases 1–4 extend the platform from read-only market risk monitoring into a da
 
 - **Full-market OHLCV** (`data/full_market_audit.json`, `data_mode: "ohlcv_live_full_market"`): **711** HOSE + HNX tickers with history (**412** HOSE, **299** HNX; 2020-01-02 to 2026-12-18), **1,136,609** rows (**1,129,626** CafeF + **6,983** VNDirect gap-fill) stored across 84 monthly Parquet partitions (`data/full_market/`), and **647** quarantine rows (**640** `ohlc_envelope_violation`, **7** `weekend_session`; **607** repaired from fallback).
 - **Official non-marginable lists** (`data/margin_ineligible_lists.csv`, verified with pandas): **4,643** rows across announce dates **2018-01-05** to **2026-12-02** — HNX **34** `full_list` dates; HOSE **20** `full_list` dates plus **149** `addition` and **68** `removal` notice dates. `announce_date` is the strict point-in-time visibility key.
-- **Disclosures & PIT financials** (`data/disclosures_audit.json`): **4,144** disclosure events covering **607** unique tickers (warning, control, restriction, suspension, audit opinions, late filings, after-tax losses), backed by Vietcap IQ point-in-time financial statements covering **711** tickers (**29,463** rows, `2018Q1–2026Q3`).
+- **Disclosures & PIT financials** (`data/disclosures_audit.json`): **4,070** disclosure events covering **607** unique tickers (warning, control, restriction, suspension, audit opinions, late filings, after-tax losses), backed by Vietcap IQ point-in-time financial statements covering **711** tickers (**29,463** rows, `2018Q1–2026Q3`).
 
 ### 2. Phase 2 — Marginability Model (`docs/validation_report.md` §6, `data/marginability_eval.json`)
 
