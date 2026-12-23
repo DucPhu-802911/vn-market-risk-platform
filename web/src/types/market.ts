@@ -256,6 +256,8 @@ export interface StressScenario {
   top_impacted_tickers: TopImpactedTicker[];
   /** Per-ticker shock overrides in % (historical replays such as the 2022 crash). */
   ticker_shocks_pct?: Record<string, number> | null;
+  /** Historical replays: the period searched and the length of the worst drop. */
+  replay_window?: { start: string; end: string; window_days: number };
 }
 
 export interface LoanBookTicker {

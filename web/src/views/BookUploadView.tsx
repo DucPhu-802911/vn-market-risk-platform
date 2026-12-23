@@ -1,48 +1,52 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Download, FileSpreadsheet, FlaskConical, Lock, Play, Upload } from 'lucide-react';
+import type { DashboardBundle } from '../types/market';
+import { useFreshness, useTopBarStatus } from '../components/DataStatus';
 import {
-  AlertTriangle,
-  Download,
-  FileSpreadsheet,
-  Lock,
-  Play,
-  ShieldAlert,
-  Upload,
-} from 'lucide-react';
-import { DashboardBundle, RiskTier } from '../types/market';
-import {
-  analyzeLoanBook,
-  API_BASE_URL,
-  BookAnalysisResponse,
-  BookValidationRowError,
-  probeApiHealth,
-  wakeApi,
-} from '../utils/apiEngine';
-import {
-  BOOK_TEMPLATE_CSV,
-  buildSafeCsv,
-  downloadCsvFile,
-} from '../utils/csvSafety';
+  Button, Notice, PageHeader, Panel, rowAction, SearchInput, Select, StateBlock, StatStrip, StatusLabel, Table, Term, TierBadge, Tone,
+} from '../components/ui';
+import { analyzeLoanBook, BookAccountRow, BookAnalysisResponse, BookValidationRowError } from '../utils/apiEngine';
+import { BOOK_TEMPLATE_CSV, buildSafeCsv, downloadCsvFile } from '../utils/csvSafety';
+import { fmtDate, minus, plural } from '../utils/display';
 import { fmtInt, fmtNum } from '../utils/format';
-import { TierBadge } from '../components/TickerBadges';
+import { scenarioLabel, scopeLabel, sessions } from '../utils/stressText';
+import { useApiHealth } from '../utils/useApiHealth';
+import { OfficialLabel } from './stress/TopImpactedPanel';
 
 interface BookUploadViewProps {
   bundle: DashboardBundle;
   onSelectTicker: (ticker: string) => void;
 }
 
+type AccountStatus = BookAccountRow['status'];
+
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const SAMPLE_NAME = 'synthetic_template.csv';
+const SAMPLE_ACCOUNTS = new Set(BOOK_TEMPLATE_CSV.trim().split('\n').slice(1).map((l) => l.split(',')[0])).size;
+const FIRST_ROWS = 50;
+const MAX_ROWS = 500;
 
-function fmtBnVnd(vnd: number): string {
-  return `${fmtNum(vnd / 1e9, 2)}B`;
-}
+const COLUMNS: { name: string; text: string; example: string }[] = [
+  { name: 'account_id', text: 'Your account code. Repeat it once per stock held.', example: 'DEMO-0001' },
+  { name: 'ticker', text: 'Stock code on HOSE or HNX.', example: 'HPG' },
+  { name: 'quantity', text: 'Number of shares.', example: '20000' },
+  { name: 'loan_vnd', text: 'Margin loan in VND for this row.', example: '180000000' },
+  { name: 'cash_vnd', text: 'Cash held, in VND. Optional.', example: '25000000' },
+];
 
-function fmtMnVnd(vnd: number): string {
-  return `${fmtNum(vnd / 1e6, 1)}M`;
-}
+const STATUS: Record<AccountStatus, { label: string; tone: Tone }> = {
+  FORCE_SELL: { label: 'Force-sell', tone: 'danger' },
+  MARGIN_CALL: { label: 'Margin call', tone: 'warn' },
+  OK: { label: 'OK', tone: 'ok' },
+};
+
+const bn = (vnd: number) => fmtNum(vnd / 1e9, 2);
+const mn = (vnd: number) => minus(fmtNum(vnd / 1e6, 1));
 
 export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelectTicker }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [apiReady, setApiReady] = useState<'checking' | 'live' | 'offline' | 'static'>('checking');
+  const { state: apiState, retry } = useApiHealth();
+  const freshness = useFreshness(bundle.meta);
   const [busy, setBusy] = useState<boolean>(false);
   const [fileName, setFileName] = useState<string | null>(null);
   const [result, setResult] = useState<BookAnalysisResponse | null>(null);
@@ -50,28 +54,16 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
   const [rowErrors, setRowErrors] = useState<BookValidationRowError[]>([]);
   const [errorCount, setErrorCount] = useState<number>(0);
   const [exportErr, setExportErr] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'FORCE_SELL' | 'MARGIN_CALL' | 'OK'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | AccountStatus>('ALL');
   const [searchAcc, setSearchAcc] = useState<string>('');
+  const [showAll, setShowAll] = useState(false);
 
-  useEffect(() => {
-    let alive = true;
-    probeApiHealth().then((h) => {
-      if (!alive) return;
-      if (h) {
-        setApiReady('live');
-      } else if (!API_BASE_URL) {
-        setApiReady('static');
-      } else {
-        setApiReady('offline');
-        wakeApi().then((w) => {
-          if (alive && w) setApiReady('live');
-        });
-      }
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const live = apiState === 'live';
+  useTopBarStatus(live ? 'Live API' : null, 'live', 'Uploaded books are analysed by the live API.');
+  const official = useMemo(
+    () => new Set(bundle.scorecard.filter((r) => r.regulatory_ineligible).map((r) => r.ticker)),
+    [bundle.scorecard]
+  );
 
   const runAnalysis = async (csvText: string, label: string) => {
     setBusy(true);
@@ -80,6 +72,7 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
     setErrorCount(0);
     setExportErr(null);
     setFileName(label);
+    setShowAll(false);
     const res = await analyzeLoanBook(csvText);
     setBusy(false);
     if (!res.ok) {
@@ -89,7 +82,6 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
       setErrorCount(res.errorCount ?? (res.rowErrors?.length ?? 0));
       return;
     }
-    setApiReady('live');
     setResult(res.data);
   };
 
@@ -97,6 +89,7 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
     if (!file) return;
     if (file.size > MAX_FILE_BYTES) {
       setResult(null);
+      setFileName(file.name);
       setErrorMsg('File exceeds the 5 MB upload limit.');
       setRowErrors([{ row: 0, field: 'file', message: `File size ${(file.size / (1024 * 1024)).toFixed(2)} MB > 5.00 MB limit.` }]);
       setErrorCount(1);
@@ -167,416 +160,283 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
     });
   }, [result, statusFilter, searchAcc]);
 
+  const isSample = fileName === SAMPLE_NAME;
+  const s = result?.summary;
+  const c = result?.concentration;
+  const shownAccounts = filteredAccounts.slice(0, showAll ? MAX_ROWS : FIRST_ROWS);
+
   return (
-    <div className="view-container">
-      <div className="view-header-bar">
-        <div className="view-title-group">
-          <span className="view-title">Real Margin Loan Book Analyzer</span>
-          <span className="view-code-badge">BOOK</span>
-          <span className="view-subtitle">
-            Upload broker CSV · Haircut-adjusted collateral, LTV, concentration &amp; 3-scenario stress engine
-          </span>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span className={`tag-pill ${apiReady === 'live' ? 'pass' : 'fail'}`}>
-            {apiReady === 'live'
-              ? 'API: Live (/api/book/analyze)'
-              : apiReady === 'checking'
-                ? 'API: Probing…'
-                : apiReady === 'static'
-                  ? 'API: Static (unavailable)'
-                  : 'API: Offline / Waking'}
-          </span>
-        </div>
-      </div>
-
-      {/* Mandatory Privacy / Non-Storage Notice */}
-      <div
-        className="honest-note"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          border: '1px solid var(--panel-border)',
-          borderRadius: 3,
-          padding: '8px 10px',
-        }}
+    <div className="screen stress">
+      <PageHeader
+        title="Loan Book"
+        actions={result && <Button icon={<Download size={17} />} onClick={handleExportResults}>Export results</Button>}
       >
-        <Lock size={13} style={{ flexShrink: 0 }} />
-        <span>
-          <strong>Privacy notice — file is never stored:</strong> Uploaded CSV books are processed strictly in
-          memory (RAM) by <code>POST /api/book/analyze</code>, never written to disk, never saved to any database,
-          and never logged. Caps: 5 MB / 20,000 rows. Exports reject spreadsheet formula-injection prefixes.
-        </span>
-      </div>
-
-      {/* Upload Controls Panel */}
-      <div className="panel">
-        <div className="panel-header">
-          <span className="panel-title">Upload Margin Loan Book CSV</span>
-          <span className="panel-meta">
-            Columns: account_id, ticker, quantity, loan_vnd [, cash_vnd] · EOD {bundle.meta.as_of_date}
-          </span>
-        </div>
-        <div style={{ padding: 12, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv,text/csv"
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              const f = e.target.files?.[0] ?? null;
-              void handleFileSelected(f);
-              e.target.value = '';
-            }}
-          />
-          <button
-            type="button"
-            className="btn"
-            disabled={busy}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Upload size={12} /> {busy ? 'Analyzing…' : 'Upload CSV File'}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={busy}
-            onClick={() => void runAnalysis(BOOK_TEMPLATE_CSV, 'synthetic_template.csv')}
-          >
-            <Play size={12} /> Run Synthetic Sample (5 Accounts)
-          </button>
-          <button type="button" className="btn" onClick={handleDownloadTemplate}>
-            <FileSpreadsheet size={12} /> Download CSV Template
-          </button>
-          {result && (
-            <button type="button" className="btn" onClick={handleExportResults}>
-              <Download size={12} /> Export Results CSV
-            </button>
-          )}
-          {fileName && (
-            <span className="mono" style={{ fontSize: 12, color: 'var(--text-secondary)', marginLeft: 4 }}>
-              Loaded: {fileName}
-            </span>
-          )}
-        </div>
-        {exportErr && (
-          <div style={{ padding: '0 12px 10px', color: 'var(--neg)', fontSize: 12 }}>
-            {exportErr}
-          </div>
+        {s && (
+          isSample ? (
+            <StatusLabel tone="warn" outline icon={<FlaskConical size={18} strokeWidth={1.8} />}>
+              Synthetic sample · {plural(s.total_accounts, 'account')}
+            </StatusLabel>
+          ) : (
+            <StatusLabel tone="neutral" outline>{fileName} · {plural(s.total_accounts, 'account')}</StatusLabel>
+          )
         )}
-      </div>
+      </PageHeader>
 
-      {/* Validation / API Errors */}
-      {errorMsg && (
-        <div className="panel" style={{ borderColor: 'var(--neg)' }}>
-          <div className="panel-header">
-            <span className="panel-title" style={{ color: 'var(--neg)', display: 'flex', alignItems: 'center', gap: 6 }}>
-              <AlertTriangle size={13} /> {errorMsg}
-            </span>
-            {errorCount > 0 && <span className="panel-meta">{fmtInt(errorCount)} error(s)</span>}
-          </div>
-          {rowErrors.length > 0 && (
-            <div className="panel-body">
-              <table className="k-table">
-                <thead>
-                  <tr>
-                    <th className="right">CSV Row</th>
-                    <th>Field</th>
-                    <th>Validation Error</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rowErrors.map((e, i) => (
-                    <tr key={`${e.row}-${e.field}-${i}`}>
-                      <td className="right mono">{e.row}</td>
-                      <td className="mono" style={{ fontWeight: 600 }}>{e.field}</td>
-                      <td className="num-neg">{e.message}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+      <div className="stress-stack">
+        {freshness.stale && (
+          <Notice tone="warn" title="Market data is not up to date.">
+            Books are priced at {fmtDate(bundle.meta.as_of_date)}. The last finished session is {fmtDate(freshness.expected)}.
+          </Notice>
+        )}
+        {apiState === 'waking' && <Notice tone="info" title="The live API is starting.">This can take a minute. Upload opens as soon as it answers.</Notice>}
+        {(apiState === 'offline' || apiState === 'static') && (
+          <Notice tone="warn" title={apiState === 'offline' ? 'The live API did not answer.' : 'The live API is not available here.'} action={<Button size="s" onClick={retry}>Try again</Button>}>
+            A book can only be analysed by the live API. The template still downloads.
+          </Notice>
+        )}
+        {exportErr && <Notice tone="danger" title="The file was not created.">{exportErr}</Notice>}
+
+        <div data-panel-id="book_upload">
+          <Panel
+            id="book_upload"
+            title="Analyse a margin loan book"
+            level="supporting"
+            autoHeight
+            meta={`Prices from ${fmtDate(bundle.meta.as_of_date)}`}
+            pad
+          >
+            <div className="book-upload">
+              <p>Upload a CSV to see LTV, collateral after margin ratios, concentration and three stress scenarios for every account.</p>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0] ?? null;
+                  void handleFileSelected(f);
+                  e.target.value = '';
+                }}
+              />
+              <div className="book-actions">
+                <Button variant="primary" icon={<Upload size={17} />} busy={busy} disabled={!live} onClick={() => fileInputRef.current?.click()}>
+                  {busy ? 'Analysing' : apiState === 'checking' ? 'Contacting the API' : 'Upload CSV'}
+                </Button>
+                <Button icon={<Play size={16} />} disabled={busy || !live} onClick={() => void runAnalysis(BOOK_TEMPLATE_CSV, SAMPLE_NAME)}>
+                  Try the synthetic sample ({SAMPLE_ACCOUNTS} accounts)
+                </Button>
+                <Button variant="link" icon={<FileSpreadsheet size={17} />} onClick={handleDownloadTemplate}>Download template</Button>
+              </div>
+              <p className="book-privacy">
+                <Lock size={17} />
+                <span>
+                  The file is never stored. It is read in memory, not written to disk or a database, and not logged. Limits: 5 MB and
+                  20,000 rows. Exports refuse cells that a spreadsheet could run as a formula.
+                </span>
+              </p>
             </div>
-          )}
+          </Panel>
         </div>
-      )}
 
-      {/* Analysis Output */}
-      {result && (
-        <>
-          <div className="kpi-strip">
-            <div className="kpi-card">
-              <span className="kpi-label">Accounts / Positions</span>
-              <span className="kpi-value">{fmtInt(result.summary.total_accounts)}</span>
-              <span className="kpi-sub">{fmtInt(result.summary.total_rows)} CSV rows analyzed</span>
+        {errorMsg && (
+          <Panel id="book_errors" title="The book was not analysed" level="supporting" autoHeight meta={fileName ?? undefined}>
+            <div className="book-note" role="alert">
+              {errorMsg} {errorCount > 0 && `${plural(errorCount, 'problem')} to fix${errorCount > rowErrors.length ? `, first ${fmtInt(rowErrors.length)} shown` : ''}.`}
             </div>
-            <div className="kpi-card">
-              <span className="kpi-label">Total Collateral (Eq + Cash)</span>
-              <span className="kpi-value">{fmtBnVnd(result.summary.total_collateral_vnd)}</span>
-              <span className="kpi-sub">
-                Haircut-adj: {fmtBnVnd(result.summary.total_haircut_collateral_vnd)} · Cash {fmtBnVnd(result.summary.total_cash_vnd)}
-              </span>
-            </div>
-            <div className="kpi-card">
-              <span className="kpi-label">Total Margin Loan / Avg LTV</span>
-              <span className="kpi-value">{fmtBnVnd(result.summary.total_loan_vnd)}</span>
-              <span className="kpi-sub">
-                Book LTV {fmtNum(result.summary.avg_ltv_pct, 2)}% (Call {result.summary.call_threshold_ltv_pct}% / Force {result.summary.force_sell_threshold_ltv_pct}%)
-              </span>
-            </div>
-            <div className="kpi-card">
-              <span className="kpi-label">Actionable Accounts</span>
-              <span
-                className={`kpi-value ${
-                  result.summary.force_sell_accounts > 0 || result.summary.margin_call_accounts > 0
-                    ? 'num-neg'
-                    : 'num-pos'
-                }`}
-              >
-                {fmtInt(result.summary.force_sell_accounts)} FS / {fmtInt(result.summary.margin_call_accounts)} Call
-              </span>
-              <span className="kpi-sub">
-                {fmtInt(result.summary.ok_accounts)} OK · {fmtInt(result.summary.haircut_breach_accounts)} over tier haircut cap
-              </span>
-            </div>
-          </div>
+            {rowErrors.length > 0 && (
+              <div className="book-errors">
+                <Table>
+                  <thead><tr><th className="num">CSV row</th><th>Column</th><th>Problem</th></tr></thead>
+                  <tbody>
+                    {rowErrors.map((e, i) => (
+                      <tr key={`${e.row}-${e.field}-${i}`}><td className="num">{e.row}</td><td>{e.field}</td><td>{e.message}</td></tr>
+                    ))}
+                  </tbody>
+                </Table>
+              </div>
+            )}
+          </Panel>
+        )}
 
-          {/* 3 Canonical Stress Scenarios (reused from existing risk/stress_test.py engine) */}
-          <div className="panel">
-            <div className="panel-header">
-              <span className="panel-title">Canonical 3-Scenario Stress Test (Uploaded Book)</span>
-              <span className="panel-meta">Reuses core exchange-aware stress engine</span>
-            </div>
-            <div className="panel-body">
-              <table className="k-table">
+        {busy && !result && (
+          <Panel id="book_busy" title="Results" level="supporting" autoHeight maximizable={false}>
+            <StateBlock kind="waiting" title="Analysing the book">Pricing every position and running three scenarios.</StateBlock>
+          </Panel>
+        )}
+
+        {!result && !busy && (
+          <Panel id="book_format" title="File format" level="supporting" autoHeight info="One row per stock held. The first line must hold the column names.">
+            <Table className="table stacked">
+              <thead><tr><th>Column</th><th>Meaning</th><th>Example</th></tr></thead>
+              <tbody>
+                {COLUMNS.map((col) => (
+                  <tr key={col.name}><td><b>{col.name}</b></td><td>{col.text}</td><td data-label="Example">{col.example}</td></tr>
+                ))}
+              </tbody>
+            </Table>
+          </Panel>
+        )}
+
+        {result && s && c && (
+          <>
+            <StatStrip label="Book summary">
+              <span><Term plain tip={`Shares and cash. Cash is ${bn(s.total_cash_vnd)} bn VND. After each stock's margin ratio the collateral counts as ${bn(s.total_haircut_collateral_vnd)} bn VND.`}>Collateral</Term> <b>{bn(s.total_collateral_vnd)} bn VND</b></span>
+              <span>Margin loans <b>{bn(s.total_loan_vnd)} bn VND</b></span>
+              <span><Term plain tip={`Loans divided by collateral. Margin call at ${s.call_threshold_ltv_pct}%, force-sell at ${s.force_sell_threshold_ltv_pct}%.`}>LTV</Term> <b>{fmtNum(s.avg_ltv_pct, 2)}%</b></span>
+              <span>Positions <b>{fmtInt(s.total_rows)}</b></span>
+            </StatStrip>
+
+            <Panel
+              id="book_accounts"
+              title="Accounts"
+              level="supporting"
+              autoHeight
+              meta={`${fmtInt(s.force_sell_accounts)} force-sell, ${fmtInt(s.margin_call_accounts)} margin call, ${fmtInt(s.ok_accounts)} OK`}
+              info={`Status today, before any shock. Room is the collateral after margin ratios minus the loan; ${plural(s.haircut_breach_accounts, 'account')} ${s.haircut_breach_accounts === 1 ? 'has' : 'have'} borrowed more than the ratios allow.`}
+            >
+              <div className="book-filters">
+                <SearchInput label="Account or ticker" value={searchAcc} onChange={(e) => setSearchAcc(e.target.value)} />
+                <Select aria-label="Status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'ALL' | AccountStatus)}>
+                  <option value="ALL">All statuses</option>
+                  {(Object.keys(STATUS) as AccountStatus[]).map((k) => <option key={k} value={k}>{STATUS[k].label}</option>)}
+                </Select>
+              </div>
+              {filteredAccounts.length === 0 ? (
+                <StateBlock kind="empty" title="No account matches" action={<Button size="s" onClick={() => { setSearchAcc(''); setStatusFilter('ALL'); }}>Clear filters</Button>} />
+              ) : (
+                <Table className="table stacked">
+                  <thead>
+                    <tr>
+                      <th>Account</th><th>Status</th><th className="num">LTV</th><th className="num">Loan (mn VND)</th><th className="num">Collateral (mn VND)</th>
+                      <th className="num">Cash (mn VND)</th><th className="num">After ratios (mn VND)</th><th className="num">Room (mn VND)</th><th className="num">Positions</th><th>Largest</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shownAccounts.map((a) => (
+                      <tr key={a.account_id}>
+                        <td><b>{a.account_id}</b></td>
+                        <td data-label="Status"><StatusLabel tone={STATUS[a.status].tone}>{STATUS[a.status].label}</StatusLabel></td>
+                        <td className="num" data-label="LTV">{fmtNum(a.ltv_pct, 2)}%</td>
+                        <td className="num" data-label="Loan (mn VND)">{mn(a.loan_vnd)}</td>
+                        <td className="num" data-label="Collateral (mn VND)">{mn(a.collateral_vnd)}</td>
+                        <td className="num" data-label="Cash (mn VND)">{mn(a.cash_vnd)}</td>
+                        <td className="num" data-label="After ratios (mn VND)">{mn(a.haircut_collateral_vnd)}</td>
+                        <td className="num" data-label="Room (mn VND)">{mn(a.excess_margin_vnd)}</td>
+                        <td className="num" data-label="Positions">{a.positions_count}</td>
+                        <td data-label="Largest"><Button variant="link" onClick={() => onSelectTicker(a.top_ticker)}>{a.top_ticker}</Button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              )}
+              {filteredAccounts.length > shownAccounts.length && (
+                <div className="book-note">
+                  Showing {fmtInt(shownAccounts.length)} of {fmtInt(filteredAccounts.length)} accounts.{' '}
+                  {showAll ? 'Export the results for all of them.' : <Button variant="link" onClick={() => setShowAll(true)}>Show up to {fmtInt(MAX_ROWS)}</Button>}
+                </div>
+              )}
+            </Panel>
+
+            <Panel id="book_scenarios" title="Stress scenarios" level="supporting" autoHeight info="The scenarios of the Stress Test screen, applied to this book.">
+              <Table className="table stacked">
                 <thead>
                   <tr>
-                    <th>Scenario</th>
-                    <th className="right">Shock</th>
-                    <th className="right">Floor Lock</th>
-                    <th className="right">Accounts Called</th>
-                    <th className="right">Force-Sell</th>
-                    <th className="right">Stressed Avg LTV</th>
-                    <th className="right">Locked Collateral</th>
-                    <th className="right">Est. Shortfall</th>
+                    <th>Scenario</th><th className="num">Shock</th><th className="num">Floor lock</th><th className="num">Calls</th><th className="num">Force-sells</th>
+                    <th className="num">Stressed LTV</th><th className="num">Locked (bn VND)</th><th className="num">Shortfall (bn VND)</th>
                   </tr>
                 </thead>
                 <tbody>
                   {result.scenarios.map((sc) => (
                     <tr key={sc.id}>
-                      <td>
-                        <div style={{ fontWeight: 600 }}>{sc.name}</div>
-                        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{sc.target_sector}</div>
-                      </td>
-                      <td className="right mono num-neg">{fmtNum(sc.shock_pct, 1)}%</td>
-                      <td className="right mono">{sc.floor_lock_days}d</td>
-                      <td className={`right mono ${sc.accounts_called > 0 ? 'num-neg' : ''}`}>
-                        {fmtInt(sc.accounts_called)}
-                      </td>
-                      <td className={`right mono ${sc.accounts_force_sell > 0 ? 'num-neg' : ''}`}>
-                        {fmtInt(sc.accounts_force_sell)}
-                      </td>
-                      <td className="right mono">
-                        {sc.stressed_avg_ltv_pct != null ? `${fmtNum(sc.stressed_avg_ltv_pct, 2)}%` : '—'}
-                      </td>
-                      <td className="right mono">{fmtNum(sc.locked_collateral_bn_vnd, 2)}B</td>
-                      <td className={`right mono ${sc.shortfall_bn_vnd > 0 ? 'num-neg' : 'num-pos'}`}>
-                        {fmtNum(sc.shortfall_bn_vnd, 2)}B
-                      </td>
+                      <td title={sc.name}><span>{scenarioLabel(sc)}<span className="book-sub">{scopeLabel(sc.target_sector)}</span></span></td>
+                      <td className="num" data-label="Shock">{minus(fmtNum(sc.shock_pct, 1))}%</td>
+                      <td className="num" data-label="Floor lock">{sessions(sc.floor_lock_days)}</td>
+                      <td className="num" data-label="Calls">{fmtInt(sc.accounts_called)}</td>
+                      <td className="num" data-label="Force-sells">{fmtInt(sc.accounts_force_sell)}</td>
+                      <td className="num" data-label="Stressed LTV">{sc.stressed_avg_ltv_pct != null ? `${fmtNum(sc.stressed_avg_ltv_pct, 2)}%` : '—'}</td>
+                      <td className="num" data-label="Locked (bn VND)">{fmtNum(sc.locked_collateral_bn_vnd, 2)}</td>
+                      <td className="num" data-label="Shortfall (bn VND)">{fmtNum(sc.shortfall_bn_vnd, 2)}</td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
-            </div>
-          </div>
+              </Table>
+            </Panel>
 
-          {/* Concentration & Tier Breakdown */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 8 }}>
-            <div className="panel">
-              <div className="panel-header">
-                <span className="panel-title">Collateral Concentration by Ticker</span>
-                <span className="panel-meta">
-                  Top 1: {fmtNum(result.concentration.top_1_ticker_pct, 1)}% · Top 5: {fmtNum(result.concentration.top_5_tickers_pct, 1)}% · HHI {fmtInt(result.concentration.hhi_ticker)}
-                </span>
-              </div>
-              <div className="panel-body">
-                <table className="k-table">
-                  <thead>
-                    <tr>
-                      <th>Ticker</th>
-                      <th className="center">Tier</th>
-                      <th className="right">Margin %</th>
-                      <th className="right">Accts</th>
-                      <th className="right">Market Val</th>
-                      <th className="right">Haircut Val</th>
-                      <th className="right">Share</th>
-                      <th className="right">DTL</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {result.concentration.by_ticker.slice(0, 15).map((r) => (
-                      <tr key={r.ticker} className="clickable" onClick={() => onSelectTicker(r.ticker)}>
-                        <td className="mono" style={{ fontWeight: 700 }}>{r.ticker}</td>
-                        <td className="center"><TierBadge tier={r.risk_tier as RiskTier} /></td>
-                        <td className="right mono">{r.suggested_margin_ratio}%</td>
-                        <td className="right mono">{fmtInt(r.accounts_holding)}</td>
-                        <td className="right mono">{fmtMnVnd(r.market_value_vnd)}</td>
-                        <td className="right mono">{fmtMnVnd(r.haircut_value_vnd)}</td>
-                        <td className="right mono">{fmtNum(r.share_of_collateral_pct, 1)}%</td>
-                        <td className="right mono">{r.days_to_liquidate != null ? `${fmtNum(r.days_to_liquidate, 2)}d` : '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div className="panel">
-              <div className="panel-header">
-                <span className="panel-title">Sector &amp; Tier Concentration</span>
-                <span className="panel-meta">
-                  Top-1 Acc Loan: {fmtNum(result.concentration.top_1_account_loan_pct, 1)}% · Top-5: {fmtNum(result.concentration.top_5_accounts_loan_pct, 1)}%
-                </span>
-              </div>
-              <div className="panel-body">
-                <table className="k-table">
-                  <thead>
-                    <tr>
-                      <th>Sector</th>
-                      <th className="right">Market Val</th>
-                      <th className="right">Attr. Loan</th>
-                      <th className="right">Share</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {result.concentration.by_sector.map((s) => (
-                      <tr key={s.sector}>
-                        <td style={{ fontWeight: 600 }}>{s.sector}</td>
-                        <td className="right mono">{fmtMnVnd(s.market_value_vnd)}</td>
-                        <td className="right mono">{fmtMnVnd(s.attributed_loan_vnd)}</td>
-                        <td className="right mono">{fmtNum(s.share_of_collateral_pct, 1)}%</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <div style={{ borderTop: '1px solid var(--panel-border-subtle)', marginTop: 8, paddingTop: 6 }}>
-                  <table className="k-table">
-                    <thead>
-                      <tr>
-                        <th>Risk Tier</th>
-                        <th className="right">Positions</th>
-                        <th className="right">Market Val</th>
-                        <th className="right">Haircut Val</th>
-                        <th className="right">Share</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {result.concentration.by_tier.map((t) => (
-                        <tr key={t.tier}>
-                          <td><TierBadge tier={t.tier as RiskTier} /></td>
-                          <td className="right mono">{fmtInt(t.positions)}</td>
-                          <td className="right mono">{fmtMnVnd(t.market_value_vnd)}</td>
-                          <td className="right mono">{fmtMnVnd(t.haircut_value_vnd)}</td>
-                          <td className="right mono">{fmtNum(t.share_of_collateral_pct, 1)}%</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Per-Account Table */}
-          <div className="panel">
-            <div className="panel-header">
-              <span className="panel-title">Per-Account Margin Status ({fmtInt(filteredAccounts.length)})</span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <input
-                  type="text"
-                  className="k-input"
-                  style={{ height: 21, fontSize: 12, width: 150 }}
-                  placeholder="Filter account or ticker…"
-                  value={searchAcc}
-                  onChange={(e) => setSearchAcc(e.target.value)}
-                />
-                <select
-                  className="k-select"
-                  style={{ height: 21, fontSize: 12 }}
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'FORCE_SELL' | 'MARGIN_CALL' | 'OK')}
-                >
-                  <option value="ALL">All Statuses</option>
-                  <option value="FORCE_SELL">Force-Sell</option>
-                  <option value="MARGIN_CALL">Margin Call</option>
-                  <option value="OK">OK</option>
-                </select>
-              </div>
-            </div>
-            <div className="panel-body">
-              <table className="k-table">
+            <Panel
+              id="book_tickers"
+              title="Collateral by stock"
+              level="supporting"
+              autoHeight
+              meta={`Top 1 ${fmtNum(c.top_1_ticker_pct, 1)}%, top 5 ${fmtNum(c.top_5_tickers_pct, 1)}%, HHI ${fmtInt(c.hhi_ticker)}`}
+              info="HHI measures concentration, up to 10,000 for a single stock. Days to sell is the time to liquidate the holding at the pace used in the risk score."
+            >
+              <Table className="table stacked">
                 <thead>
                   <tr>
-                    <th>Account ID</th>
-                    <th className="right">Pos</th>
-                    <th>Top Ticker</th>
-                    <th className="right">Collateral</th>
-                    <th className="right">Cash</th>
-                    <th className="right">Haircut Val</th>
-                    <th className="right">Loan</th>
-                    <th className="right">LTV %</th>
-                    <th className="right">Excess Margin</th>
-                    <th className="center">Status</th>
+                    <th>Ticker</th><th className="mid">Risk level</th><th className="num">Margin ratio</th><th className="num">Accounts</th><th className="num">Market value (mn VND)</th>
+                    <th className="num">After ratio (mn VND)</th><th className="num">Share</th><th className="num">Days to sell</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredAccounts.slice(0, 500).map((a) => (
-                    <tr key={a.account_id}>
-                      <td className="mono" style={{ fontWeight: 600 }}>{a.account_id}</td>
-                      <td className="right mono">{a.positions_count}</td>
-                      <td
-                        className="mono clickable"
-                        style={{ fontWeight: 600 }}
-                        onClick={() => onSelectTicker(a.top_ticker)}
-                      >
-                        {a.top_ticker}
-                      </td>
-                      <td className="right mono">{fmtMnVnd(a.collateral_vnd)}</td>
-                      <td className="right mono">{fmtMnVnd(a.cash_vnd)}</td>
-                      <td className="right mono">{fmtMnVnd(a.haircut_collateral_vnd)}</td>
-                      <td className="right mono">{fmtMnVnd(a.loan_vnd)}</td>
-                      <td className={`right mono ${a.status !== 'OK' ? 'num-neg' : ''}`}>
-                        {fmtNum(a.ltv_pct, 2)}%
-                      </td>
-                      <td className={`right mono ${a.excess_margin_vnd < 0 ? 'num-neg' : 'num-pos'}`}>
-                        {fmtMnVnd(a.excess_margin_vnd)}
-                      </td>
-                      <td className="center">
-                        <span
-                          className={`tag-pill ${a.status === 'OK' ? 'pass' : 'fail'}`}
-                          style={
-                            a.status === 'MARGIN_CALL'
-                              ? { background: 'rgba(245,158,11,0.16)', color: 'var(--warn)', borderColor: 'var(--warn)' }
-                              : undefined
-                          }
-                        >
-                          {a.status === 'FORCE_SELL' && <ShieldAlert size={10} />}
-                          {a.status}
-                        </span>
-                      </td>
+                  {c.by_ticker.slice(0, 15).map((r) => (
+                    <tr key={r.ticker} {...rowAction(() => onSelectTicker(r.ticker), `Open ${r.ticker}`)}>
+                      <td><span className="ticker">{r.ticker}</span> {official.has(r.ticker) && <OfficialLabel />}</td>
+                      <td className="mid" data-label="Risk level"><TierBadge tier={r.risk_tier} /></td>
+                      <td className="num" data-label="Margin ratio">{r.suggested_margin_ratio}%</td>
+                      <td className="num" data-label="Accounts">{fmtInt(r.accounts_holding)}</td>
+                      <td className="num" data-label="Market value (mn VND)">{mn(r.market_value_vnd)}</td>
+                      <td className="num" data-label="After ratio (mn VND)">{mn(r.haircut_value_vnd)}</td>
+                      <td className="num" data-label="Share">{fmtNum(r.share_of_collateral_pct, 1)}%</td>
+                      <td className="num" data-label="Days to sell">{r.days_to_liquidate != null ? fmtNum(r.days_to_liquidate, 2) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
-              {filteredAccounts.length > 500 && (
-                <div className="honest-note" style={{ borderBottom: 'none' }}>
-                  Showing first 500 of {fmtInt(filteredAccounts.length)} accounts in table. Use Export Results CSV for all accounts.
-                </div>
-              )}
+              </Table>
+              {c.by_ticker.length > 15 && <div className="book-note">The 15 largest of {fmtInt(c.by_ticker.length)} stocks.</div>}
+            </Panel>
+
+            <div className="book-pair">
+              <Panel
+                id="book_sectors"
+                title="By sector"
+                level="supporting"
+                autoHeight
+                info={`The largest account holds ${fmtNum(c.top_1_account_loan_pct, 1)}% of all loans, the five largest ${fmtNum(c.top_5_accounts_loan_pct, 1)}%.`}
+              >
+                <Table className="table stacked">
+                  <thead><tr><th>Sector</th><th className="num">Market value (mn VND)</th><th className="num">Loan (mn VND)</th><th className="num">Share</th></tr></thead>
+                  <tbody>
+                    {c.by_sector.map((r) => (
+                      <tr key={r.sector}>
+                        <td><b>{r.sector}</b></td>
+                        <td className="num" data-label="Market value (mn VND)">{mn(r.market_value_vnd)}</td>
+                        <td className="num" data-label="Loan (mn VND)">{mn(r.attributed_loan_vnd)}</td>
+                        <td className="num" data-label="Share">{fmtNum(r.share_of_collateral_pct, 1)}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              </Panel>
+              <Panel id="book_tiers" title="By risk level" level="supporting" autoHeight>
+                <Table className="table stacked">
+                  <thead><tr><th>Level</th><th className="num">Positions</th><th className="num">Market value (mn VND)</th><th className="num">After ratio (mn VND)</th><th className="num">Share</th></tr></thead>
+                  <tbody>
+                    {c.by_tier.map((t) => (
+                      <tr key={t.tier}>
+                        <td><TierBadge tier={t.tier} /></td>
+                        <td className="num" data-label="Positions">{fmtInt(t.positions)}</td>
+                        <td className="num" data-label="Market value (mn VND)">{mn(t.market_value_vnd)}</td>
+                        <td className="num" data-label="After ratio (mn VND)">{mn(t.haircut_value_vnd)}</td>
+                        <td className="num" data-label="Share">{fmtNum(t.share_of_collateral_pct, 1)}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              </Panel>
             </div>
-          </div>
-        </>
-      )}
+          </>
+        )}
+      </div>
     </div>
   );
 };
