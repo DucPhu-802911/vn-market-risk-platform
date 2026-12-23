@@ -57,7 +57,7 @@ risk_alerts / pipeline_runs"]
         API["FastAPI (api/main.py)
 /api/stress-test (5,000 accts)
 /api/ai/chat · /agent · /committee"]
-        WEB["Koyfin-Style React Workspace
+        WEB["React Workspace
 (web/src/)"]
         BRF["Morning Brief (brief/)
 Jinja2 HTML + Numeric Guard"]

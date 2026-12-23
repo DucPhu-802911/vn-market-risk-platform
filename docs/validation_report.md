@@ -111,100 +111,100 @@ Walk-forward evaluation forecasting which currently-marginable HOSE + HNX common
 
 - **Label & Eligibility**: Eligible common stock at decision announce date `t` (not on official list `announce_date <= t`, listed `>= 180` days, non-ETF, not delisted before next full list); `y = 1` if present on the next strictly adjacent quarterly full list.
 - **Strict Walk-Forward, Label Maturity & Nested Selection**: Chronological folds by `(as_of, exchange)` with minimum `4` matured training decision dates prior to the first test fold. In fold `t`, a training row is usable **only if** `row.as_of < t` **and** `row.next_list_announce_date <= t` (preventing both within-exchange and cross-exchange future-label leakage). Both model family (`logistic_regression` vs `hist_gradient_boosting`) and HistGradientBoosting hyper-parameters are selected strictly inside each fold's matured training window via a nested chronological split obeying the same maturity rule, then scored out of sample on fold `t` (reported below as the headline **Selected Procedure** row). The production artifact family is selected by the exact same rule on the latest matured training window, never on outer test-fold metrics.
-- **Test-Fold Coverage**: **38** test folds evaluated (**31** included in macro averages, **7** flagged & excluded for `< 3` positives; **4** initial warmup folds skipped before 4 matured training dates). Pooled test set: **10,645** stock-quarters, **328** newly-added positives (base rate **3.08%**; included-fold base rate **3.54%**). Per-fold nested family picks: **HGB: 23, LR: 15** (included folds: **HGB: 20, LR: 11**).
+- **Test-Fold Coverage**: **38** test folds evaluated (**31** included in macro averages, **7** flagged & excluded for `< 3` positives; **4** initial warmup folds skipped before 4 matured training dates). Pooled test set: **10,645** stock-quarters, **328** newly-added positives (base rate **3.08%**; included-fold base rate **3.54%**). Per-fold nested family picks: **HGB: 26, LR: 12** (included folds: **HGB: 23, LR: 8**).
 - **Desk Review Budget**: Top **20** ranked stocks per exchange per quarter (`review_budget_top_k=20`).
-- **Production Artifact**: `models/marginability.joblib` (`model_type=hist_gradient_boosting`, selected on latest matured training window, `calibration=native_log_loss`, `score_semantics=calibrated_probability`, `model_version=0.1.0`, `84.9 KB` <= 5.0 MB limit, trained on **11,510** rows / **367** positives, `config_hash=0df77338da71`).
+- **Production Artifact**: `models/marginability.joblib` (`model_type=logistic_regression`, selected on latest matured training window, `calibration=prior_odds`, `score_semantics=calibrated_probability`, `model_version=0.1.0`, `5.0 KB` <= 5.0 MB limit, trained on **11,510** rows / **367** positives, `config_hash=0df77338da71`).
 
 ### Overall Walk-Forward Comparison (Test Folds Only)
 
 | Model / Baseline | Macro PR-AUC | Pooled PR-AUC | Macro ROC-AUC | Pooled ROC-AUC | Macro P@20 | Lift@20 | Macro R@20 | Pooled Brier |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Selected Procedure (Nested LR/HGB)** | 0.3134 | 0.1588 | 0.7981 | 0.7807 | 21.29% | 6.02x | 43.19% | 0.0291 |
+| **Selected Procedure (Nested LR/HGB)** | 0.3000 | 0.1787 | 0.7986 | 0.7666 | 21.29% | 6.02x | 42.51% | 0.0278 |
 | Baseline (a): Current Tier Rule (D/E) | 0.0428 | 0.0364 | 0.5672 | 0.5758 | 4.35% | 1.23x | 8.62% | 0.6076 |
 | Baseline (b): Published-Rule Proxy | 0.0665 | 0.0347 | 0.5392 | 0.5165 | 5.30% | 1.50x | 14.36% | 0.0389 |
-| Baseline (c): Logistic Regression (Fixed) | 0.3136 | 0.1733 | 0.8074 | 0.7757 | 21.77% | 6.15x | 43.58% | 0.0293 |
-| Model: HistGradientBoosting (Fixed) | 0.2840 | 0.1708 | 0.8062 | 0.8011 | 21.45% | 6.06x | 41.93% | 0.0279 |
+| Baseline (c): Logistic Regression (Fixed) | 0.3113 | 0.1665 | 0.8073 | 0.7713 | 21.45% | 6.06x | 42.75% | 0.0296 |
+| Model: HistGradientBoosting (Fixed) | 0.2993 | 0.1708 | 0.8046 | 0.7797 | 21.69% | 6.13x | 42.60% | 0.0278 |
 
 ### Model Selection
 
-Selection is governed by `config/marginability_model.yml` (`models.selection`): candidate ML models (`logistic_regression`, `hist_gradient_boosting`) are ranked strictly inside each fold's matured training window via the nested chronological split on **Macro PR-AUC** (`primary_metric=macro_pr_auc`), with a **0.0100** tie band broken by lowest **Pooled Brier** (`tie_breaker_metric=pooled_brier_score`). Across the **38** evaluated outer walk-forward folds (**31** included), nested training-window selection picked **HGB: 23, LR: 15** (included folds: **HGB: 20, LR: 11**), yielding headline **Selected Procedure** outer test metrics of Macro PR-AUC **0.3134**, Macro P@20 **21.29%**, Macro R@20 **43.19%**, and Pooled Brier **0.0291**. Applying the exact same rule to the latest matured training window (`2020-01-07..2026-07-09`, nested inner cutoff `2026-07-09`, **241** inner validation rows / **15** positives), Logistic Regression achieves inner Macro PR-AUC **0.5139** (inner Pooled Brier **0.0446**) versus HistGradientBoosting inner Macro PR-AUC **0.5611** (inner Pooled Brier **0.0462**). Because the inner Macro PR-AUC advantage (**0.0472**) exceeds the **0.0100** tie band, **HistGradientBoosting** (`hist_gradient_boosting`) wins on the primary criterion and is shipped as `models/marginability.joblib`. It uses native log-loss probabilities (`calibration_method=native_log_loss`); log-loss training alone does not guarantee empirical calibration. Outer walk-forward test folds are never used to select the production model family or HGB hyper-parameters.
+Selection is governed by `config/marginability_model.yml` (`models.selection`): candidate ML models (`logistic_regression`, `hist_gradient_boosting`) are ranked strictly inside each fold's matured training window via the nested chronological split on **Macro PR-AUC** (`primary_metric=macro_pr_auc`), with a **0.0100** tie band broken by lowest **Pooled Brier** (`tie_breaker_metric=pooled_brier_score`). Across the **38** evaluated outer walk-forward folds (**31** included), nested training-window selection picked **HGB: 26, LR: 12** (included folds: **HGB: 23, LR: 8**), yielding headline **Selected Procedure** outer test metrics of Macro PR-AUC **0.3000**, Macro P@20 **21.29%**, Macro R@20 **42.51%**, and Pooled Brier **0.0278**. Applying the exact same rule to the latest matured training window (`2020-01-07..2026-07-09`, nested inner cutoff `2026-07-09`, **241** inner validation rows / **15** positives), Logistic Regression achieves inner Macro PR-AUC **0.5240** (inner Pooled Brier **0.0449**) versus HistGradientBoosting inner Macro PR-AUC **0.5334** (inner Pooled Brier **0.0465**). Because the inner Macro PR-AUC gap (**0.0094**) lies within the **0.0100** tie band, the tie-breaker selects the better-calibrated model by lowest inner Pooled Brier score: **Logistic Regression** (`logistic_regression`). Prior-odds calibration subtracts `log((1 - pi) / pi)` using only each training fold's prevalence (`calibration_method=prior_odds`); the final fit uses its matured training rows. This preserves within-fold ranking but assumes a prior shift and does not guarantee empirical calibration. Outer walk-forward test folds are never used to select the production model family or HGB hyper-parameters.
 
 ### Per-Exchange Walk-Forward Results (HOSE vs HNX)
 
-#### HNX — **19** test folds (**12** included, **7** excluded `< 3` pos; picked: **HGB: 12, LR: 7**) | **4,519** rows | **164** positives (base rate **3.63%**)
+#### HNX — **19** test folds (**12** included, **7** excluded `< 3` pos; picked: **HGB: 13, LR: 6**) | **4,519** rows | **164** positives (base rate **3.63%**)
 
 | Model / Baseline | Macro PR-AUC | Pooled PR-AUC | Macro ROC-AUC | Macro P@20 | Lift@20 | Macro R@20 | Pooled Brier |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **Selected Procedure (Nested LR/HGB)** | 0.3318 | 0.1453 | 0.7572 | 26.25% | 4.89x | 36.31% | 0.0343 |
+| **Selected Procedure (Nested LR/HGB)** | 0.3100 | 0.1662 | 0.7622 | 25.42% | 4.74x | 36.10% | 0.0330 |
 | Baseline (a): Current Tier Rule (D/E) | 0.0549 | 0.0377 | 0.5155 | 5.47% | 1.02x | 8.65% | 0.8066 |
 | Baseline (b): Published-Rule Proxy | 0.0740 | 0.0390 | 0.5195 | 6.30% | 1.18x | 11.85% | 0.0405 |
-| Baseline (c): Logistic Regression (Fixed) | 0.3477 | 0.1815 | 0.7830 | 28.75% | 5.36x | 39.55% | 0.0336 |
-| Model: HistGradientBoosting (Fixed) | 0.3153 | 0.1731 | 0.7796 | 27.08% | 5.05x | 37.17% | 0.0329 |
+| Baseline (c): Logistic Regression (Fixed) | 0.3431 | 0.1746 | 0.7886 | 28.33% | 5.28x | 40.17% | 0.0340 |
+| Model: HistGradientBoosting (Fixed) | 0.3170 | 0.1707 | 0.7717 | 26.25% | 4.89x | 36.72% | 0.0330 |
 
-#### HOSE — **19** test folds (**19** included, **0** excluded `< 3` pos; picked: **HGB: 11, LR: 8**) | **6,126** rows | **164** positives (base rate **2.68%**)
+#### HOSE — **19** test folds (**19** included, **0** excluded `< 3` pos; picked: **HGB: 13, LR: 6**) | **6,126** rows | **164** positives (base rate **2.68%**)
 
 | Model / Baseline | Macro PR-AUC | Pooled PR-AUC | Macro ROC-AUC | Macro P@20 | Lift@20 | Macro R@20 | Pooled Brier |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **Selected Procedure (Nested LR/HGB)** | 0.3018 | 0.1748 | 0.8238 | 18.16% | 6.78x | 47.53% | 0.0252 |
+| **Selected Procedure (Nested LR/HGB)** | 0.2937 | 0.1937 | 0.8216 | 18.68% | 6.98x | 46.57% | 0.0240 |
 | Baseline (a): Current Tier Rule (D/E) | 0.0351 | 0.0344 | 0.5998 | 3.64% | 1.36x | 8.60% | 0.4608 |
 | Baseline (b): Published-Rule Proxy | 0.0619 | 0.0321 | 0.5516 | 4.67% | 1.75x | 15.94% | 0.0377 |
-| Baseline (c): Logistic Regression (Fixed) | 0.2921 | 0.1710 | 0.8228 | 17.37% | 6.49x | 46.13% | 0.0260 |
-| Model: HistGradientBoosting (Fixed) | 0.2643 | 0.1744 | 0.8230 | 17.89% | 6.68x | 44.94% | 0.0242 |
+| Baseline (c): Logistic Regression (Fixed) | 0.2912 | 0.1641 | 0.8190 | 17.11% | 6.39x | 44.37% | 0.0263 |
+| Model: HistGradientBoosting (Fixed) | 0.2881 | 0.1754 | 0.8254 | 18.82% | 7.03x | 46.31% | 0.0241 |
 
 ### Calibration Reliability (Pooled Test Predictions: Selected Procedure (Nested LR/HGB))
 
 | Bin | Prob Range | Count | Positives | Mean Pred Prob | Observed Rate |
 |---:|---|---:|---:|---:|---:|
-| 1 | [0.0000, 0.0038] | 2129 | 20 | 0.16% | 0.94% |
-| 2 | [0.0038, 0.0070] | 2129 | 17 | 0.54% | 0.80% |
-| 3 | [0.0070, 0.0113] | 2129 | 29 | 0.88% | 1.36% |
-| 4 | [0.0113, 0.0232] | 2129 | 57 | 1.60% | 2.68% |
-| 5 | [0.0232, 1.0000] | 2129 | 205 | 10.81% | 9.63% |
+| 1 | [0.0000, 0.0036] | 2129 | 27 | 0.17% | 1.27% |
+| 2 | [0.0037, 0.0068] | 2129 | 22 | 0.53% | 1.03% |
+| 3 | [0.0068, 0.0111] | 2129 | 27 | 0.87% | 1.27% |
+| 4 | [0.0111, 0.0214] | 2129 | 45 | 1.53% | 2.11% |
+| 5 | [0.0214, 0.9760] | 2129 | 207 | 9.41% | 9.72% |
 
 ### Per-Quarter Walk-Forward Breakdown
 
 | Exch | Quarter | As-Of | N | Pos | Base Rate | Avg Flag | Picked | Tier PR | Pub PR | LR PR | HGB PR | Sel PR | Sel P@20 | Sel R@20 |
 |---|---|---|---:|---:|---:|---|---|---:|---:|---:|---:|---:|---:|---:|
-| HNX | 2021Q1 | 2021-01-08 | 204 | 3 | 1.47% | INC | LR | 0.018 | 0.015 | 0.348 | 0.142 | 0.348 | 5.0% | 33.3% |
-| HNX | 2021Q2 | 2021-04-08 | 229 | 1 | 0.44% | EXCL (<3 pos) | LR | 0.005 | 0.004 | 0.008 | 0.013 | 0.008 | 0.0% | 0.0% |
-| HNX | 2021Q3 | 2021-07-08 | 241 | 16 | 6.64% | INC | HGB | 0.062 | 0.066 | 0.436 | 0.426 | 0.426 | 35.0% | 43.8% |
-| HNX | 2021Q4 | 2021-10-08 | 232 | 2 | 0.86% | EXCL (<3 pos) | LR | 0.012 | 0.009 | 0.040 | 0.157 | 0.040 | 5.0% | 50.0% |
-| HOSE | 2022Q1 | 2022-01-05 | 314 | 3 | 0.96% | INC | LR | 0.010 | 0.010 | 0.470 | 0.251 | 0.470 | 10.0% | 66.7% |
-| HNX | 2022Q1 | 2022-01-08 | 235 | 3 | 1.28% | INC | HGB | 0.012 | 0.120 | 0.093 | 0.091 | 0.091 | 5.0% | 33.3% |
-| HOSE | 2022Q2 | 2022-04-05 | 321 | 4 | 1.25% | INC | LR | 0.012 | 0.134 | 0.400 | 0.193 | 0.400 | 15.0% | 75.0% |
-| HNX | 2022Q2 | 2022-04-14 | 257 | 3 | 1.17% | INC | HGB | 0.011 | 0.012 | 0.041 | 0.025 | 0.025 | 0.0% | 0.0% |
-| HOSE | 2022Q3 | 2022-07-04 | 328 | 13 | 3.96% | INC | LR | 0.046 | 0.040 | 0.259 | 0.206 | 0.259 | 15.0% | 23.1% |
-| HNX | 2022Q3 | 2022-07-07 | 260 | 27 | 10.38% | INC | LR | 0.101 | 0.104 | 0.344 | 0.357 | 0.344 | 35.0% | 25.9% |
-| HOSE | 2022Q4 | 2022-10-04 | 326 | 3 | 0.92% | INC | HGB | 0.018 | 0.009 | 0.091 | 0.403 | 0.403 | 10.0% | 66.7% |
-| HOSE | 2023Q1 | 2023-01-03 | 327 | 16 | 4.89% | INC | HGB | 0.059 | 0.049 | 0.362 | 0.358 | 0.358 | 45.0% | 56.2% |
-| HOSE | 2023Q2 | 2023-04-05 | 320 | 10 | 3.12% | INC | HGB | 0.028 | 0.061 | 0.141 | 0.192 | 0.192 | 25.0% | 50.0% |
-| HNX | 2023Q2 | 2023-04-06 | 250 | 4 | 1.60% | INC | HGB | 0.014 | 0.016 | 0.049 | 0.114 | 0.114 | 5.0% | 25.0% |
-| HOSE | 2023Q3 | 2023-07-05 | 317 | 20 | 6.31% | INC | HGB | 0.074 | 0.063 | 0.394 | 0.370 | 0.370 | 35.0% | 35.0% |
-| HNX | 2023Q3 | 2023-07-06 | 248 | 33 | 13.31% | INC | HGB | 0.133 | 0.159 | 0.613 | 0.505 | 0.505 | 55.0% | 33.3% |
-| HOSE | 2023Q4 | 2023-10-04 | 306 | 3 | 0.98% | INC | LR | 0.022 | 0.010 | 0.099 | 0.067 | 0.099 | 5.0% | 33.3% |
+| HNX | 2021Q1 | 2021-01-08 | 204 | 3 | 1.47% | INC | HGB | 0.018 | 0.015 | 0.349 | 0.183 | 0.183 | 5.0% | 33.3% |
+| HNX | 2021Q2 | 2021-04-08 | 229 | 1 | 0.44% | EXCL (<3 pos) | HGB | 0.005 | 0.004 | 0.008 | 0.006 | 0.006 | 0.0% | 0.0% |
+| HNX | 2021Q3 | 2021-07-08 | 241 | 16 | 6.64% | INC | HGB | 0.062 | 0.066 | 0.422 | 0.358 | 0.358 | 30.0% | 37.5% |
+| HNX | 2021Q4 | 2021-10-08 | 232 | 2 | 0.86% | EXCL (<3 pos) | HGB | 0.012 | 0.009 | 0.044 | 0.312 | 0.312 | 10.0% | 100.0% |
+| HOSE | 2022Q1 | 2022-01-05 | 314 | 3 | 0.96% | INC | HGB | 0.010 | 0.010 | 0.490 | 0.225 | 0.225 | 10.0% | 66.7% |
+| HNX | 2022Q1 | 2022-01-08 | 235 | 3 | 1.28% | INC | HGB | 0.012 | 0.120 | 0.057 | 0.064 | 0.064 | 5.0% | 33.3% |
+| HOSE | 2022Q2 | 2022-04-05 | 321 | 4 | 1.25% | INC | LR | 0.012 | 0.134 | 0.428 | 0.253 | 0.428 | 15.0% | 75.0% |
+| HNX | 2022Q2 | 2022-04-14 | 257 | 3 | 1.17% | INC | HGB | 0.011 | 0.012 | 0.043 | 0.026 | 0.026 | 0.0% | 0.0% |
+| HOSE | 2022Q3 | 2022-07-04 | 328 | 13 | 3.96% | INC | LR | 0.046 | 0.040 | 0.250 | 0.199 | 0.250 | 15.0% | 23.1% |
+| HNX | 2022Q3 | 2022-07-07 | 260 | 27 | 10.38% | INC | LR | 0.101 | 0.104 | 0.303 | 0.382 | 0.303 | 35.0% | 25.9% |
+| HOSE | 2022Q4 | 2022-10-04 | 326 | 3 | 0.92% | INC | HGB | 0.018 | 0.009 | 0.069 | 0.400 | 0.400 | 10.0% | 66.7% |
+| HOSE | 2023Q1 | 2023-01-03 | 327 | 16 | 4.89% | INC | HGB | 0.059 | 0.049 | 0.356 | 0.494 | 0.494 | 45.0% | 56.2% |
+| HOSE | 2023Q2 | 2023-04-05 | 320 | 10 | 3.12% | INC | HGB | 0.028 | 0.061 | 0.141 | 0.190 | 0.190 | 25.0% | 50.0% |
+| HNX | 2023Q2 | 2023-04-06 | 250 | 4 | 1.60% | INC | HGB | 0.014 | 0.016 | 0.051 | 0.115 | 0.115 | 5.0% | 25.0% |
+| HOSE | 2023Q3 | 2023-07-05 | 317 | 20 | 6.31% | INC | HGB | 0.074 | 0.063 | 0.436 | 0.362 | 0.362 | 45.0% | 45.0% |
+| HNX | 2023Q3 | 2023-07-06 | 248 | 33 | 13.31% | INC | HGB | 0.133 | 0.159 | 0.601 | 0.498 | 0.498 | 55.0% | 33.3% |
+| HOSE | 2023Q4 | 2023-10-04 | 306 | 3 | 0.98% | INC | LR | 0.022 | 0.010 | 0.099 | 0.347 | 0.099 | 5.0% | 33.3% |
 | HNX | 2023Q4 | 2023-10-10 | 227 | 0 | 0.00% | EXCL (<3 pos) | LR | n/a | n/a | n/a | n/a | n/a | 0.0% | n/a |
-| HOSE | 2024Q1 | 2024-01-03 | 306 | 12 | 3.92% | INC | HGB | 0.044 | 0.039 | 0.141 | 0.217 | 0.217 | 20.0% | 33.3% |
-| HOSE | 2024Q2 | 2024-04-03 | 316 | 4 | 1.27% | INC | HGB | 0.019 | 0.259 | 0.103 | 0.071 | 0.071 | 5.0% | 25.0% |
-| HOSE | 2024Q3 | 2024-07-03 | 319 | 20 | 6.27% | INC | HGB | 0.077 | 0.063 | 0.298 | 0.259 | 0.259 | 30.0% | 30.0% |
-| HNX | 2024Q3 | 2024-07-05 | 239 | 23 | 9.62% | INC | HGB | 0.109 | 0.096 | 0.658 | 0.627 | 0.627 | 70.0% | 60.9% |
-| HOSE | 2024Q4 | 2024-10-03 | 311 | 4 | 1.29% | INC | HGB | 0.019 | 0.131 | 0.359 | 0.443 | 0.443 | 10.0% | 50.0% |
-| HNX | 2024Q4 | 2024-10-09 | 221 | 1 | 0.45% | EXCL (<3 pos) | HGB | 0.005 | 0.005 | 0.010 | 0.023 | 0.023 | 0.0% | 0.0% |
+| HOSE | 2024Q1 | 2024-01-03 | 306 | 12 | 3.92% | INC | HGB | 0.044 | 0.039 | 0.160 | 0.224 | 0.224 | 20.0% | 33.3% |
+| HOSE | 2024Q2 | 2024-04-03 | 316 | 4 | 1.27% | INC | HGB | 0.019 | 0.259 | 0.088 | 0.093 | 0.093 | 5.0% | 25.0% |
+| HOSE | 2024Q3 | 2024-07-03 | 319 | 20 | 6.27% | INC | HGB | 0.077 | 0.063 | 0.297 | 0.248 | 0.248 | 35.0% | 35.0% |
+| HNX | 2024Q3 | 2024-07-05 | 239 | 23 | 9.62% | INC | HGB | 0.109 | 0.096 | 0.670 | 0.636 | 0.636 | 60.0% | 52.2% |
+| HOSE | 2024Q4 | 2024-10-03 | 311 | 4 | 1.29% | INC | HGB | 0.019 | 0.131 | 0.355 | 0.446 | 0.446 | 10.0% | 50.0% |
+| HNX | 2024Q4 | 2024-10-09 | 221 | 1 | 0.45% | EXCL (<3 pos) | LR | 0.005 | 0.005 | 0.007 | 0.024 | 0.007 | 0.0% | 0.0% |
 | HOSE | 2025Q1 | 2025-01-03 | 311 | 3 | 0.96% | INC | HGB | 0.009 | 0.054 | 0.618 | 0.448 | 0.448 | 15.0% | 100.0% |
-| HNX | 2025Q1 | 2025-01-08 | 221 | 6 | 2.71% | INC | HGB | 0.032 | 0.027 | 0.344 | 0.269 | 0.269 | 15.0% | 50.0% |
-| HOSE | 2025Q2 | 2025-04-03 | 326 | 3 | 0.92% | INC | LR | 0.012 | 0.009 | 0.035 | 0.019 | 0.035 | 5.0% | 33.3% |
-| HNX | 2025Q2 | 2025-04-09 | 239 | 2 | 0.84% | EXCL (<3 pos) | HGB | 0.007 | 0.008 | 0.032 | 0.070 | 0.070 | 5.0% | 50.0% |
-| HOSE | 2025Q3 | 2025-07-03 | 336 | 16 | 4.76% | INC | LR | 0.065 | 0.048 | 0.494 | 0.446 | 0.494 | 45.0% | 56.2% |
-| HNX | 2025Q3 | 2025-07-09 | 245 | 14 | 5.71% | INC | HGB | 0.066 | 0.057 | 0.597 | 0.636 | 0.636 | 45.0% | 64.3% |
-| HOSE | 2025Q4 | 2025-10-02 | 329 | 3 | 0.91% | INC | LR | 0.021 | 0.048 | 0.506 | 0.504 | 0.506 | 10.0% | 66.7% |
+| HNX | 2025Q1 | 2025-01-08 | 221 | 6 | 2.71% | INC | HGB | 0.032 | 0.027 | 0.347 | 0.294 | 0.294 | 15.0% | 50.0% |
+| HOSE | 2025Q2 | 2025-04-03 | 326 | 3 | 0.92% | INC | LR | 0.012 | 0.009 | 0.021 | 0.015 | 0.021 | 0.0% | 0.0% |
+| HNX | 2025Q2 | 2025-04-09 | 239 | 2 | 0.84% | EXCL (<3 pos) | LR | 0.007 | 0.008 | 0.029 | 0.086 | 0.029 | 0.0% | 0.0% |
+| HOSE | 2025Q3 | 2025-07-03 | 336 | 16 | 4.76% | INC | HGB | 0.065 | 0.048 | 0.477 | 0.455 | 0.455 | 45.0% | 56.2% |
+| HNX | 2025Q3 | 2025-07-09 | 245 | 14 | 5.71% | INC | HGB | 0.066 | 0.057 | 0.615 | 0.626 | 0.626 | 45.0% | 64.3% |
+| HOSE | 2025Q4 | 2025-10-02 | 329 | 3 | 0.91% | INC | LR | 0.021 | 0.048 | 0.473 | 0.337 | 0.473 | 10.0% | 66.7% |
 | HNX | 2025Q4 | 2025-10-10 | 240 | 1 | 0.42% | EXCL (<3 pos) | HGB | 0.005 | 0.004 | 0.006 | 0.008 | 0.008 | 0.0% | 0.0% |
-| HOSE | 2026Q1 | 2026-01-07 | 330 | 8 | 2.42% | INC | HGB | 0.040 | 0.039 | 0.136 | 0.120 | 0.120 | 5.0% | 12.5% |
-| HNX | 2026Q1 | 2026-01-09 | 241 | 2 | 0.83% | EXCL (<3 pos) | LR | 0.009 | 0.104 | 0.514 | 0.537 | 0.514 | 5.0% | 50.0% |
-| HOSE | 2026Q2 | 2026-04-03 | 337 | 4 | 1.19% | INC | LR | 0.016 | 0.059 | 0.301 | 0.165 | 0.301 | 10.0% | 50.0% |
-| HNX | 2026Q2 | 2026-04-09 | 249 | 8 | 3.21% | INC | HGB | 0.037 | 0.153 | 0.133 | 0.082 | 0.082 | 5.0% | 12.5% |
-| HOSE | 2026Q3 | 2026-07-03 | 346 | 15 | 4.34% | INC | HGB | 0.078 | 0.050 | 0.343 | 0.289 | 0.289 | 30.0% | 40.0% |
-| HNX | 2026Q3 | 2026-07-09 | 241 | 15 | 6.22% | INC | LR | 0.065 | 0.062 | 0.514 | 0.508 | 0.514 | 40.0% | 53.3% |
+| HOSE | 2026Q1 | 2026-01-07 | 330 | 8 | 2.42% | INC | HGB | 0.040 | 0.039 | 0.136 | 0.119 | 0.119 | 5.0% | 12.5% |
+| HNX | 2026Q1 | 2026-01-09 | 241 | 2 | 0.83% | EXCL (<3 pos) | LR | 0.009 | 0.104 | 0.515 | 0.538 | 0.515 | 5.0% | 50.0% |
+| HOSE | 2026Q2 | 2026-04-03 | 337 | 4 | 1.19% | INC | LR | 0.016 | 0.059 | 0.297 | 0.310 | 0.297 | 10.0% | 50.0% |
+| HNX | 2026Q2 | 2026-04-09 | 249 | 8 | 3.21% | INC | HGB | 0.037 | 0.153 | 0.134 | 0.093 | 0.093 | 10.0% | 25.0% |
+| HOSE | 2026Q3 | 2026-07-03 | 346 | 15 | 4.34% | INC | HGB | 0.078 | 0.050 | 0.342 | 0.310 | 0.310 | 30.0% | 40.0% |
+| HNX | 2026Q3 | 2026-07-09 | 241 | 15 | 6.22% | INC | LR | 0.065 | 0.062 | 0.524 | 0.529 | 0.524 | 40.0% | 53.3% |
 
-- **Per-fold nested family selection counts (all 38 folds)**: HGB: 23, LR: 15 (included 31 folds: HGB: 20, LR: 11).
+- **Per-fold nested family selection counts (all 38 folds)**: HGB: 26, LR: 12 (included 31 folds: HGB: 23, LR: 8).
 - **Folds excluded from macro averages (`< 3` positives, count=7)**: HNX 2021Q2 (2021-04-08, 1 pos / 229 rows), HNX 2021Q4 (2021-10-08, 2 pos / 232 rows), HNX 2023Q4 (2023-10-10, 0 pos / 227 rows), HNX 2024Q4 (2024-10-09, 1 pos / 221 rows), HNX 2025Q2 (2025-04-09, 2 pos / 239 rows), HNX 2025Q4 (2025-10-10, 1 pos / 240 rows), HNX 2026Q1 (2026-01-09, 2 pos / 241 rows).
 - **Warmup folds skipped (`< 4` matured training dates, count=4)**: HNX 2020Q1 (2020-01-07, 3 pos), HNX 2020Q2 (2020-04-01, 6 pos), HNX 2020Q3 (2020-07-06, 30 pos), HNX 2020Q4 (2020-10-07, 0 pos).
 
@@ -214,11 +214,11 @@ Evaluated on currently-ineligible stocks (`eligible == False`) because kept posi
 
 | Model / Baseline | Macro PR-AUC | Pooled PR-AUC | Macro ROC-AUC | Macro P@20 | Macro R@20 | Pooled Brier |
 |---|---:|---:|---:|---:|---:|---:|
-| **Selected Procedure (Nested LR/HGB)** | 0.4446 | 0.2578 | 0.7285 | 31.38% | 71.08% | 0.1388 |
-| Baseline (a): Current Tier Rule (D/E) | 0.2065 | 0.1605 | 0.4956 | 19.43% | 43.12% | 0.3129 |
+| **Selected Procedure (Nested LR/HGB)** | 0.4411 | 0.2624 | 0.7229 | 30.86% | 70.05% | 0.1370 |
+| Baseline (a): Current Tier Rule (D/E) | 0.2065 | 0.1605 | 0.4956 | 19.43% | 43.12% | 0.3124 |
 | Baseline (b): Published-Rule Proxy | 0.2340 | 0.1806 | 0.5651 | 22.78% | 51.07% | 0.5184 |
-| Baseline (c): Logistic Regression (Fixed) | 0.4443 | 0.2276 | 0.7202 | 30.34% | 68.67% | 0.1487 |
-| Model: HistGradientBoosting (Fixed) | 0.4690 | 0.2880 | 0.7393 | 32.07% | 72.67% | 0.1341 |
+| Baseline (c): Logistic Regression (Fixed) | 0.4488 | 0.2226 | 0.7187 | 30.69% | 69.02% | 0.1496 |
+| Model: HistGradientBoosting (Fixed) | 0.4702 | 0.2919 | 0.7399 | 31.72% | 72.14% | 0.1326 |
 
 ### Excluded Rows, Missing History & Limitations
 

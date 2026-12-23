@@ -5,8 +5,9 @@ import { SplitBar, StatStrip } from '../../components/ui';
 import { fmtNum, fmtPct, signClass } from '../../utils/format';
 import { fmtDay, minus } from '../../utils/display';
 
-const Breadth: React.FC<{ b: MarketBreadth }> = ({ b }) => (
+const Breadth: React.FC<{ b: MarketBreadth; tight?: boolean }> = ({ b, tight }) => (
   <SplitBar
+    tight={tight}
     parts={[
       { value: b.advances, text: `${b.advances} up`, fill: 'up' },
       { value: b.unchanged, text: `${b.unchanged} flat`, fill: 'flat' },
@@ -48,9 +49,9 @@ export const MarketStrip: React.FC<{ bundle: DashboardBundle; phone: boolean }> 
           {i.ended_on ? <span>({fmtDay(i.ended_on)})</span> : <span className={signClass(i.change_1d_pct)}>{minus(fmtPct(i.change_1d_pct))}</span>}
         </span>
       ))}
-      <span className="market-breadth" title={`Tickers up, flat and down among the ${bundle.meta.total_tickers} tracked${breadth.suspended ? `. ${breadth.suspended} are not trading` : ''}`}>
+      <span className="market-breadth" title={`${breadth.advances} up, ${breadth.unchanged} flat, ${breadth.declines} down among the ${bundle.meta.total_tickers} tracked${breadth.suspended ? `. ${breadth.suspended} are not trading` : ''}`}>
         <b>Breadth</b>
-        <Breadth b={breadth} />
+        <Breadth b={breadth} tight />
       </span>
     </StatStrip>
   );

@@ -65,7 +65,7 @@ Profile → **Customize your pins** → select `vn-market-risk-platform`. The pi
 
 ## 4. Social preview image (optional, recommended)
 
-**Settings → General → Social preview → Edit → Upload** `docs/screenshots/01_todays_risk_koyfin.png`
+**Settings → General → Social preview → Edit → Upload** `docs/screenshots/01_todays_risk.png`
 (1440×860, ~320 KB, within GitHub's 1 MB limit). LinkedIn and Slack link previews then show the workspace instead of a generic GitHub card.
 
 ## 5. Render (already configured by `render.yaml`)

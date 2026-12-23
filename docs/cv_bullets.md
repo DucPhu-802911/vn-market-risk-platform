@@ -11,14 +11,14 @@ Every figure below is copied from a reproducible artifact named in each section'
 | `docs/validation_report.md` §6, `data/marginability_eval.json` | Marginability forecast: walk-forward metrics, baselines, selected production model |
 | `data/full_market_audit.json`, `data/margin_ineligible_lists.csv`, `data/disclosures_audit.json` | Full-market coverage, official list and disclosure counts |
 | `docs/rag_eval_report.md` | Retrieval evaluation (35 questions) and daily risk memo evaluation (6 days, offline) |
-| `.\.venv\Scripts\pytest.exe --collect-only -q`, `npx playwright test --list` | Automated test count: **996** Python tests (486 of them desk tests; the PostgreSQL ones need `DESK_TEST_DATABASE_URL`) and **31** Playwright browser tests |
+| `.\.venv\Scripts\pytest.exe --collect-only -q`, `npx playwright test --list` | Automated test count: **1115** Python tests (508 of them desk tests; the PostgreSQL ones need `DESK_TEST_DATABASE_URL`) and **35** Playwright browser tests |
 
 > **Honesty guardrails for interviews**
 > - The 6-factor scorecard did **not** beat the volatility-only baseline on the walk-forward test (lift **2.11x** vs **2.33x**). Both beat random selection (**1.00x**). Present this as a measured finding, not as a win.
 > - The 5,000-account margin book is **synthetic** (`seed=42`). Do not describe it as real client data.
 > - The universe is the 100 *current* VN30 / HOSE mid-cap / HNX30 constituents backfilled to 2020, so survivorship bias applies (disclosed in the validation report).
 > - The walk-forward Low-Beta CAGR is **not investable**: its most-held names are illiquid (HGM: **53.5%** zero-volume sessions). Mention it only together with that caveat.
-> - The marginability "selected procedure" (nested LR/HGB choice) scores Macro PR-AUC **0.3134**, essentially equal to a fixed logistic regression (**0.3136**). Its edge is over the rule baselines (**0.0428** / **0.0665**), not over simple ML.
+> - The marginability "selected procedure" (nested LR/HGB choice) scores Macro PR-AUC **0.3000**, slightly below a fixed logistic regression (**0.3113**). Its edge is over the rule baselines (**0.0428** / **0.0665**), not over simple ML.
 > - The daily risk memo was evaluated **offline only** on 6 days with the deterministic template. The Gemini path is off by default, so there are no live LLM memo numbers.
 
 ---
@@ -34,7 +34,7 @@ Every figure below is copied from a reproducible artifact named in each section'
   - A ticker is spliced only when raw closes agree on the overlap (±0.5%).
   - A dividend, bonus issue or split that re-bases the source history is detected as one constant adjustment factor; the stored `adj_close` is then rescaled so returns stay exact.
   - Inconsistent tickers are not advanced that day; nothing is fabricated.
-  - The pytest suite (**996** Python tests across the repo, including **486** desk tests) covers the pipeline, splice rules, look-ahead, RAG/agents and Gold-vs-web parity.
+  - The pytest suite (**1115** Python tests across the repo, including **508** desk tests) covers the pipeline, splice rules, look-ahead, RAG/agents and Gold-vs-web parity.
 - Built Silver-layer data-quality checks (OHLC envelope, non-positive prices, exchange price-band audit).
   - **169** CafeF rows failed (**167** repaired from VNDirect).
   - **416** sessions beyond the stock's exchange band were classified: **280** corporate-action ex-dates (judged on the adjusted move), **136** HNX/UPCoM→HOSE venue transfers and **0** unadjusted outliers. A raw move alone is never counted as a floor-limit close.
@@ -53,7 +53,7 @@ Every figure below is copied from a reproducible artifact named in each section'
   - Một mã chỉ được nối khi giá đóng cửa thô khớp nhau trên vùng chồng lấn (±0,5%).
   - Cổ tức, thưởng cổ phiếu hay chia tách làm nguồn điều chỉnh lại lịch sử sẽ được nhận diện qua một hệ số điều chỉnh cố định; khi đó `adj_close` đã lưu được quy đổi lại để lợi suất vẫn chính xác.
   - Mã không nhất quán thì không được cập nhật trong ngày; không có dữ liệu nào bị bịa ra.
-  - Bộ kiểm thử pytest (**996** test Python toàn repo, gồm **486** test cho bàn rủi ro) bao phủ pipeline, quy tắc nối dữ liệu, look-ahead, RAG/agent và việc Gold khớp với dữ liệu web.
+  - Bộ kiểm thử pytest (**1115** test Python toàn repo, gồm **508** test cho bàn rủi ro) bao phủ pipeline, quy tắc nối dữ liệu, look-ahead, RAG/agent và việc Gold khớp với dữ liệu web.
 - Xây dựng các kiểm tra chất lượng dữ liệu ở lớp Silver (biên OHLC, giá không dương, kiểm toán biên độ giá theo sàn).
   - **169** dòng CafeF bị lỗi (**167** dòng được sửa từ VNDirect).
   - **416** phiên vượt biên độ sàn được phân loại: **280** ngày giao dịch không hưởng quyền (xét theo biến động giá điều chỉnh), **136** phiên trước khi chuyển sàn từ HNX/UPCoM sang HOSE và **0** điểm bất thường chưa được điều chỉnh. Riêng biến động giá thô không bao giờ bị tính là phiên giảm sàn.
@@ -68,7 +68,7 @@ Every figure below is copied from a reproducible artifact named in each section'
 ## 2. Data Analyst
 
 ### English
-- Designed a dense, Koyfin-style analytics workspace (React + TypeScript, drag-and-drop grid, `/` command bar). It shows real OHLC candlesticks with volume and lets users compare VN-Index, VN30 and HNX-Index against any ticker. Risk teams get one view of **100** tickers, with HOSE/HNX filters:
+- Designed a risk workspace that opens with the decisions to make (React + TypeScript, drag-and-drop grid, `/` command bar). It shows real OHLC candlesticks with volume and lets users compare VN-Index, VN30 and HNX-Index against any ticker. Risk teams get one view of **100** tickers, with HOSE/HNX filters:
   - risk tiers (as of 2026-12-22): **A 25 / B 39 / C 17 / D 0 / E 19**
   - **43** automated alerts over the last 10 sessions, including real volume spikes
   - sector rollups and a volatility × liquidity heatmap
@@ -77,7 +77,7 @@ Every figure below is copied from a reproducible artifact named in each section'
 - Reported model evaluation as measured: the 6-factor scorecard reached **2.11x** lift over random, while the simpler volatility-only baseline reached **2.33x**. The trade-off is documented rather than overstated.
 
 ### Tiếng Việt
-- Thiết kế không gian phân tích dày đặc theo phong cách Koyfin (React + TypeScript, lưới kéo-thả, thanh lệnh `/`). Giao diện có biểu đồ nến OHLC thật kèm khối lượng và cho phép so sánh VN-Index, VN30, HNX-Index với bất kỳ mã nào. Bộ phận rủi ro theo dõi **100** mã trên một màn hình, có bộ lọc HOSE/HNX:
+- Thiết kế không gian làm việc mở đầu bằng các quyết định cần xử lý (React + TypeScript, lưới kéo-thả, thanh lệnh `/`). Giao diện có biểu đồ nến OHLC thật kèm khối lượng và cho phép so sánh VN-Index, VN30, HNX-Index với bất kỳ mã nào. Bộ phận rủi ro theo dõi **100** mã trên một màn hình, có bộ lọc HOSE/HNX:
   - phân hạng rủi ro (tại 22/12/2026): **A 25 / B 39 / C 17 / D 0 / E 19**
   - **43** cảnh báo tự động trong 10 phiên gần nhất, gồm cả đột biến khối lượng thật
   - tổng hợp theo ngành và bản đồ nhiệt biến động × thanh khoản
@@ -177,7 +177,7 @@ Sources: `docs/rag_eval_report.md` (offline retrieval and live agent evaluation)
 
 Sources: `docs/validation_report.md` section 6, `data/marginability_eval.json`, `data/full_market_audit.json`, `data/margin_ineligible_lists.csv`.
 
-> **Honesty guardrails:** the nested model-selection procedure is roughly equal to a fixed logistic regression (Macro PR-AUC **0.3134** vs **0.3136**). Present the result as "ML clearly beats rule baselines; the family choice adds little". **7** of 38 primary folds have fewer than 3 positives and are excluded from macro averages, all on HNX. The universe is the **711** currently listed stocks plus **15** verified delisted tickers, so older delisted or UPCoM-migrated names are missing (survivorship); **10** stocks that left before the next list are excluded rather than labelled 0. HOSE list history starts in 2022Q1.
+> **Honesty guardrails:** the nested model-selection procedure is slightly below a fixed logistic regression (Macro PR-AUC **0.3000** vs **0.3113**). Present the result as "ML clearly beats rule baselines; the family choice adds little". **7** of 38 primary folds have fewer than 3 positives and are excluded from macro averages, all on HNX. The universe is the **711** currently listed stocks plus **15** verified delisted tickers, so older delisted or UPCoM-migrated names are missing (survivorship); **10** stocks that left before the next list are excluded rather than labelled 0. HOSE list history starts in 2022Q1.
 
 ### English
 - Built a model forecasting which currently marginable HOSE/HNX stocks the exchanges will **newly add to the next quarterly non-marginable list**.
@@ -188,10 +188,10 @@ Sources: `docs/validation_report.md` section 6, `data/marginability_eval.json`, 
   - The model family (logistic regression vs HistGradientBoosting) and HGB hyper-parameters are chosen by a nested chronological split inside each fold's training window.
   - Scale: **38** folds (31 included), **10,645** stock-quarters, **328** positives (base rate **3.08%**).
 - Results with a review budget of 20 names per exchange per quarter:
-  - Precision@20 **21.29%** (**6.02x** lift over the **3.54%** base rate of the 31 included folds), recall@20 **43.19%**, Macro PR-AUC **0.3134**.
+  - Precision@20 **21.29%** (**6.02x** lift over the **3.54%** base rate of the 31 included folds), recall@20 **42.51%**, Macro PR-AUC **0.3000**.
   - Rule baselines: Macro PR-AUC **0.0428** (current tier rule) and **0.0665** (published-rule proxy).
-  - The secondary task (which ineligible stocks will be removed) reaches Macro PR-AUC **0.4446** versus **0.2065 / 0.2340** for the rule baselines.
-- Shipped HistGradientBoosting, chosen by the same nested rule on the latest matured window, as an **84.9 KB** artifact.
+  - The secondary task (which ineligible stocks will be removed) reaches Macro PR-AUC **0.4411** versus **0.2065 / 0.2340** for the rule baselines.
+- Shipped logistic regression, chosen by the same nested rule on the latest matured window (Brier score breaks ties), as a **5.0 KB** artifact.
   - Scoring is withheld (not guessed) when the model's training labels were announced after the scoring date, or when its training window is inconsistent.
   - The evaluation report and the model carry a shared training-run id, so the web panel never shows metrics from a different model.
 
@@ -204,10 +204,10 @@ Sources: `docs/validation_report.md` section 6, `data/marginability_eval.json`, 
   - Họ mô hình (hồi quy logistic hay HistGradientBoosting) và siêu tham số HGB được chọn bằng một phép chia theo thời gian lồng bên trong cửa sổ huấn luyện của từng fold.
   - Quy mô: **38** fold (31 fold được tính), **10.645** cặp mã-quý, **328** mẫu dương (tỷ lệ gốc **3,08%**).
 - Kết quả với ngân sách rà soát 20 mã mỗi sàn mỗi quý:
-  - Precision@20 **21,29%** (gấp **6,02** lần tỷ lệ gốc **3,54%** của 31 fold được tính), recall@20 **43,19%**, Macro PR-AUC **0,3134**.
+  - Precision@20 **21,29%** (gấp **6,02** lần tỷ lệ gốc **3,54%** của 31 fold được tính), recall@20 **42,51%**, Macro PR-AUC **0,3000**.
   - Các baseline theo luật: Macro PR-AUC **0,0428** (quy tắc phân hạng hiện tại) và **0,0665** (mô phỏng tiêu chí công bố).
-  - Bài toán phụ (mã nào sẽ được đưa ra khỏi danh sách) đạt Macro PR-AUC **0,4446**, so với **0,2065 / 0,2340** của các baseline theo luật.
-- Triển khai HistGradientBoosting, được chọn theo đúng quy tắc lồng nhau trên cửa sổ dữ liệu mới nhất đã đủ nhãn, thành file mô hình **84,9 KB**.
+  - Bài toán phụ (mã nào sẽ được đưa ra khỏi danh sách) đạt Macro PR-AUC **0,4411**, so với **0,2065 / 0,2340** của các baseline theo luật.
+- Triển khai hồi quy logistic, được chọn theo đúng quy tắc lồng nhau trên cửa sổ dữ liệu mới nhất đã đủ nhãn (điểm Brier quyết định khi kết quả sát nhau), thành file mô hình **5,0 KB**.
   - Hệ thống không chấm điểm (thay vì đoán) khi nhãn huấn luyện của mô hình được công bố sau ngày chấm, hoặc khi cửa sổ huấn luyện không nhất quán.
   - Báo cáo đánh giá và mô hình dùng chung một mã lượt huấn luyện, nên giao diện không bao giờ hiển thị số liệu của một mô hình khác.
 
@@ -230,7 +230,7 @@ Sources: `supabase/migrations/2026121*.sql` and `2026122*.sql`, `api/desk_routes
   - Every transition writes to an append-only audit log.
   - Approved policy changes export as CSV + JSON with a SHA-256 checksum.
 - Made the public demo safe: visitors act inside a sandbox workspace rebuilt nightly from the system's state, with per-user rate limits enforced in Postgres. The system workspace is never writable from the browser.
-- Applied and verified the migrations on the live Supabase project, and tested the SQL on PostgreSQL 16 in CI. The suite has **996** Python tests (486 for the desk) and **31** Playwright tests.
+- Applied and verified the migrations on the live Supabase project, and tested the SQL on PostgreSQL 16 in CI. The suite has **1115** Python tests (508 for the desk) and **35** Playwright tests.
 
 ### Tiếng Việt
 - Xây dựng **bàn rủi ro danh mục ký quỹ** hằng ngày trên Supabase Postgres và FastAPI.
@@ -243,4 +243,4 @@ Sources: `supabase/migrations/2026121*.sql` and `2026122*.sql`, `api/desk_routes
   - Mọi chuyển trạng thái được ghi vào nhật ký kiểm toán chỉ-thêm.
   - Thay đổi chính sách đã duyệt được xuất ra CSV + JSON kèm checksum SHA-256.
 - Bảo đảm bản demo công khai an toàn: khách thao tác trong một workspace sandbox được dựng lại mỗi đêm từ trạng thái hệ thống, có giới hạn tần suất theo người dùng ngay trong Postgres. Workspace hệ thống không bao giờ ghi được từ trình duyệt.
-- Áp dụng và kiểm tra các migration trên project Supabase thật; SQL được kiểm thử trên PostgreSQL 16 trong CI. Bộ kiểm thử gồm **996** test Python (486 test cho bàn rủi ro) và **31** test Playwright.
+- Áp dụng và kiểm tra các migration trên project Supabase thật; SQL được kiểm thử trên PostgreSQL 16 trong CI. Bộ kiểm thử gồm **1115** test Python (508 test cho bàn rủi ro) và **35** test Playwright.

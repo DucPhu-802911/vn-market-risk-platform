@@ -227,7 +227,7 @@ test('formatProposalReasons formats real backend message, model_factors, risk_fa
 
   assert.equal(formatted.length, 4);
   assert.equal(formatted[0].text, 'Model probability 0.65 >= 0.60; cap margin ratio at 20%.');
-  assert.match(formatted[1].text, /floor_days_60d \(\+0\.412\)/);
+  assert.match(formatted[1].text, /floor-price days in 60 sessions \(\+0\.412\)/);
   assert.match(formatted[2].text, /Tier D.*74\.5/);
   assert.equal(formatted[3].date, '2026-12-09');
   assert.equal(formatted[3].sourceUrl, 'https://hnx.vn/disc/1');
