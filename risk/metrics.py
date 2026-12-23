@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
 
 from risk.config import get_ticker_metadata_map, load_risk_config, load_universe_config
+from risk.venues import SUSPENDED_TRANSFER, TRADING, rows_on_old_venue, suspension, venue_series
 
 
 def _deterministic_ticker_multiplier(ticker: str) -> float:
@@ -68,6 +69,14 @@ def _compute_rolling_beta(
 
 INDEX_TICKERS = ("VNINDEX", "VN30", "HNXINDEX")
 LIVE_UNIVERSE_LABEL = "VN100 (HOSE + HNX)"
+
+
+def live_universe_label(exchanges: Iterable[str]) -> str:
+    """`VN100 (HOSE + HNX)` with the exchanges the universe is listed on that day."""
+    names = sorted(set(exchanges), key=lambda ex: (ex != "HOSE", ex))
+    return f"VN100 ({' + '.join(names)})" if names else LIVE_UNIVERSE_LABEL
+
+
 LIVE_EW_CODE = "VN100_EW"
 DEFAULT_EXCHANGE_BENCHMARKS = {"HOSE": "VNINDEX", "HNX": "HNXINDEX"}
 
@@ -271,6 +280,103 @@ def classify_band_moves(
     return band_ret, is_floor, is_ceil, anomaly
 
 
+def detect_limit_closes(
+    adj: pd.Series,
+    close: pd.Series,
+    venue: pd.Series,
+    risk_cfg: Mapping[str, Any],
+) -> Tuple[pd.Series, pd.Series, pd.Series, pd.Series, pd.Series]:
+    """`(raw_ret, is_floor, is_ceiling, anomaly, single_tick)` for one stock, on the band and price ticks of the
+    venue it traded on that day (`venue`: exchange per date).
+
+    Returns run over the stock's own printed sessions (a suspension gap yields one return from the last print
+    to the next one), also across a change of venue: the first reference price there is the last close before.
+    """
+    bands = {str(k): float(v) for k, v in risk_cfg["price_bands"].items()}
+    ticks = risk_cfg.get("price_ticks") or {}
+    dates = adj.index
+    venue = venue.reindex(dates)
+    adj_ret = adj.dropna().pct_change().reindex(dates)
+    raw_ret = close.dropna().pct_change().reindex(dates)
+    parts = []
+    for exchange in venue.unique():
+        band = bands.get(exchange, 0.07)
+        single_tick = is_single_tick_move(adj, exchange, ticks, close_series=close)
+        _, is_floor, is_ceil, anomaly = classify_band_moves(
+            raw_ret,
+            adj_ret,
+            band,
+            float(risk_cfg.get("band_detection_tolerance", 0.005)),
+            float(risk_cfg.get("dq_band_breach_buffer", 0.005)),
+            float(risk_cfg.get("return_outlier_abs", 0.155)),
+            single_tick_exempt=single_tick,
+            price_limits=closes_at_price_limit(close, exchange, band, ticks),
+        )
+        days = venue == exchange
+        parts.append([s.loc[days] for s in (is_floor, is_ceil, anomaly, single_tick)])
+    if len(parts) == 1:
+        joined = parts[0]
+    else:
+        joined = [pd.concat([p[i] for p in parts]).reindex(dates) for i in range(4)]
+    return raw_ret, joined[0], joined[1], joined[2], joined[3]
+
+
+def venues_by_date(exchange: pd.Series, dates: pd.Index, default: str) -> pd.Series:
+    """Exchange per date of one stock from its printed rows: the last label, except on days before a venue
+    change that the stock went through (`config/venue_changes.yml`), which keep the label they were stored with."""
+    labels = exchange.reindex(dates)
+    known = labels.dropna()
+    if known.empty:
+        return venue_series(pd.Series(default, index=dates, dtype=object), pd.Series(dates, index=dates))
+    if known.nunique() == 1:
+        return venue_series(pd.Series(str(known.iloc[-1]), index=dates, dtype=object), pd.Series(dates, index=dates))
+    last = pd.Series(str(known.iloc[-1]), index=dates, dtype=object)
+    return rows_on_old_venue(last, labels.ffill().bfill(), pd.Series(dates, index=dates), known.index[-1])
+
+
+def venue_frame(metrics_df: pd.DataFrame, dates: pd.Index) -> pd.DataFrame:
+    """Wide `date x ticker` frame of the exchange each stock was listed on."""
+    wide = metrics_df.pivot_table(index="date", columns="ticker", values="exchange", aggfunc="last")
+    return wide.reindex(dates).ffill().bfill()
+
+
+def _carry_suspended(t_df: pd.DataFrame, observed: np.ndarray, venue: pd.Series) -> pd.DataFrame:
+    """Printed rows, plus one row per session that a change of venue keeps the stock from trading.
+
+    The added rows repeat the metrics of the last session and say so (`trading_status`, `last_trade_date`). They
+    carry no move, volume or limit close of their own: nothing was traded.
+    """
+    printed = t_df.loc[observed].copy()
+    printed["trading_status"] = TRADING
+    printed["last_trade_date"] = printed["date"]
+    carried = []
+    for i in np.flatnonzero(~observed):
+        change = suspension(venue.iloc[i], venue.index[i])
+        if change is None:
+            continue
+        last = printed.loc[printed["date"] == pd.Timestamp(change.last_session)]
+        if last.empty:
+            continue
+        carried.append(
+            last.assign(
+                date=venue.index[i],
+                trading_status=SUSPENDED_TRANSFER,
+                change_1d_pct=np.nan,
+                raw_change_1d_pct=np.nan,
+                volume=np.nan,
+                daily_value_bn_vnd=np.nan,
+                vol_ratio_20d=np.nan,
+                volume_spike_ratio=np.nan,
+                is_floor_close=False,
+                is_ceiling_close=False,
+                is_52w_high=False,
+                is_52w_low=False,
+                price_anomaly="",
+            )
+        )
+    return pd.concat([printed, *carried], ignore_index=True) if carried else printed
+
+
 def compute_ohlcv_live_metrics(
     ohlcv_long: pd.DataFrame,
     risk_cfg: Optional[Dict[str, Any]] = None,
@@ -284,18 +390,16 @@ def compute_ohlcv_live_metrics(
     - Returns, volatility, beta, drawdowns and 52W levels use `adj_close` (split/dividend immune); single
       sessions whose adjusted move is impossible under any VN price band (`return_outlier_abs`) are
       treated as unadjusted corporate actions and excluded (return set to NaN, level index carried).
-    - `beta_120d` regresses each stock on its exchange benchmark (HOSE -> VNINDEX, HNX -> HNXINDEX).
+    - `beta_120d` regresses each stock on the benchmark of its exchange on date `t` (HOSE -> VNINDEX, HNX ->
+      HNXINDEX), over the whole window also when the stock changed exchange inside it.
     - Liquidity is REAL: traded value (`value_vnd / 1e9`, fallback `close * volume / 1e6`).
-    - Floor/ceiling use the RAW traded close vs the stock's exchange band (HOSE 7%, HNX 10%).
+    - Floor/ceiling use the RAW traded close vs the band of the stock's exchange on that date (HOSE 7%, HNX 10%).
+    - Stocks suspended by a change of venue keep a row with their last metrics (`_carry_suspended`).
     """
     risk_cfg = risk_cfg or load_risk_config()
     universe_cfg = universe_cfg or load_universe_config()
     meta_map = get_ticker_metadata_map(universe_cfg)
 
-    price_bands: Dict[str, float] = {k: float(v) for k, v in risk_cfg["price_bands"].items()}
-    price_ticks: Dict[str, Any] = dict(risk_cfg.get("price_ticks") or {})
-    band_tol = float(risk_cfg.get("band_detection_tolerance", 0.005))
-    breach_buf = float(risk_cfg.get("dq_band_breach_buffer", 0.005))
     outlier_abs = float(risk_cfg.get("return_outlier_abs", 0.155))
     liq_cfg = risk_cfg.get("liquidation", {})
     bench_pos_bn = float(liq_cfg.get("benchmark_position_bn_vnd", 5.0))
@@ -317,8 +421,11 @@ def compute_ohlcv_live_metrics(
     # Real traded value in bn VND; fallback close (thousand VND) * volume / 1e6 when value is missing.
     o["value_bn_vnd"] = (o["value_vnd"] / 1e9).where(o["value_vnd"] > 0, o["close"] * o["volume"] / 1e6)
 
-    exch_by_ticker: Dict[str, str] = (
-        o.dropna(subset=["exchange"]).groupby("ticker")["exchange"].last().astype(str).to_dict()
+    labels: Dict[str, pd.Series] = (
+        {
+            str(tk): g.drop_duplicates("date", keep="last").set_index("date")["exchange"].astype(str)
+            for tk, g in o.dropna(subset=["exchange"]).sort_values("date", kind="mergesort").groupby("ticker")
+        }
         if "exchange" in o.columns
         else {}
     )
@@ -337,10 +444,10 @@ def compute_ohlcv_live_metrics(
     frames = []
     for ticker in tickers:
         t_meta = meta_map.get(ticker, {})
-        exchange = str(exch_by_ticker.get(ticker) or t_meta.get("exchange", "HOSE"))
-        band = float(price_bands.get(exchange, 0.07))
-        bench_code = exch_bench.get(exchange, "VNINDEX")
-        mkt_ret = bench_ret.get(bench_code, fallback_mkt)
+        venue = venues_by_date(
+            labels.get(ticker, pd.Series(dtype=object)), dates, str(t_meta.get("exchange", "HOSE"))
+        )
+        bench_codes = venue.map(lambda ex: exch_bench.get(ex, "VNINDEX"))
 
         adj = adj_w[ticker]
         close = close_w[ticker]
@@ -348,19 +455,7 @@ def compute_ohlcv_live_metrics(
         # Session-to-session returns over the stock's own printed sessions (a suspension gap yields one
         # return from the last print to the next print instead of a silently dropped move).
         adj_ret_raw = adj.dropna().pct_change().reindex(dates)
-        raw_ret = close.dropna().pct_change().reindex(dates)
-
-        single_tick = is_single_tick_move(adj, exchange, price_ticks, close_series=close)
-        band_ret, is_floor, is_ceil, anomaly = classify_band_moves(
-            raw_ret,
-            adj_ret_raw,
-            band,
-            band_tol,
-            breach_buf,
-            outlier_abs,
-            single_tick_exempt=single_tick,
-            price_limits=closes_at_price_limit(close, exchange, band, price_ticks),
-        )
+        raw_ret, is_floor, is_ceil, anomaly, single_tick = detect_limit_closes(adj, close, venue, risk_cfg)
         # Clean adjusted return: drop sessions whose adjusted move is impossible under any VN band,
         # exempting moves of exactly one minimum exchange price tick.
         is_outlier = (adj_ret_raw.abs() > outlier_abs) & ~single_tick
@@ -372,12 +467,19 @@ def compute_ohlcv_live_metrics(
         ret_5d = level_ff / level_ff.shift(5) - 1.0
         ret_1m = level_ff / level_ff.shift(21) - 1.0
 
-        floor_streak = pd.Series(_consecutive_streak(is_floor.to_numpy(dtype=bool)), index=dates, dtype=int)
+        # Days on which a change of venue stops trading do not end a run of floor closes.
+        open_days = np.array([suspension(ex, d) is None for ex, d in zip(venue, dates)], dtype=bool)
+        streak = np.zeros(len(dates), dtype=int)
+        streak[open_days] = _consecutive_streak(is_floor.to_numpy(dtype=bool)[open_days])
+        floor_streak = pd.Series(streak, index=dates)
         floor_days_60d = is_floor.astype(int).rolling(window=60, min_periods=1).sum().astype(int)
 
         vol_20d = ret_1d.rolling(window=20, min_periods=5).std(ddof=1) * np.sqrt(252.0) * 100.0
         vol_60d = ret_1d.rolling(window=60, min_periods=10).std(ddof=1) * np.sqrt(252.0) * 100.0
-        beta_120d = _compute_rolling_beta(ret_1d, mkt_ret, window=120, min_periods=30)
+        beta_120d = pd.Series(np.nan, index=dates)
+        for code in bench_codes.unique():
+            beta = _compute_rolling_beta(ret_1d, bench_ret.get(code, fallback_mkt), window=120, min_periods=30)
+            beta_120d = beta_120d.where(bench_codes != code, beta)
 
         hi_250 = level.rolling(window=250, min_periods=1).max()
         drawdown_pct = (level / hi_250 - 1.0) * 100.0
@@ -403,10 +505,10 @@ def compute_ohlcv_live_metrics(
                 "date": dates,
                 "ticker": ticker,
                 "company_name": str(t_meta.get("company_name", ticker)),
-                "exchange": exchange,
+                "exchange": venue.to_numpy(dtype=object),
                 "sector": str(t_meta.get("sector", "Industrials")),
-                "index_group": str(t_meta.get("index_group", exchange)),
-                "benchmark": bench_code,
+                "index_group": t_meta["index_group"] if "index_group" in t_meta else venue.to_numpy(dtype=object),
+                "benchmark": bench_codes.to_numpy(dtype=object),
                 "close": close.to_numpy(dtype=float),
                 "adj_close": adj.to_numpy(dtype=float),
                 "volume": volume.to_numpy(dtype=float),
@@ -436,7 +538,7 @@ def compute_ohlcv_live_metrics(
             }
         )
         # Only sessions where the stock actually printed (not yet listed / suspended rows are dropped).
-        frames.append(t_df.loc[observed.to_numpy()])
+        frames.append(_carry_suspended(t_df, observed.to_numpy(), venue))
 
     metrics_df = pd.concat(frames, ignore_index=True)
     metrics_df = metrics_df.sort_values(["date", "ticker"]).reset_index(drop=True)
