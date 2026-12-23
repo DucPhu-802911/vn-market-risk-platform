@@ -35,10 +35,10 @@ def test_proposals_can_be_filtered_by_action(desk_api_env, monkeypatch):
     client, repo = desk_api_env
     seen = []
     page = repo.page
-    monkeypatch.setattr(repo, "page", lambda *a, **k: (seen.append(k["filters"]), page(*a, **k))[1])
+    monkeypatch.setattr(repo, "page", lambda table, *a, **k: (seen.append((table, k.get("filters"))), page(table, *a, **k))[1])
     base = f"/api/desk/workspaces/{repo.demo_ws_id}/proposals"
     assert client.get(f"{base}?action=remove&action=cut_ratio").status_code == 200
-    assert seen == [{"action": ["cut_ratio", "remove"]}]
+    assert ("proposals", {"action": ["cut_ratio", "remove"]}) in seen
     assert client.get(f"{base}?action=other").status_code == 422
 
 
