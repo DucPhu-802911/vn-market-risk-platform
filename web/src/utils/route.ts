@@ -2,7 +2,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 import type { FunctionCode, SecuritySubTab } from '../types/market';
 
 /**
- * Every screen and ticker has its own address, e.g. `/scorecard?tier=E` or `/ticker/L14/price`.
+ * Every screen and ticker has its own address, e.g. `/scorecard?level=E` or `/ticker/L14/price`.
  * The host answers unknown paths with index.html (render.yaml, api/main.py), so refresh works.
  */
 const PATHS: Record<Exclude<FunctionCode, 'SEC'>, string> = {
