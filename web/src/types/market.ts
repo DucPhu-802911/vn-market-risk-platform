@@ -164,6 +164,8 @@ export interface ScorecardRow {
   risk_tier: RiskTier;
   prev_tier_5d: RiskTier;
   suggested_margin_ratio: number;
+  /** On an exchange's official non-marginable list: the ratio is 0% whatever the score. Absent in older bundles. */
+  regulatory_ineligible?: boolean;
   reasons: string[];
   pct_ranks: PctRanks;
 }

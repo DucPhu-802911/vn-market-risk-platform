@@ -327,6 +327,7 @@ export const App: React.FC = () => {
               theme={theme}
               onSelectTicker={handleSelectTicker}
               onChangeSubTab={setSecSubTab}
+              onOpenScorecard={() => handleNavigateFn('SCR')}
             />
           )}
         </main>

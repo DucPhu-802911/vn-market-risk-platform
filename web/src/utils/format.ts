@@ -33,6 +33,12 @@ export function fmtBn(val: number | null | undefined, digits = 1): string {
   })}B`;
 }
 
+/** Risk score with one decimal. Half rounds up (22.45 is 22.5); `toFixed` alone gives 22.4. */
+export function fmtScore(val: number | null | undefined): string {
+  if (val === null || val === undefined || Number.isNaN(val)) return '—';
+  return (Math.round(val * 10 + 1e-6) / 10).toFixed(1);
+}
+
 export function signClass(val: number | null | undefined): string {
   if (val === null || val === undefined || Number.isNaN(val) || val === 0) return 'num-flat';
   return val > 0 ? 'num-pos' : 'num-neg';
