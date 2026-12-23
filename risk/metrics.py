@@ -190,6 +190,31 @@ def is_single_tick_move(
     return ((step - tick).abs() <= tick_tol).fillna(False).reindex(idx, fill_value=False).astype(bool)
 
 
+def closes_at_price_limit(
+    close: pd.Series,
+    exchange: Optional[str],
+    band: float,
+    price_ticks: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> Tuple[pd.Series, pd.Series]:
+    """`(at_floor, at_ceiling)`: the raw close reached the session's tick-rounded limit price.
+
+    The exchange rounds the floor up and the ceiling down to a valid tick, so on low prices the limit is well
+    inside the band (HNX 3.4 -> floor 3.1, only -8.8%). A limit always allows at least one tick of movement.
+    Strictly causal: uses the previous printed close only.
+    """
+    printed = pd.to_numeric(close, errors="coerce").dropna()
+    prev = printed.shift(1)
+    low, high = prev * (1.0 - band), prev * (1.0 + band)
+    low_tick = min_price_tick(low, exchange or "", price_ticks)
+    high_tick = min_price_tick(high, exchange or "", price_ticks)
+    eps = 1e-6
+    floor_px = np.minimum(np.ceil(low / low_tick - eps) * low_tick, prev - low_tick)
+    ceil_px = np.maximum(np.floor(high / high_tick + eps) * high_tick, prev + high_tick)
+    at_floor = (printed <= floor_px + eps).reindex(close.index, fill_value=False)
+    at_ceiling = (printed >= ceil_px - eps).reindex(close.index, fill_value=False)
+    return at_floor.astype(bool), at_ceiling.astype(bool)
+
+
 def classify_band_moves(
     raw_ret: pd.Series,
     adj_ret: pd.Series,
@@ -198,12 +223,14 @@ def classify_band_moves(
     breach_buffer: float,
     outlier_abs: float,
     single_tick_exempt: Optional[pd.Series] = None,
+    price_limits: Optional[Tuple[pd.Series, pd.Series]] = None,
 ) -> Tuple[pd.Series, pd.Series, pd.Series, pd.Series]:
     """Exchange-aware floor/ceiling detection on the RAW traded close, robust to corporate actions.
 
     Uses only returns at `t` (close_t vs close_{t-1}) -> strictly causal.
 
     - Normal session: `|raw_ret| <= band + breach_buffer` -> the raw move is the band-relative move.
+      With `price_limits` (`closes_at_price_limit`) a close at the tick-rounded limit also counts.
     - Ex-right / ex-dividend day (raw beyond band but adjusted return differs by > 1pp and is inside the
       band): the exchange reference price was adjusted, so the adjusted return is the band-relative move.
     - Raw move beyond band with raw ~= adj (e.g. a ticker trading on UPCoM +/-15% or HNX +/-10% before
@@ -236,6 +263,11 @@ def classify_band_moves(
 
     is_floor = (band_ret <= floor_thresh).fillna(False).astype(bool)
     is_ceil = (band_ret >= ceil_thresh).fillna(False).astype(bool)
+    if price_limits is not None:
+        # The previous close is the reference price only without a corporate action.
+        plain = in_band_raw & ~diverged
+        is_floor = is_floor | (plain & price_limits[0])
+        is_ceil = is_ceil | (plain & price_limits[1])
     return band_ret, is_floor, is_ceil, anomaly
 
 
@@ -327,6 +359,7 @@ def compute_ohlcv_live_metrics(
             breach_buf,
             outlier_abs,
             single_tick_exempt=single_tick,
+            price_limits=closes_at_price_limit(close, exchange, band, price_ticks),
         )
         # Clean adjusted return: drop sessions whose adjusted move is impossible under any VN band,
         # exempting moves of exactly one minimum exchange price tick.
