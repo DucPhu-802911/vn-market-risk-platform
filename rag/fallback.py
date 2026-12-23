@@ -36,11 +36,14 @@ def is_english(question: str) -> bool:
 
 def _scorecard(r: Dict[str, Any], en: bool) -> str:
     where = ", ".join(str(r[k]) for k in ("exchange", "sector") if r.get(k))
+    drivers = "; ".join(str(d).rstrip(".") for d in r.get("top_risk_drivers") or [])
     if en:
         return (f"- {r.get('ticker')} ({where}), session {r.get('as_of_date')}: risk score {r.get('risk_score')}, "
-                f"tier {r.get('risk_tier')}, suggested margin ratio {r.get('suggested_margin_ratio')}%.")
+                f"tier {r.get('risk_tier')}, suggested margin ratio {r.get('suggested_margin_ratio')}%."
+                + (f" Main drivers: {drivers}." if drivers else ""))
     return (f"- {r.get('ticker')} ({where}), phiên {r.get('as_of_date')}: điểm rủi ro {r.get('risk_score')}, "
-            f"hạng {r.get('risk_tier')}, tỷ lệ ký quỹ đề xuất {r.get('suggested_margin_ratio')}%.")
+            f"hạng {r.get('risk_tier')}, tỷ lệ ký quỹ đề xuất {r.get('suggested_margin_ratio')}%."
+            + (f" Yếu tố chính: {drivers}." if drivers else ""))
 
 
 def _top_risk(r: Dict[str, Any], en: bool) -> str:

@@ -79,7 +79,7 @@ def run_agent(question: str, toolbox: ToolBox, llm: ChatModel, max_steps: int = 
     if hasattr(llm, "start_budget"):
         llm.start_budget()  # type: ignore[attr-defined]
     toolbox.start_run(getattr(llm, "total_budget_s", None))
-    user_text = question.strip() + (f"\n(Scope: ticker {ticker.upper()})" if ticker else "")
+    user_text = question.strip() + (f"\n(Scope: ticker {ticker.upper()})" if ticker else "") + toolbox.market_notice()
     contents: List[Dict[str, Any]] = [{"role": "user", "parts": [{"text": user_text}]}]
     allowed: List[str] = extract_numeric_tokens(user_text)
     steps: List[Dict[str, Any]] = []
@@ -128,6 +128,11 @@ def run_agent(question: str, toolbox: ToolBox, llm: ChatModel, max_steps: int = 
             contents.append({"role": "user", "parts": responses})
         else:
             stop_reason = "max_steps"
+        if not answer and stop_reason == "answered":
+            # Gemini sometimes ends a turn with no text after a tool result. Ask once more, without tools.
+            resp = llm.generate(contents, TOOL_DECLARATIONS, SYSTEM_PROMPT, allow_tools=False)
+            account(resp)
+            answer = _text_of(resp.get("parts") or [])
     except LLMTimeBudgetError as exc:
         # Out of time: hand over what the tools already returned instead of an error page.
         log_event("agent.time_budget", request_id=rid, error=str(exc)[:200])
