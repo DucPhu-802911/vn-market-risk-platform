@@ -27,6 +27,7 @@ from risk.config import load_risk_config, load_universe_config
 from risk.metrics import (
     INDEX_TICKERS,
     classify_band_moves,
+    closes_at_price_limit,
     compute_point_in_time_metrics,
     is_single_tick_move,
     ohlcv_to_wide,
@@ -156,7 +157,8 @@ def compute_live_bad_events(
         raw_r = close_wide[tk].dropna().pct_change().reindex(adj_wide.index)
         single_tick = is_single_tick_move(adj_wide[tk], exch, price_ticks, close_series=close_wide[tk])
         _, is_floor, _, _ = classify_band_moves(
-            raw_r, adj_r, band, tol, buf, outlier_abs, single_tick_exempt=single_tick
+            raw_r, adj_r, band, tol, buf, outlier_abs, single_tick_exempt=single_tick,
+            price_limits=closes_at_price_limit(close_wide[tk], exch, band, price_ticks),
         )
         flags[tk] = is_floor
     flag_df = pd.DataFrame(flags, index=adj_wide.index)
@@ -206,7 +208,7 @@ def run_walkforward_validation(
         )
         bad_rule = (
             f"Forward {horizon_days}D adj_close drawdown <= {dd_thresh * 100:.0f}% OR "
-            f">= {floor_days} consecutive exchange floor-limit closes ({floor_desc})"
+            f">= {floor_days} consecutive exchange floor-limit closes ({floor_desc}, or at the tick-rounded floor price)"
         )
     else:
         bad_mat = _compute_forward_bad_events(
@@ -980,7 +982,8 @@ def write_validation_report(
             "drawdowns and 52-week levels use split/dividend-adjusted `adj_close`. Liquidity is REAL: ADTV = 20D mean "
             "of order-matched traded value (`value_vnd / 1e9`), Amihud = 20D mean of `|r| / max(value_bn, 0.01)`, "
             "volume spikes = volume / trailing 20D mean volume. Floor/ceiling closes use the RAW traded close against "
-            "each stock's exchange band (HOSE +/-7% -> <= -6.5%, HNX +/-10% -> <= -9.5%)."
+            "each stock's exchange band (HOSE +/-7% -> <= -6.5%, HNX +/-10% -> <= -9.5%), or a close at "
+            "the tick-rounded limit price."
         )
     else:
         intro = (

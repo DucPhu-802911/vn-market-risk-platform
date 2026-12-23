@@ -805,6 +805,39 @@ def parse_vietcap_income_payload(
     )
 
 
+def _latest_snapshot_statuses(snapshots_dir: Path | str, snapshot_date: date) -> dict[str, dict[str, str]] | None:
+    """Statuses of the newest archived snapshot dated on or before `snapshot_date` (None when there is none)."""
+    limit = f"{_to_date(snapshot_date).isoformat()}.json"
+    files = sorted(p for p in Path(snapshots_dir).glob("????-??-??.json") if p.name <= limit)
+    if not files:
+        return None
+    try:
+        payload = json.loads(files[-1].read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return payload.get("statuses") if isinstance(payload, dict) else None
+
+
+def keep_status_changes(
+    ssi_events: pd.DataFrame,
+    statuses: dict[str, dict[str, str]],
+    previous: dict[str, dict[str, str]] | None,
+) -> pd.DataFrame:
+    """Drop status rows of tickers whose SSI status is the same as in the previous snapshot.
+
+    The feed lists every standing status on every day; only a change is a new disclosure event.
+    """
+    if ssi_events.empty or not previous:
+        return ssi_events
+
+    def status(source: dict[str, dict[str, str]], ticker: str) -> tuple[str | None, str | None]:
+        info = source.get(ticker, {})
+        return info.get("adminStatus"), info.get("tradingStatus")
+
+    changed = [status(statuses, t) != status(previous, t) for t in ssi_events["ticker"]]
+    return ssi_events.loc[changed].reset_index(drop=True)
+
+
 def archive_ssi_status_snapshot(
     statuses: dict[str, dict[str, str]],
     *,
@@ -819,19 +852,8 @@ def archive_ssi_status_snapshot(
     target = snap_dir / f"{snap_iso}.json"
     normalized = {k: statuses[k] for k in sorted(statuses)}
 
-    # Compare against the latest existing snapshot dated <= snapshot_date
-    existing_files = sorted(
-        p for p in snap_dir.glob("????-??-??.json") if p.name <= target.name
-    )
-    if existing_files:
-        latest_path = existing_files[-1]
-        try:
-            prev_payload = json.loads(latest_path.read_text(encoding="utf-8"))
-            prev_statuses = prev_payload.get("statuses") if isinstance(prev_payload, dict) else None
-        except (OSError, json.JSONDecodeError):
-            prev_statuses = None
-        if prev_statuses == normalized:
-            return None, False
+    if _latest_snapshot_statuses(snap_dir, snapshot_date) == normalized:
+        return None, False
 
     payload = {
         "snapshot_date": snap_iso,
@@ -1452,6 +1474,9 @@ def run_disclosures_pipeline(
     )
     snapshot_path, snapshot_changed = (None, False)
     if ssi_statuses:
+        ssi_events_df = keep_status_changes(
+            ssi_events_df, ssi_statuses, _latest_snapshot_statuses(snapshots_dir, end_date)
+        )
         snapshot_path, snapshot_changed = archive_ssi_status_snapshot(
             ssi_statuses,
             snapshot_date=end_date,

@@ -47,7 +47,10 @@ jobs:
   gate:
     permissions:
       actions: read
+      contents: read
     uses: ./.github/workflows/schedule_gate.yml
+    with:
+      skip_holidays: true
 
   build-morning-brief:
     needs: gate

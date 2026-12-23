@@ -58,6 +58,7 @@ from risk.desk.contracts import (
     ProposalDraft,
     today_vn,
 )
+from risk.trading_calendar import previous_trading_day
 from risk.desk.proposals import (
     _official_list_coverage_at,
     load_desk_workflow_config,
@@ -820,12 +821,8 @@ def _normalize_proposal_rows(
 
 
 def _previous_weekday(day: date) -> date:
-    """Previous Mon-Fri date. Callers with an exchange calendar pass ``prev_session_date`` instead;
-    around holidays this conservative default makes the comparison unavailable rather than wrong."""
-    prev = day - timedelta(days=1)
-    while prev.weekday() >= 5:
-        prev -= timedelta(days=1)
-    return prev
+    """Previous trading session (weekends and ``config/trading_holidays.yml`` closures are skipped)."""
+    return previous_trading_day(day)
 
 
 def _summarize_proposals_and_decisions(

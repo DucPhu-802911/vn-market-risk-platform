@@ -1118,7 +1118,7 @@ def test_run_hash_includes_frozen_book_holdings_outside_active_universe() -> Non
             {
                 "account_id": "ACC-OUTSIDE-1",
                 "base_as_of": as_of.isoformat(),
-                "loan_vnd": 1_200_000_000,
+                "loan_vnd": 1_500_000_000,
                 "cash_vnd": 0,
                 "positions": [{"ticker": "OLD", "exchange": "HOSE", "quantity": 100_000}],
             }
@@ -3361,7 +3361,7 @@ def test_pg_held_price_correction_outside_universe_persists_updated_calls_and_ex
             {
                 "account_id": "ACC-OUTSIDE-PG-1",
                 "base_as_of": as_of.isoformat(),
-                "loan_vnd": 1_200_000_000,
+                "loan_vnd": 1_500_000_000,
                 "cash_vnd": 0,
                 "positions": [{"ticker": "OLD", "exchange": "HOSE", "quantity": 100_000}],
             }
@@ -3380,6 +3380,9 @@ def test_pg_held_price_correction_outside_universe_persists_updated_calls_and_ex
         conn.commit()
     assert calls_before["snapshot_id"] == first_snap_id
     first_shortfall = calls_before["items"][0]["shortfall_vnd"]
+    # The basis comes from the stored snapshot (20261225_desk_calls_ltv_basis.sql), not a fixed label.
+    assert calls_before["ltv_basis"] == "market_collateral"
+    assert calls_before["items"][0]["ltv_now"] == calls_before["items"][0]["market_ltv_now"]
     assert first_shortfall > 0
 
     corrected = dict(inputs)
@@ -3678,7 +3681,7 @@ def test_delayed_recompute_worker_rejected_after_corrected_same_date_eod_same_po
             {
                 "account_id": "ACC-RACE-1",
                 "base_as_of": as_of.isoformat(),
-                "loan_vnd": 600_000_000,
+                "loan_vnd": 1_300_000_000,
                 "cash_vnd": 0,
                 "positions": [{"ticker": "AAA", "exchange": "HOSE", "quantity": 100_000}],
             }
@@ -3824,7 +3827,7 @@ def test_pg_delayed_recompute_rejected_after_corrected_same_date_eod_same_policy
             {
                 "account_id": "ACC-PG-RACE-1",
                 "base_as_of": as_of.isoformat(),
-                "loan_vnd": 600_000_000,
+                "loan_vnd": 1_300_000_000,
                 "cash_vnd": 0,
                 "positions": [{"ticker": "AAA", "exchange": "HOSE", "quantity": 100_000}],
             }
@@ -4424,3 +4427,18 @@ def test_build_desk_state_reports_why_model_scores_were_withheld() -> None:
     run = next(iter(repo.runs.values())) if isinstance(repo.runs, dict) else repo.runs[0]
     assert run["evidence"]["scored_count"] == 0
     assert run["evidence"]["scores_withheld_reason"] == res["scores_withheld_reason"]
+
+
+def test_memo_never_compares_calls_across_ltv_bases() -> None:
+    from scripts.build_desk_state import _read_prev_call_rows
+
+    class _Repo:
+        basis = "market_collateral"
+
+        def page(self, *_a: Any, **_k: Any) -> dict[str, Any]:
+            return {"items": [{"as_of": "2026-12-22", "ltv_basis": self.basis, "rows": [{"account_id": "A"}]}]}
+
+    repo, ws, day = _Repo(), uuid.uuid4(), date(2026, 12, 23)
+    assert _read_prev_call_rows(repo, ws, day, "p", "market_collateral")[0] == [{"account_id": "A"}]
+    repo.basis = "approved_collateral"
+    assert _read_prev_call_rows(repo, ws, day, "p", "market_collateral") == (None, None)

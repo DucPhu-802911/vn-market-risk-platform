@@ -1,0 +1,46 @@
+# Weekday closures of the Vietnamese stock exchanges. The one source for every "which session?" question:
+# read through risk/trading_calendar.py, never copied into code. Weekends are always closed.
+#
+# Only closures the exchange has announced. HOSE normally publishes a year's list in December of the year
+# before, and may add a day later (24/11/2026 was added on 11/11/2026).
+# Source page: https://www.hsx.vn/vi/lich-giao-dich
+#   (API: https://api.hsx.vn/n/api/v1/1/news/cate?aliasCate=lich-giao-dich)
+#
+# TODO by 2027-12-15: add 2028 from the HOSE notice. `risk/trading_calendar.py` warns in the workflow
+# gate from `warn_from_month_day` on while the next year is missing.
+warn_from_month_day: "12-10"
+
+years:
+  2026:
+    source: "HOSE notice 2294/TB-SGDHCM (09/12/2025), news 2426350, 2437411 and 2513531; matches the sessions in data/vn_market_ohlcv.csv.gz"
+    closed:
+      - { date: 2026-01-01, name: "New Year" }
+      - { date: 2026-01-02, name: "New Year (swapped working day)" }
+      - { date: 2026-02-16, name: "Lunar New Year" }
+      - { date: 2026-02-17, name: "Lunar New Year" }
+      - { date: 2026-02-18, name: "Lunar New Year" }
+      - { date: 2026-02-19, name: "Lunar New Year" }
+      - { date: 2026-02-20, name: "Lunar New Year" }
+      - { date: 2026-04-27, name: "Hung Kings' Commemoration Day (in lieu)" }
+      - { date: 2026-04-30, name: "Reunification Day" }
+      - { date: 2026-05-01, name: "Labour Day" }
+      - { date: 2026-08-31, name: "National Day (swapped working day)" }
+      - { date: 2026-09-01, name: "National Day" }
+      - { date: 2026-09-02, name: "National Day" }
+      - { date: 2026-11-24, name: "Vietnam Culture Day" }
+  2027:
+    source: "HOSE notice of 11/12/2026, news 2520608: https://api.hsx.vn/n/api/v1/1/news/2520608"
+    closed:
+      - { date: 2027-01-01, name: "New Year" }
+      - { date: 2027-02-04, name: "Lunar New Year" }
+      - { date: 2027-02-05, name: "Lunar New Year" }
+      - { date: 2027-02-08, name: "Lunar New Year" }
+      - { date: 2027-02-09, name: "Lunar New Year" }
+      - { date: 2027-02-10, name: "Lunar New Year" }
+      - { date: 2027-04-16, name: "Hung Kings' Commemoration Day" }
+      - { date: 2027-04-30, name: "Reunification Day" }
+      - { date: 2027-05-03, name: "Labour Day (in lieu)" }
+      - { date: 2027-07-27, name: "War Invalids and Martyrs Day" }
+      - { date: 2027-09-02, name: "National Day" }
+      - { date: 2027-09-03, name: "National Day" }
+      - { date: 2027-11-24, name: "Vietnam Culture Day" }
