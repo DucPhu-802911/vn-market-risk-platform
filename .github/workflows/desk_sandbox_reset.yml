@@ -37,6 +37,7 @@ jobs:
   gate:
     permissions:
       actions: read
+      contents: read
     uses: ./.github/workflows/schedule_gate.yml
 
   reset-demo-sandbox:

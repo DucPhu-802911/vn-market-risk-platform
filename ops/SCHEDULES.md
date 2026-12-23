@@ -15,8 +15,14 @@ time through GitHub's `workflow_dispatch` API. The `schedule:` triggers in the w
 
 Runs started this way have `[pg_cron]` in their name. When the late GitHub run arrives, `schedule_gate.yml`
 skips it if the on-time run succeeded or is still going, so the brief is not e-mailed twice and the demo is not
-reset twice. `daily_ingest.yml` has no gate because a second run publishes nothing when the data is unchanged,
+reset twice. `daily_ingest.yml` does not use that check because a second run publishes nothing when the data is unchanged,
 and `desk_refresh.yml` has none because an empty queue ends the run at once.
+
+## Exchange holidays
+
+On the closures in [`config/trading_holidays.yml`](../config/trading_holidays.yml) the brief, the ingest and the
+heavy run stop at the gate, green, with a notice. A manual run is never blocked. HOSE publishes the next year's
+list in December at <https://www.hsx.vn/vi/lich-giao-dich>; from 10 December the gate warns until it is added.
 
 ## Setup
 

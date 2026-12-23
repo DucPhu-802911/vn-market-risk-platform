@@ -48,6 +48,7 @@ from ingestion.crawl_expanded_universe import (  # noqa: E402
     process_symbol,
 )
 from risk.config import load_universe_config  # noqa: E402
+from risk.trading_calendar import trading_day_on_or_before  # noqa: E402
 
 RAW_CLOSE_TOL = 0.005   # raw traded close may differ by rounding only
 BASIS_TOL = 0.005       # adj/raw factors must agree within 0.5% across the overlap
@@ -77,7 +78,8 @@ def last_completed_session_date(
     """Return the last COMPLETED Vietnam session date, independent of machine local timezone.
 
     Today's date is eligible only once local time in `market_timezone` (config/universe.yml) is
-    >= `market_close_cutoff` (e.g. 15:30 ICT); otherwise yesterday. Weekend dates step back to Friday.
+    >= `market_close_cutoff` (e.g. 15:30 ICT); otherwise yesterday. Weekends and exchange holidays
+    (config/trading_holidays.yml) step back to the session before.
     """
     exp = (universe_cfg if universe_cfg is not None else load_universe_config()).get("expanded_universe", {})
     tz_str = tz_name or str(exp.get("market_timezone", "Asia/Ho_Chi_Minh"))
@@ -90,9 +92,7 @@ def last_completed_session_date(
         now = now.replace(tzinfo=timezone.utc)
     local_now = now.astimezone(tz)
     d = local_now.date() if (local_now.hour, local_now.minute) >= (cut_h, cut_m) else local_now.date() - timedelta(days=1)
-    while d.weekday() >= 5:
-        d -= timedelta(days=1)
-    return d
+    return trading_day_on_or_before(d)
 
 
 def is_data_stale(

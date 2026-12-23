@@ -3,10 +3,20 @@ name: Schedule Gate (reusable)
 # GitHub starts this repo's schedules hours late, so Supabase pg_cron dispatches the daily workflows on time
 # (ops/SCHEDULES.md) and the GitHub schedules stay as a backstop. This gate skips a late scheduled run when
 # the on-time run of the same workflow already succeeded or is still going. It fails open: when the lookup
-# does not work, the scheduled run goes ahead.
+# does not work, the scheduled run goes ahead. With `skip_holidays` it also skips scheduled and pg_cron runs on
+# exchange holidays (config/trading_holidays.yml), so those days end green with a notice. Manual runs always go.
 
 on:
   workflow_call:
+    inputs:
+      skip_if_done:
+        description: "Skip a late scheduled run when the on-time run covered it"
+        type: boolean
+        default: true
+      skip_holidays:
+        description: "Skip scheduled and pg_cron runs on days the exchanges are closed"
+        type: boolean
+        default: false
     outputs:
       run:
         description: "'true' when the caller should do its work"
@@ -14,22 +24,24 @@ on:
 
 permissions:
   actions: read
+  contents: read
 
 jobs:
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      run: ${{ steps.check.outputs.run }}
+      run: ${{ steps.check.outputs.run == 'true' && steps.calendar.outputs.trading_day != 'false' }}
     steps:
       - id: check
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
+          SKIP_IF_DONE: ${{ inputs.skip_if_done }}
           REPO: ${{ github.repository }}
           WORKFLOW_REF: ${{ github.workflow_ref }}
         run: |
-          if [ "$EVENT" != "schedule" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$EVENT" != "schedule" ] || [ "$SKIP_IF_DONE" = "false" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           FILE=$(basename "${WORKFLOW_REF%@*}")
           SINCE=$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)
           DONE=$(gh api "repos/$REPO/actions/workflows/$FILE/runs?event=workflow_dispatch&branch=main&created=%3E%3D$SINCE&per_page=50" \
@@ -40,3 +52,14 @@ jobs:
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
+      - if: inputs.skip_holidays && (github.event_name == 'schedule' || github.event.inputs.source == 'pg_cron')
+        continue-on-error: true
+        uses: actions/checkout@v5
+      - id: calendar
+        if: inputs.skip_holidays && (github.event_name == 'schedule' || github.event.inputs.source == 'pg_cron')
+        continue-on-error: true
+        env:
+          CRON: ${{ github.event.schedule }}
+        run: |
+          python3 -c "import yaml" 2>/dev/null || pip install --quiet pyyaml
+          python3 risk/trading_calendar.py --cron "$CRON"

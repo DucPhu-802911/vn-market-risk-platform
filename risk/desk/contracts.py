@@ -21,6 +21,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from risk.trading_calendar import trading_day_on_or_before
+
 UTC = timezone.utc
 try:
     VN_TIMEZONE = ZoneInfo("Asia/Ho_Chi_Minh")
@@ -56,16 +58,13 @@ def today_vn(now: datetime | None = None) -> date:
 
 
 def latest_closed_session_vn(now: datetime | None = None) -> date:
-    """The last weekday whose session has closed (15:00 ICT): the session an end-of-day run is for.
+    """The last session that has closed (15:00 ICT): the session an end-of-day run is for.
 
-    A run that starts or finishes after midnight ICT still belongs to the previous session. There is no
-    holiday calendar: after an exchange holiday this names the holiday, so an EOD publish is refused as stale.
+    A run that starts or finishes after midnight ICT, or on an exchange holiday, belongs to the session before.
     """
     ts = (datetime.now(UTC) if now is None else ensure_utc(now)).astimezone(VN_TIMEZONE)
     day = ts.date() if ts.hour >= 15 else ts.date() - timedelta(days=1)
-    while day.weekday() >= 5:
-        day -= timedelta(days=1)
-    return day
+    return trading_day_on_or_before(day)
 
 
 def validate_ratio_pct(value: Any) -> Decimal:

@@ -50,7 +50,10 @@ jobs:
   gate:
     permissions:
       actions: read
+      contents: read
     uses: ./.github/workflows/schedule_gate.yml
+    with:
+      skip_holidays: true
 
   phase1-heavy-ingest:
     needs: gate

@@ -30,8 +30,8 @@ run-name: "Daily EOD Market Ingestion${{ github.event.inputs.source == 'pg_cron'
 #   vars.DATABRICKS_JOB_ID     numeric job id of "vn-market-risk-daily-medallion" (optional)
 #   vars.PUBLISH_ARTIFACTS     "false" disables the scheduled commit-back (default: enabled)
 #
-# NOTE: on holidays or when a source is down nothing is appended, the dataset stays byte-identical and
-# as_of_date simply does not advance (see the refresh report printed in step 1).
+# NOTE: scheduled runs on exchange holidays end at the gate. When a source is down nothing is appended, the
+# dataset stays byte-identical and as_of_date simply does not advance (see the refresh report printed in step 1).
 
 on:
   schedule:
@@ -77,7 +77,18 @@ env:
   LOOKBACK_DAYS: ${{ github.event.inputs.lookback_days || '45' }}
 
 jobs:
+  gate:
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/schedule_gate.yml
+    with:
+      skip_if_done: false  # both daily runs work: the second repairs the first
+      skip_holidays: true
+
   eod-ingest:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

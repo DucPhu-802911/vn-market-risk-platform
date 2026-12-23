@@ -46,6 +46,7 @@ from risk.metrics import (
 )
 from risk.scoring import build_scorecard_records, compute_risk_scores, generate_alerts
 from risk.stress_test import run_canonical_stress_tests
+from risk.trading_calendar import closed_weekdays
 from risk.validation import (
     build_clean_adj_levels,
     run_survivorship_study,
@@ -815,6 +816,7 @@ def build_live_dashboard_bundle(
             "project_name": "VN Market Risk Platform",
             "as_of_date": as_of_str,
             "last_completed_session": expected_session.isoformat(),
+            "exchange_holidays": closed_weekdays(),
             "market_timezone": str(exp_cfg.get("market_timezone", "Asia/Ho_Chi_Minh")),
             "market_close_cutoff": str(exp_cfg.get("market_close_cutoff", "15:30")),
             "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1125,6 +1127,7 @@ def build_legacy_dashboard_bundle(
             "project_name": "VN Market Risk Platform",
             "as_of_date": as_of_str,
             "last_completed_session": expected_session.isoformat(),
+            "exchange_holidays": closed_weekdays(),
             "market_timezone": str(exp_cfg.get("market_timezone", "Asia/Ho_Chi_Minh")),
             "market_close_cutoff": str(exp_cfg.get("market_close_cutoff", "15:30")),
             "generated_at": generated_at,
