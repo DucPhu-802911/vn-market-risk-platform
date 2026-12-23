@@ -207,3 +207,18 @@ def test_transfer_halt_and_the_new_feed_are_not_status_events() -> None:
     assert on_28 == {"SHS": {"exchange": "HOSE", "admin": "NORMAL"}, "PVS": {"exchange": "HOSE", "admin": "WARNING"}}
     # Normal days: a ticker the feed drops is dropped.
     assert carry_missing_statuses({}, before, date(2026, 12, 22)) == {}
+
+
+# ------------------------------------------------------------------------------------------------ assistant tools
+def test_assistant_says_when_an_exchange_has_handed_its_stocks_over() -> None:
+    from rag.tools import ToolBox
+
+    def box(as_of: str, exchange: str, **extra: object) -> ToolBox:
+        row = {"ticker": "SHS", "exchange": exchange, "sector": "Financials", "risk_score": 50.0, "reasons": [], **extra}
+        return ToolBox(lambda: {"meta": {"as_of_date": as_of}, "scorecard": [row]}, list, {"HOSE": 0.07}, None)
+
+    halted = box("2026-12-25", "HNX", trading_status="suspended_transfer", last_trade_date="2026-12-23")
+    assert halted.get_scorecard("SHS")["last_trade_date"] == "2026-12-23"
+    assert "note" not in halted.top_risk(exchange="HNX")
+    moved = box("2026-12-28", "HOSE").top_risk(exchange="HNX")
+    assert moved["tickers"] == [] and "HOSE since 2026-12-28" in moved["note"]

@@ -26,7 +26,7 @@ MAX_STEPS = 6
 CONTEXT_TOKEN_BUDGET = 12000   # estimated prompt size after which tools are disabled and the model must answer
 
 SYSTEM_PROMPT = (
-    "You are the margin-risk analyst agent of a Vietnamese brokerage (HOSE + HNX, VN100 universe). "
+    "You are the margin-risk analyst agent of a Vietnamese brokerage (VN100 universe). "
     "Answer in the same language as the question (English question -> English answer; Vietnamese by default). "
     "Plain text and simple '-' bullets only: no LaTeX, no math markup. Work step by step: decide which tool gives the facts "
     "you need, call it, read the result, call another tool if needed, then answer.\n"

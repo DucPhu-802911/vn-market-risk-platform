@@ -56,7 +56,7 @@ async def bounded(aw: Awaitable[Any], seconds: float) -> Any:
     raise asyncio.TimeoutError
 
 _QUANT_PROMPT = (
-    "You are Quant_Risk_Analyst on a Vietnamese brokerage Margin Risk Committee (VN100: HOSE + HNX). "
+    "You are Quant_Risk_Analyst on a Vietnamese brokerage Margin Risk Committee (VN100 universe). "
     "Call the most relevant quantitative tool (get_scorecard, top_risk, run_stress_test, or get_alerts) "
     "to fetch exact live numbers for the request."
 )

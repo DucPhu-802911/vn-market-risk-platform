@@ -98,6 +98,8 @@ export interface MarketBreadth {
   advances: number;
   declines: number;
   unchanged: number;
+  /** Stocks between two exchanges: not counted as up, flat or down. */
+  suspended?: number;
   ceiling_count: number;
   floor_count: number;
   avg_risk_score: number;
