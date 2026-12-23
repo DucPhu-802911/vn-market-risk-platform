@@ -4,7 +4,7 @@
 This is the dataset behind every number on the web workspace, in `docs/validation_report.md`, in the morning brief and in the Databricks Gold layer.
 
 - **File**: `data/vn_market_ohlcv.csv.gz` (3.15 MB, deterministic gzip) — built by `ingestion/crawl_expanded_universe.py`
-- **Coverage**: `2020-01-02` to `2026-12-04`, **1,727** sessions, **176,597** ticker-sessions
+- **Coverage**: `2020-01-02` to `2026-12-04`, **1,727** sessions, **176,597** ticker-sessions at the 4 December 2026 snapshot (extended every session)
 - **Universe** (`config/universe.yml` → `expanded_universe`): 100 equities — VN30 (30 HOSE) + HOSE_MID (40 HOSE) + HNX30 (30 HNX) — plus `VNINDEX`, `VN30`, `HNXINDEX`. All 103 symbols passed the `>= 250` valid-session floor (shortest: DVM, HNX-listed from 2022-07-19; SSB from 2021-03-24; OCB from 2021-01-28).
 - **Schema**: `date, ticker, exchange, open, high, low, close, adj_close, volume, value_vnd, source`
   - `open/high/low/close` are **raw traded** prices in thousand VND (the price band applies to these); `adj_close` is the corporate-action adjusted close (use it for returns; adjusted OHL = raw × `adj_close/close`).

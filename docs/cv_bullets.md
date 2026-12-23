@@ -134,11 +134,11 @@ Sources: `docs/rag_eval_report.md` (offline retrieval and live agent evaluation)
 ### English
 - Built a **RAG pipeline over Vietnamese securities regulations**: **10** regulation documents (the Securities Law 54/2019; Circulars 120/121-2020, 96/2020 and 68/2024; margin-trading rules 87/QĐ-UBCK and amendment 1205/QĐ-UBCK; HOSE/HNX trading rules) plus 4 internal methodology documents.
   - **Parsing:** PDF and HTML.
-  - **Chunking:** **597** chunks that follow the legal structure (one Điều per chunk, long articles split by khoản) and carry exact citations, such as "87/QĐ-UBCK, Quy chế, Điều 9".
+  - **Chunking:** **622** chunks that follow the legal structure (one Điều per chunk, long articles split by khoản) and carry exact citations, such as "87/QĐ-UBCK, Quy chế, Điều 9".
   - **Embedding and search:** `gemini-embedding-001` vectors, served from an in-process **Qdrant** collection inside **FastAPI**.
-- Evaluated retrieval offline in CI on **35** labelled VI/EN questions. Dense vectors reached **100% hit@5 / MRR 0.938**, against **74.3% / 0.681** for BM25 and **88.6% / 0.767** for equal-weight RRF hybrid. I chose dense retrieval with a BM25 fallback from this evaluation, and did not tune fusion weights on the test set.
+- Evaluated retrieval offline in CI on **35** labelled VI/EN questions. Dense vectors reached **100% hit@5 / MRR 0.938**, against **74.3% / 0.679** for BM25 and **91.4% / 0.771** for equal-weight RRF hybrid. I chose dense retrieval with a BM25 fallback from this evaluation, and did not tune fusion weights on the test set.
 - Built **three AI agent runtimes** sharing the same 5 tools (scorecard, top risk, 5,000-account stress test, alerts, regulation RAG) and numeric anti-hallucination guard:
-  - **Custom ReAct** (`rag/agent.py`): native Gemini function calling with step/token budgets, structured JSON logs. Live eval on 10 questions (run 2026-12-06, before the 597-chunk index): 10/10 guard pass and tool choice, 6/6 regulation questions cited, 2.9 s median.
+  - **Custom ReAct** (`rag/agent.py`): native Gemini function calling with step/token budgets, structured JSON logs. Live eval on 10 questions (run 2026-12-06, before the current index): 10/10 guard pass and tool choice, 6/6 regulation questions cited, 2.9 s median.
   - **LangChain / LangGraph ReAct** (`rag/langchain_agent.py`): Pydantic `StructuredTool` wrappers in a LangGraph `StateGraph` + `ToolNode` + `tools_condition` ReAct loop with `ChatGoogleGenerativeAI` (`POST /api/ai/agent`, `engine="langchain"`).
   - **AutoGen 3-Agent Margin Risk Committee** (`rag/autogen_committee.py`): `RoundRobinGroupChat` (`Quant_Risk_Analyst` → `Compliance_Officer` → `Risk_Committee_Chair`) over Gemini's OpenAI-compatible endpoint (`POST /api/ai/committee`).
 - Debugged production LLM issues:
@@ -154,11 +154,11 @@ Sources: `docs/rag_eval_report.md` (offline retrieval and live agent evaluation)
 ### Tiếng Việt
 - Xây dựng **pipeline RAG trên văn bản pháp luật chứng khoán Việt Nam**: **10** văn bản (Luật Chứng khoán 54/2019; Thông tư 120/121-2020, 96/2020 và 68/2024; Quy chế ký quỹ 87/QĐ-UBCK và Quyết định sửa đổi 1205/QĐ-UBCK; quy chế giao dịch HOSE/HNX) cùng 4 tài liệu phương pháp nội bộ.
   - **Đọc tài liệu:** PDF và HTML.
-  - **Chia đoạn:** **597** đoạn theo cấu trúc pháp lý (mỗi đoạn một Điều, Điều dài thì tách theo khoản), mỗi đoạn có trích dẫn chính xác, ví dụ "87/QĐ-UBCK, Quy chế, Điều 9".
+  - **Chia đoạn:** **622** đoạn theo cấu trúc pháp lý (mỗi đoạn một Điều, Điều dài thì tách theo khoản), mỗi đoạn có trích dẫn chính xác, ví dụ "87/QĐ-UBCK, Quy chế, Điều 9".
   - **Embedding và tìm kiếm:** vector `gemini-embedding-001`, lưu trên **Qdrant** chạy ngay trong **FastAPI**.
-- Đánh giá truy hồi offline trong CI trên **35** câu hỏi Việt/Anh có gán nhãn. Tìm kiếm vector đạt **100% hit@5 / MRR 0,938**, so với **74,3% / 0,681** của BM25 và **88,6% / 0,767** của hybrid RRF trọng số đều. Từ kết quả này, tôi chọn tìm kiếm vector, có BM25 dự phòng, và không tinh chỉnh trọng số trên chính tập đánh giá.
+- Đánh giá truy hồi offline trong CI trên **35** câu hỏi Việt/Anh có gán nhãn. Tìm kiếm vector đạt **100% hit@5 / MRR 0,938**, so với **74.3% / 0.679** của BM25 và **91.4% / 0.771** của hybrid RRF trọng số đều. Từ kết quả này, tôi chọn tìm kiếm vector, có BM25 dự phòng, và không tinh chỉnh trọng số trên chính tập đánh giá.
 - Xây dựng **ba runtime AI agent** dùng chung 5 tool (scorecard, top rủi ro, stress test 5.000 tài khoản, cảnh báo, tra cứu quy định) và bộ kiểm tra số liệu chống bịa:
-  - **Custom ReAct** (`rag/agent.py`): function calling trực tiếp trên Gemini, có giới hạn bước/token, log JSON có cấu trúc. Đánh giá trực tiếp 10 câu (chạy ngày 06/12/2026, trước khi có chỉ mục 597 đoạn): 10/10 câu qua bộ kiểm tra số liệu và chọn đúng tool, 6/6 câu hỏi về quy định có trích dẫn, độ trễ trung vị 2,9 giây.
+  - **Custom ReAct** (`rag/agent.py`): function calling trực tiếp trên Gemini, có giới hạn bước/token, log JSON có cấu trúc. Đánh giá trực tiếp 10 câu (chạy ngày 06/12/2026, trước khi có chỉ mục hiện tại): 10/10 câu qua bộ kiểm tra số liệu và chọn đúng tool, 6/6 câu hỏi về quy định có trích dẫn, độ trễ trung vị 2,9 giây.
   - **LangChain / LangGraph ReAct** (`rag/langchain_agent.py`): bọc 5 tool thành `StructuredTool` (Pydantic) chạy trong vòng lặp ReAct LangGraph (`StateGraph` + `ToolNode` + `tools_condition`) với `ChatGoogleGenerativeAI` (`POST /api/ai/agent`, `engine="langchain"`).
   - **AutoGen 3-Agent Margin Risk Committee** (`rag/autogen_committee.py`): `RoundRobinGroupChat` gồm `Quant_Risk_Analyst` → `Compliance_Officer` → `Risk_Committee_Chair` qua endpoint tương thích OpenAI của Gemini (`POST /api/ai/committee`).
 - Xử lý lỗi LLM khi chạy thật:

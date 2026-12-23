@@ -27,6 +27,13 @@ from rag.corpus import (  # noqa: E402
 )
 
 
+def snapshot_internal_docs() -> None:
+    """Snapshots, so the index does not drift when the daily report is regenerated."""
+    for src in INTERNAL_DOCS:
+        (TEXT_DIR / f"{src.doc_id}.txt").write_text(extract_source(src, None) + "\n", encoding="utf-8", newline="\n")
+        print(f"{src.doc_id:24s} snapshot")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -35,6 +42,11 @@ def main() -> None:
         "--repair-committed",
         action="store_true",
         help="Apply the text-level extractor fixes (split dates, download labels) to the committed snapshots",
+    )
+    mode.add_argument(
+        "--internal",
+        action="store_true",
+        help="Refresh only the snapshots of the project's own docs (then rebuild the index)",
     )
     parser.add_argument(
         "--only",
@@ -53,6 +65,9 @@ def main() -> None:
                 path.write_text(new, encoding="utf-8", newline="\n")
             print(f"{src.doc_id:24s} {'repaired' if new != old else 'unchanged'}")
         return
+    if args.internal:
+        snapshot_internal_docs()
+        return
     TEXT_DIR.mkdir(parents=True, exist_ok=True)
     if args.only:
         by_id = {src.doc_id: src for src in REGULATIONS}
@@ -68,11 +83,7 @@ def main() -> None:
         (TEXT_DIR / f"{src.doc_id}.txt").write_text(header + text + "\n", encoding="utf-8", newline="\n")
         print(f"{src.doc_id:24s} {len(text):>8,} chars")
     if not args.only:
-        for src in INTERNAL_DOCS:  # snapshot: the index must not drift when the daily report is regenerated
-            (TEXT_DIR / f"{src.doc_id}.txt").write_text(
-                extract_source(src, None) + "\n", encoding="utf-8", newline="\n"
-            )
-            print(f"{src.doc_id:24s} snapshot")
+        snapshot_internal_docs()
     write_sources_json()
     print(f"[OK] {len(targets)} regulations -> {TEXT_DIR}")
 

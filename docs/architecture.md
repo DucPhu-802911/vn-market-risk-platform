@@ -153,7 +153,7 @@ flowchart TD
     end
 
     subgraph MEMOBR["Phase 4 Memo, Guard & RAG Branch"]
-        RAG["Regulation RAG (rag/retriever.py)<br/>597 chunks (Qdrant / BM25 fallback)"]
+        RAG["Regulation RAG (rag/retriever.py)<br/>622 chunks (Qdrant / BM25 fallback)"]
         MEMO["Daily Risk Memo (risk/desk/memo.py)<br/>5-section VI deterministic template default<br/>(memo.llm_enabled: false; zero account_id PII)"]
         GUARD{"Numeric & Citation Guard<br/>verify_numeric_grounding + [n] refs"}
     end
