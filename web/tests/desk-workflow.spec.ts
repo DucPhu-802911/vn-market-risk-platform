@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { type Locator, expect, test, type Page } from '@playwright/test';
 
 const WS_GEN2_ID = '11111111-1111-4111-8111-111111111112';
 const WS_GEN3_ID = '11111111-1111-4111-8111-111111111113';
@@ -1206,6 +1206,26 @@ async function installDeskMocks(page: Page, state: MockServerState) {
   });
 }
 
+/** Rows open the review pane; decisions are made there. */
+async function openProposal(panel: Locator, ticker: string) {
+  await panel.locator('[data-testid="proposals-table"] tbody tr', { hasText: ticker }).click();
+  await expect(panel.getByRole('region', { name: 'Proposal review' })).toContainText(ticker);
+}
+async function startOverride(panel: Locator, ticker: string, ratio: string, reason: string) {
+  await openProposal(panel, ticker);
+  await panel.getByRole('radio', { name: 'Override ratio' }).check();
+  await panel.getByLabel('New margin ratio').selectOption(ratio);
+  await panel.getByLabel(/Reason for decision/).fill(reason);
+}
+async function saveDecision(panel: Locator) {
+  await panel.getByRole('button', { name: 'Save decision' }).click();
+}
+async function acceptProposal(panel: Locator, ticker: string) {
+  await openProposal(panel, ticker);
+  await saveDecision(panel);
+  await expect(panel.locator('tr', { hasText: ticker })).toContainText(/decided/i);
+}
+
 test('desk_roles_versions_and_exports', async ({ page }) => {
   const state = createInitialState();
   await installDeskMocks(page, state);
@@ -1228,23 +1248,25 @@ test('desk_roles_versions_and_exports', async ({ page }) => {
   // Visitor cannot decide
   const proposalsPanel = page.locator('[data-panel-id="proposals"]');
   await expect(proposalsPanel.getByText(/Read-only visitor/i)).toBeVisible();
-  await expect(proposalsPanel.getByRole('button', { name: /^Approve$/i })).toHaveCount(0);
+  await expect(proposalsPanel.getByRole('button', { name: 'Save decision' })).toHaveCount(0);
 
   // Check HBS regulatory details, source link, null p_ineligible as Unavailable, and evidence date
   const hbsRow = proposalsPanel.locator('tr', { hasText: 'HBS' });
   await expect(hbsRow).toContainText('40%');
   await expect(hbsRow).toContainText('0%');
   await expect(hbsRow).toContainText(/Unavailable/i);
-  await expect(hbsRow).toContainText('2026-12-11');
-  const regLink = hbsRow.locator('a[href="https://hnx.vn/hbs"]');
+  await expect(hbsRow).toContainText('11 Dec 2026');
+  await openProposal(proposalsPanel, 'HBS');
+  const regLink = proposalsPanel.locator('a[href="https://hnx.vn/hbs"]');
   await expect(regLink).toBeVisible();
 
   // CALL panel: synthetic book, approved v1, 0.68 -> 0.75555556, VND 25,000,000 shortfall, DATA_MISSING group
   const callPanel = page.locator('[data-panel-id="calls"]');
   await expect(callPanel).toContainText(/Synthetic Book/i);
   await expect(callPanel).toContainText(/Policy v1/i);
-  await expect(callPanel).toContainText('0.68');
-  await expect(callPanel).toContainText('0.75555556');
+  await expect(callPanel).toContainText('68.0%');
+  await expect(callPanel).toContainText('75.6%');
+  await expect(callPanel.getByTitle('Exact ratio 0.75555556')).toBeAttached();
   await expect(callPanel).toContainText('25,000,000');
   await expect(callPanel).toContainText('ACC-MISS');
   await expect(callPanel).toContainText('DATA_MISSING');
@@ -1256,20 +1278,18 @@ test('desk_roles_versions_and_exports', async ({ page }) => {
 
   // Maker cannot submit empty/whitespace override reason on AAA
   const aaaRow = proposalsPanel.locator('tr', { hasText: 'AAA' });
-  await aaaRow.getByRole('button', { name: /Override/i }).click();
-  await proposalsPanel.getByLabel(/Override Ratio/i).selectOption('30');
-  await proposalsPanel.getByLabel(/Override Reason/i).fill('   ');
-  await proposalsPanel.getByRole('button', { name: /Submit Override/i }).click();
-  await expect(proposalsPanel.getByText(/Override reason is required/i)).toBeVisible();
+  await startOverride(proposalsPanel, 'AAA', '30', '   ');
+  await saveDecision(proposalsPanel);
+  await expect(proposalsPanel.getByText(/override needs a reason/i)).toBeVisible();
 
   // Valid override on AAA (40% -> 30%, reason "liquidity cut")
-  await proposalsPanel.getByLabel(/Override Reason/i).fill('liquidity cut');
-  await proposalsPanel.getByRole('button', { name: /Submit Override/i }).click();
+  await proposalsPanel.getByLabel(/Reason for decision/).fill('liquidity cut');
+  await saveDecision(proposalsPanel);
   await expect(aaaRow).toContainText('liquidity cut');
   await expect(aaaRow).toContainText(/decided/i);
 
   // Approve HBS regulatory removal
-  await hbsRow.getByRole('button', { name: /^Approve$/i }).click();
+  await acceptProposal(proposalsPanel, 'HBS');
   await expect(hbsRow).toContainText(/decided/i);
 
   // Create and submit batch as Maker
@@ -1322,14 +1342,14 @@ test('desk_roles_versions_and_exports', async ({ page }) => {
 
   // Audit panel: paginated transitions & policy diff (v2 vs v1)
   await auditPanel.getByRole('button', { name: /^Audit Log/i }).click();
-  await expect(auditPanel).toContainText('approve_batch');
+  await expect(auditPanel).toContainText('Approve batch');
   const loadMoreBtn = auditPanel.getByRole('button', { name: /Load More/i });
   for (let step = 0; step < 5 && (await loadMoreBtn.isVisible()); step += 1) {
     const prevRows = await auditPanel.locator('[data-testid="audit-log-table"] tbody tr').count();
     await loadMoreBtn.click();
     await expect(auditPanel.locator('[data-testid="audit-log-table"] tbody tr')).not.toHaveCount(prevRows);
   }
-  await expect(auditPanel).toContainText('bootstrap_policy');
+  await expect(auditPanel).toContainText('Bootstrap policy');
 
   await auditPanel.getByRole('button', { name: /^Policy History/i }).click();
   await expect(auditPanel).toContainText(/v2/i);
@@ -1370,24 +1390,25 @@ test('desk_refresh_and_layout', async ({ page }) => {
   state.forceNextDecision409 = true;
   const proposalsPanel = page.locator('[data-panel-id="proposals"]');
   const aaaRow = proposalsPanel.locator('tr', { hasText: 'AAA' });
-  await aaaRow.getByRole('button', { name: /Override/i }).click();
-  await proposalsPanel.getByLabel(/Override Ratio/i).selectOption('30');
-  await proposalsPanel.getByLabel(/Override Reason/i).fill('keep my liquidity cut rationale');
-  await proposalsPanel.getByRole('button', { name: /Submit Override/i }).click();
+  await startOverride(proposalsPanel, 'AAA', '30', 'keep my liquidity cut rationale');
+  await saveDecision(proposalsPanel);
 
   await expect(proposalsPanel).toContainText(/409/);
   await expect(proposalsPanel).toContainText(/review.*new evidence/i);
-  await expect(proposalsPanel.getByTestId('override-editor')).toContainText(/Rev 2.*2026-12-12/);
-  await expect(proposalsPanel.getByLabel(/Override Reason/i)).toHaveValue('keep my liquidity cut rationale');
-  await expect(aaaRow).toContainText('2026-12-12');
+  await expect(proposalsPanel.getByTestId('override-editor')).toBeVisible();
+  await expect(proposalsPanel.getByRole('region', { name: 'Proposal review' })).toContainText(/12 Dec 2026, revision 2/);
+  await expect(proposalsPanel.getByLabel(/Reason for decision/)).toHaveValue('keep my liquidity cut rationale');
+  await expect(aaaRow).toContainText('12 Dec 2026');
 
   // Decide HBS so we have a selection, then trigger nightly workspace rotation (409 workspace_retired)
   const hbsRow = proposalsPanel.locator('tr', { hasText: 'HBS' });
-  await hbsRow.getByRole('button', { name: /^Approve$/i }).click();
+  await acceptProposal(proposalsPanel, 'HBS');
   const rowCheckbox = proposalsPanel.locator('[data-testid="proposals-table"] input[type="checkbox"]').first();
   await expect(rowCheckbox).toBeChecked();
+  await openProposal(proposalsPanel, 'AAA');
+  await expect(proposalsPanel.getByLabel(/Reason for decision/)).toHaveValue('keep my liquidity cut rationale');
   state.forceNextMutationRetired409 = true;
-  await proposalsPanel.getByRole('button', { name: /Submit Override/i }).click();
+  await saveDecision(proposalsPanel);
   await expect(page.locator('[data-testid="desk-generation-badge"]')).toContainText(/Gen 3/i);
   await expect(page.getByText(/rotated to generation 3/i)).toBeVisible();
   await expect(proposalsPanel.locator('[data-testid="proposals-table"] input[type="checkbox"]:checked')).toHaveCount(0);
@@ -1397,7 +1418,7 @@ test('desk_refresh_and_layout', async ({ page }) => {
   await proposalsPanel.getByRole('button', { name: /Refresh/i }).click();
   await expect(proposalsPanel.getByTestId('proposals-stale-badge')).toBeVisible();
   await expect(proposalsPanel).toContainText('HBS');
-  await expect(proposalsPanel.getByRole('button', { name: /^Approve$/i })).toHaveCount(0);
+  await expect(proposalsPanel.getByRole('button', { name: 'Save decision' })).toBeDisabled();
   state.forceOffline503 = false;
   await proposalsPanel.getByRole('button', { name: /Refresh/i }).click();
   await expect(proposalsPanel.getByTestId('proposals-stale-badge')).toHaveCount(0);
@@ -1408,6 +1429,7 @@ test('desk_refresh_and_layout', async ({ page }) => {
   await expect(page.getByRole('button', { name: /Editing Grid/i })).toBeVisible();
 
   const auditHandle = page.locator('[data-panel-id="audit"] .panel-drag-handle');
+  await auditHandle.scrollIntoViewIfNeeded();
   const handleBox = await auditHandle.boundingBox();
   expect(handleBox).not.toBeNull();
   if (handleBox) {
@@ -1550,11 +1572,9 @@ test('desk_checker_fresh_context_inspects_frozen_batch_before_approval', async (
   await expect(makerPage.locator('[data-testid="desk-role-badge"]')).toContainText(/MAKER/i);
 
   const makerProposals = makerPage.locator('[data-panel-id="proposals"]');
-  await makerProposals.locator('tr', { hasText: 'AAA' }).getByRole('button', { name: /Override/i }).click();
-  await makerProposals.getByLabel(/Override Ratio/i).selectOption('30');
-  await makerProposals.getByLabel(/Override Reason/i).fill('liquidity cut');
-  await makerProposals.getByRole('button', { name: /Submit Override/i }).click();
-  await makerProposals.locator('tr', { hasText: 'HBS' }).getByRole('button', { name: /^Approve$/i }).click();
+  await startOverride(makerProposals, 'AAA', '30', 'liquidity cut');
+  await saveDecision(makerProposals);
+  await acceptProposal(makerProposals, 'HBS');
   await makerProposals.getByRole('button', { name: /Create Batch/i }).click();
   await makerProposals.getByRole('button', { name: /Submit Batch/i }).click();
   await expect(makerProposals).toContainText(/submitted/i);
@@ -1607,11 +1627,9 @@ test('desk_rehydrates_persisted_decisions_across_reload', async ({ page }) => {
   await expect(page.locator('[data-testid="desk-role-badge"]')).toContainText(/MAKER/i);
 
   const proposalsPanel = page.locator('[data-panel-id="proposals"]');
-  await proposalsPanel.locator('tr', { hasText: 'AAA' }).getByRole('button', { name: /Override/i }).click();
-  await proposalsPanel.getByLabel(/Override Ratio/i).selectOption('30');
-  await proposalsPanel.getByLabel(/Override Reason/i).fill('liquidity cut');
-  await proposalsPanel.getByRole('button', { name: /Submit Override/i }).click();
-  await proposalsPanel.locator('tr', { hasText: 'HBS' }).getByRole('button', { name: /^Approve$/i }).click();
+  await startOverride(proposalsPanel, 'AAA', '30', 'liquidity cut');
+  await saveDecision(proposalsPanel);
+  await acceptProposal(proposalsPanel, 'HBS');
 
   // Reload the page BEFORE creating a batch
   await page.reload();
@@ -1623,7 +1641,7 @@ test('desk_rehydrates_persisted_decisions_across_reload', async ({ page }) => {
   const hbsRow = proposalsPanel.locator('tr', { hasText: 'HBS' });
   await expect(aaaRow).toContainText('Override 30%');
   await expect(aaaRow).toContainText('liquidity cut');
-  await expect(hbsRow).toContainText('Approved 0%');
+  await expect(hbsRow).toContainText('Accepted 0%');
 
   const aaaCheck = proposalsPanel.getByLabel('Select AAA for batch');
   const hbsCheck = proposalsPanel.getByLabel('Select HBS for batch');
@@ -1650,16 +1668,14 @@ test('desk_maximize_preserves_override_draft_selections_and_retry_key', async ({
 
   const proposalsPanel = page.locator('[data-panel-id="proposals"]');
   // Approve HBS so it is selected in the table
-  await proposalsPanel.locator('tr', { hasText: 'HBS' }).getByRole('button', { name: /^Approve$/i }).click();
+  await acceptProposal(proposalsPanel, 'HBS');
   await expect(proposalsPanel.getByLabel('Select HBS for batch')).toBeChecked();
 
   // Open AAA override draft and fail the first submit with 503 to establish an Idempotency-Key
-  await proposalsPanel.locator('tr', { hasText: 'AAA' }).getByRole('button', { name: /Override/i }).click();
-  await proposalsPanel.getByLabel(/Override Ratio/i).selectOption('30');
-  await proposalsPanel.getByLabel(/Override Reason/i).fill('draft survives maximize');
+  await startOverride(proposalsPanel, 'AAA', '30', 'draft survives maximize');
   state.forceNextDecision503 = true;
   const keysBefore = state.decisionIdempotencyKeys.length;
-  await proposalsPanel.getByRole('button', { name: /Submit Override/i }).click();
+  await saveDecision(proposalsPanel);
   await expect(proposalsPanel).toContainText(/503/);
   expect(state.decisionIdempotencyKeys.length).toBe(keysBefore + 1);
   const firstRetryKey = state.decisionIdempotencyKeys[keysBefore];
@@ -1669,29 +1685,29 @@ test('desk_maximize_preserves_override_draft_selections_and_retry_key', async ({
   const dialog = page.locator('[role="dialog"]');
   await expect(dialog).toBeVisible();
   await expect(page.locator('[data-testid="proposals-table"]')).toHaveCount(1);
-  await expect(dialog.getByLabel(/Override Reason/i)).toHaveValue('draft survives maximize');
-  await expect(dialog.getByLabel(/Override Ratio/i)).toHaveValue('30');
+  await expect(dialog.getByLabel(/Reason for decision/)).toHaveValue('draft survives maximize');
+  await expect(dialog.getByLabel('New margin ratio')).toHaveValue('30');
   await expect(dialog.getByLabel('Select HBS for batch')).toBeChecked();
 
   // Restore with Escape: draft and selections still intact
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  await expect(proposalsPanel.getByLabel(/Override Reason/i)).toHaveValue('draft survives maximize');
-  await expect(proposalsPanel.getByLabel(/Override Ratio/i)).toHaveValue('30');
+  await expect(proposalsPanel.getByLabel(/Reason for decision/)).toHaveValue('draft survives maximize');
+  await expect(proposalsPanel.getByLabel('New margin ratio')).toHaveValue('30');
   await expect(proposalsPanel.getByLabel('Select HBS for batch')).toBeChecked();
 
   // After a 503 marks the panel stale, Submit Override stays disabled until a successful Refresh,
   // which must preserve both the draft and the retry Idempotency-Key.
   await expect(proposalsPanel.getByTestId('proposals-stale-badge')).toBeVisible();
-  await expect(proposalsPanel.getByRole('button', { name: /Submit Override/i })).toBeDisabled();
+  await expect(proposalsPanel.getByRole('button', { name: 'Save decision' })).toBeDisabled();
   await proposalsPanel.getByRole('button', { name: /Refresh/i }).click();
   await expect(proposalsPanel.getByTestId('proposals-stale-badge')).toHaveCount(0);
-  await expect(proposalsPanel.getByLabel(/Override Reason/i)).toHaveValue('draft survives maximize');
-  await expect(proposalsPanel.getByLabel(/Override Ratio/i)).toHaveValue('30');
-  await expect(proposalsPanel.getByRole('button', { name: /Submit Override/i })).toBeEnabled();
+  await expect(proposalsPanel.getByLabel(/Reason for decision/)).toHaveValue('draft survives maximize');
+  await expect(proposalsPanel.getByLabel('New margin ratio')).toHaveValue('30');
+  await expect(proposalsPanel.getByRole('button', { name: 'Save decision' })).toBeEnabled();
 
   // Retry submit after refresh: must reuse the EXACT same Idempotency-Key!
-  await proposalsPanel.getByRole('button', { name: /Submit Override/i }).click();
+  await saveDecision(proposalsPanel);
   await expect(proposalsPanel.locator('tr', { hasText: 'AAA' })).toContainText('draft survives maximize');
   expect(state.decisionIdempotencyKeys[keysBefore + 1]).toBe(firstRetryKey);
 });
@@ -1715,7 +1731,7 @@ test('desk_sign_out_clears_auth_on_visitor_failure_and_signed_out_event', async 
   await expect(page.locator('[data-testid="desk-role-badge"]')).toContainText(/VISITOR/i);
   const proposalsPanel = page.locator('[data-panel-id="proposals"]');
   await expect(proposalsPanel.getByText(/Read-only visitor/i)).toBeVisible();
-  await expect(proposalsPanel.getByRole('button', { name: /^Approve$/i })).toHaveCount(0);
+  await expect(proposalsPanel.getByRole('button', { name: 'Save decision' })).toHaveCount(0);
 
   // Subsequent panel refresh must NOT send the previous bearer token
   state.observedAuthHeaders = [];
@@ -1745,7 +1761,7 @@ test('desk_sign_out_clears_auth_on_visitor_failure_and_signed_out_event', async 
   // First tab MUST react to SIGNED_OUT and clear both local and parent auth immediately
   await expect(page.locator('[data-testid="desk-role-badge"]')).toContainText(/VISITOR/i);
   await expect(proposalsPanel.getByText(/Read-only visitor/i)).toBeVisible();
-  await expect(proposalsPanel.getByRole('button', { name: /^Approve$/i })).toHaveCount(0);
+  await expect(proposalsPanel.getByRole('button', { name: 'Save decision' })).toHaveCount(0);
   state.observedAuthHeaders = [];
   await proposalsPanel.getByRole('button', { name: /Refresh/i }).click();
   await expect.poll(() => state.observedAuthHeaders.some((h) => h.path.endsWith('/proposals'))).toBe(true);
@@ -1819,6 +1835,8 @@ test('desk_batches_pagination_accesses_older_pending_batch', async ({ page }) =>
   await page.locator('.sidebar button[title="Risk Desk [DESK]"]').click();
 
   await page.getByRole('button', { name: /Sign In as Maker/i }).click();
+  const proposalsPanel = page.locator('[data-panel-id="proposals"]');
+  await proposalsPanel.getByRole('tab', { name: 'Batches' }).click();
   const batchesSection = page.getByTestId('desk-batches-section');
   await expect(batchesSection.getByRole('button', { name: /Load More Batches/i })).toBeVisible();
   await expect(batchesSection).not.toContainText(olderDraftId.slice(0, 8));
@@ -1826,7 +1844,8 @@ test('desk_batches_pagination_accesses_older_pending_batch', async ({ page }) =>
   await batchesSection.getByRole('button', { name: /Load More Batches/i }).click();
   const olderDraftRow = batchesSection.locator('tr', { hasText: olderDraftId.slice(0, 8) });
   await expect(olderDraftRow).toBeVisible();
-  await olderDraftRow.getByRole('button', { name: /Submit Batch/i }).click();
+  await olderDraftRow.click();
+  await proposalsPanel.getByRole('button', { name: /Submit Batch/i }).click();
   await expect(olderDraftRow).toContainText(/submitted/i);
 
   // Checker can also page to the older submitted batch, inspect its frozen evidence, and approve it
@@ -1834,11 +1853,12 @@ test('desk_batches_pagination_accesses_older_pending_batch', async ({ page }) =>
   await page.getByRole('button', { name: /Sign In as Checker/i }).click();
   await expect(page.locator('[data-testid="desk-role-badge"]')).toContainText(/CHECKER/i);
   await batchesSection.getByRole('button', { name: /Load More Batches/i }).click();
-  const olderSubmittedRow = batchesSection.locator('tr', { hasText: olderSubmittedId.slice(0, 8) });
+  const olderSubmittedRow = batchesSection.getByRole('row', { name: olderSubmittedId.slice(0, 8) });
   await expect(olderSubmittedRow).toBeVisible();
-  const olderDetail = batchesSection.getByTestId(`batch-detail-${olderSubmittedId}`);
+  await olderSubmittedRow.click();
+  const olderDetail = proposalsPanel.getByTestId(`batch-detail-${olderSubmittedId}`);
   await expect(olderDetail).toContainText('older batch liquidity cut');
-  await olderSubmittedRow.getByRole('button', { name: /Approve Batch/i }).click();
+  await proposalsPanel.getByRole('button', { name: /Approve Batch/i }).click();
   await expect(olderSubmittedRow).toContainText(/approved/i);
 });
 
@@ -1910,7 +1930,7 @@ test('memo_draft_edit_citations_and_checker_approval', async ({ page }) => {
   // Visitor: full read-only memo, citations inspectable, no mutation controls
   await expect(memoPanel.getByTestId('memo-section-market_overview')).toContainText('2026-12-11');
   await expect(memoPanel.getByTestId('memo-guard-badge')).toContainText(/guard passed/i);
-  for (const name of [/Tạo \/ Làm mới nháp/, /Chỉnh sửa/, /Trình duyệt/, /Phê duyệt/]) {
+  for (const name of [/Create or refresh draft/, /^Edit$/, /Submit for review/, /Approve memo/]) {
     await expect(memoPanel.getByRole('button', { name })).toHaveCount(0);
   }
   await memoPanel.getByTestId('memo-cite-1').click();
@@ -1920,9 +1940,9 @@ test('memo_draft_edit_citations_and_checker_approval', async ({ page }) => {
   // Maker drafts, edits a Vietnamese section, and the unsaved text survives maximize/Escape
   await page.getByRole('button', { name: /Sign In as Maker/i }).click();
   await expect(page.locator('[data-testid="desk-role-badge"]')).toContainText(/MAKER/i);
-  await memoPanel.getByRole('button', { name: /Tạo \/ Làm mới nháp/ }).click();
+  await memoPanel.getByRole('button', { name: /Create or refresh draft/ }).click();
   await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
   const editor = memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/);
   const edited = '- 2026-12-11 | LGC (HOSE): chậm công bố thông tin.\n- Ghi chú bàn rủi ro: theo dõi thanh khoản.';
   await editor.fill(edited);
@@ -1932,27 +1952,27 @@ test('memo_draft_edit_citations_and_checker_approval', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(editor).toHaveValue(edited);
-  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await memoPanel.getByRole('button', { name: /Save changes/ }).click();
   await expect(memoPanel.getByTestId('memo-guard-badge')).toContainText(/Maker edit/);
   await expect(memoPanel.getByTestId('memo-section-disclosures_and_watch')).toContainText('theo dõi thanh khoản');
-  await memoPanel.getByRole('button', { name: /Trình duyệt/ }).click();
+  await memoPanel.getByRole('button', { name: /Submit for review/ }).click();
   await expect(memoPanel.getByTestId('memo-status')).toHaveText('submitted');
-  await expect(memoPanel.getByRole('button', { name: /Phê duyệt/ })).toHaveCount(0); // maker cannot approve
+  await expect(memoPanel.getByRole('button', { name: /Approve memo/ })).toHaveCount(0); // maker cannot approve
 
   // Checker approves (reject needs a non-blank reason)
   await page.getByRole('button', { name: /Sign Out/i }).click();
   await page.getByRole('button', { name: /Sign In as Checker/i }).click();
   await expect(page.locator('[data-testid="desk-role-badge"]')).toContainText(/CHECKER/i);
-  await expect(memoPanel.getByRole('button', { name: /^Từ chối$/ })).toBeDisabled();
-  await memoPanel.getByPlaceholder(/Lý do từ chối/).fill('   ');
-  await expect(memoPanel.getByRole('button', { name: /^Từ chối$/ })).toBeDisabled();
-  await memoPanel.getByRole('button', { name: /Phê duyệt/ }).click();
+  await expect(memoPanel.getByRole('button', { name: /^Reject memo$/ })).toBeDisabled();
+  await memoPanel.getByPlaceholder(/Reason for rejection/).fill('   ');
+  await expect(memoPanel.getByRole('button', { name: /^Reject memo$/ })).toBeDisabled();
+  await memoPanel.getByRole('button', { name: /Approve memo/ }).click();
   await expect(memoPanel.getByTestId('memo-status')).toHaveText('approved');
   await expect(memoPanel.getByTestId('memo-timeline')).toContainText('checker');
 
   // 409 workspace rotation clears the old selection cleanly
   state.forceNextMutationRetired409 = true;
-  await memoPanel.getByRole('button', { name: /Tạo \/ Làm mới nháp/ }).click();
+  await memoPanel.getByRole('button', { name: /Create or refresh draft/ }).click();
   await expect(page.getByText(/rotated to generation 3/)).toBeVisible();
   await expect(memoPanel).toContainText('No memo for this workspace yet.');
 });
@@ -2032,7 +2052,7 @@ test('memo_concurrent_edit_conflict_keeps_text_and_never_overwrites', async ({ p
   await page.getByRole('button', { name: /Sign In as Maker/i }).click();
   await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
 
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
   const editor = memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/);
   await editor.fill('- Bản của tôi cho mục 4.');
 
@@ -2041,16 +2061,16 @@ test('memo_concurrent_edit_conflict_keeps_text_and_never_overwrites', async ({ p
   seed.sections = seed.sections.map((x: Record<string, any>) =>
     x.id === 'disclosures_and_watch' ? { ...x, body: '- Bản của người khác cho mục 4.' } : x);
   seed.revision += 1;
-  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await memoPanel.getByRole('button', { name: /Save changes/ }).click();
   await expect(memoPanel).toContainText(/409/);
   await expect(editor).toHaveValue('- Bản của tôi cho mục 4.');
   // Retrying on the new revision must not silently overwrite the other edit.
   const revBefore = seed.revision;
-  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await memoPanel.getByRole('button', { name: /Save changes/ }).click();
   await expect(memoPanel.getByTestId('memo-conflict-banner')).toContainText(/another edit changed the same section/);
   expect(seed.revision).toBe(revBefore);
   expect(seed.sections.find((x: Record<string, any>) => x.id === 'disclosures_and_watch').body).toBe('- Bản của người khác cho mục 4.');
-  await memoPanel.getByRole('button', { name: /Dùng bản mới cho phần xung đột/ }).click();
+  await memoPanel.getByRole('button', { name: /Use the new version for conflicts/ }).click();
   await expect(editor).toHaveValue('- Bản của người khác cho mục 4.');
 
   // A change to a DIFFERENT section by someone else is kept when my edit is saved.
@@ -2058,14 +2078,14 @@ test('memo_concurrent_edit_conflict_keeps_text_and_never_overwrites', async ({ p
   seed.sections = seed.sections.map((x: Record<string, any>) =>
     x.id === 'early_warning_calls' ? { ...x, body: '- 1 tài khoản gọi ký quỹ, 0 tài khoản giải chấp (đã đối chiếu).' } : x);
   seed.revision += 1;
-  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click(); // 409, reload
+  await memoPanel.getByRole('button', { name: /Save changes/ }).click(); // 409, reload
   await expect(memoPanel).toContainText(/409/);
-  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await memoPanel.getByRole('button', { name: /Save changes/ }).click();
   await expect(memoPanel.getByTestId('memo-section-market_overview')).toContainText('đã rà soát');
   await expect(memoPanel.getByTestId('memo-section-early_warning_calls')).toContainText('đã đối chiếu');
 
   // Draft over a maker-edited memo is skipped by the server and the user is told so.
-  await memoPanel.getByRole('button', { name: /Tạo \/ Làm mới nháp/ }).click();
+  await memoPanel.getByRole('button', { name: /Create or refresh draft/ }).click();
   await expect(memoPanel.getByTestId('memo-notice')).toContainText('existing_demo_memo_protected');
 });
 
@@ -2080,12 +2100,12 @@ test('memo_switching_to_an_unloadable_memo_leaves_nothing_actionable', async ({ 
   await page.locator('.sidebar button[title="Risk Memo [MEMO]"]').click();
   await page.getByRole('button', { name: /Sign In as Checker/i }).click();
   const memoPanel = page.locator('[data-panel-id="memo"]');
-  await expect(memoPanel.getByRole('button', { name: /Phê duyệt/ })).toBeVisible();
+  await expect(memoPanel.getByRole('button', { name: /Approve memo/ })).toBeVisible();
 
   state.memos = state.memos.filter((m) => m.id !== OTHER_ID); // its detail now 404s
   await memoPanel.getByLabel('Memo session').selectOption(OTHER_ID);
   await expect(memoPanel).toContainText(/404/);
-  await expect(memoPanel.getByRole('button', { name: /Phê duyệt/ })).toHaveCount(0);
+  await expect(memoPanel.getByRole('button', { name: /Approve memo/ })).toHaveCount(0);
   await expect(memoPanel.getByTestId('memo-status')).toHaveCount(0);
 });
 
@@ -2118,28 +2138,28 @@ test('memo_conflict_resolution_keeps_others_changes_in_untouched_sections_and_su
   await memoPanel.getByLabel('Memo session').selectOption(MEMO_SEED_ID);
   await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
 
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
   await memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/).fill('- Bản của tôi cho mục 4.');
   // In ONE revision someone else changes section 3 (I did not touch it) and section 4 (conflict).
   seed.sections = seed.sections.map((x: Record<string, any>) =>
     x.id === 'early_warning_calls' ? { ...x, body: '- 1 tài khoản gọi ký quỹ (người khác đã đối chiếu).' }
       : x.id === 'disclosures_and_watch' ? { ...x, body: '- Bản của người khác cho mục 4.' } : x);
   seed.revision += 1;
-  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await memoPanel.getByRole('button', { name: /Save changes/ }).click();
   await expect(memoPanel).toContainText(/409/);
 
   // Switch to another session and back: the pending edit must still be checked against its base.
   await memoPanel.getByLabel('Memo session').selectOption('dddddddd-dddd-4ddd-8ddd-dddddddddd77');
   await memoPanel.getByLabel('Memo session').selectOption(MEMO_SEED_ID);
   await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
-  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
+  await memoPanel.getByRole('button', { name: /Save changes/ }).click();
   await expect(memoPanel.getByTestId('memo-conflict-banner')).toContainText(/another edit changed the same section/);
   expect(seed.sections.find((x: Record<string, any>) => x.id === 'disclosures_and_watch').body).toBe('- Bản của người khác cho mục 4.');
 
-  await memoPanel.getByRole('button', { name: /Dùng bản mới cho phần xung đột/ }).click();
+  await memoPanel.getByRole('button', { name: /Use the new version for conflicts/ }).click();
   await memoPanel.getByLabel(/Edit 1\. Bối cảnh/).fill('- Phiên ngày 2026-12-11 ghi nhận tổng 2 đề xuất (đã rà soát).');
-  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await memoPanel.getByRole('button', { name: /Save changes/ }).click();
   await expect(memoPanel.getByTestId('memo-section-market_overview')).toContainText('đã rà soát');
   // Section 3 still holds the other person's newer text: never reverted to the old base.
   await expect(memoPanel.getByTestId('memo-section-early_warning_calls')).toContainText('người khác đã đối chiếu');
@@ -2155,30 +2175,30 @@ test('memo_conflict_resolution_rechecks_sections_edited_while_the_warning_is_ope
   await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
   const seed = state.memos[0];
 
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
   await memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/).fill('- Bản của tôi cho mục 4.');
   seed.sections = seed.sections.map((x: Record<string, any>) =>
     x.id === 'early_warning_calls' ? { ...x, body: '- 1 tài khoản gọi ký quỹ (bản của người khác).' }
       : x.id === 'disclosures_and_watch' ? { ...x, body: '- Bản của người khác cho mục 4.' } : x);
   seed.revision += 1;
-  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click(); // 409 + reload
+  await memoPanel.getByRole('button', { name: /Save changes/ }).click(); // 409 + reload
   await expect(memoPanel).toContainText(/409/);
-  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await memoPanel.getByRole('button', { name: /Save changes/ }).click();
   await expect(memoPanel.getByTestId('memo-conflict-banner')).toContainText(/another edit changed the same section/);
 
   // While the warning is open the maker also edits section 3, which the other person changed too.
   const sec3 = memoPanel.getByLabel(/Edit 3\. Cảnh báo sớm/);
   await sec3.fill('- 1 tài khoản gọi ký quỹ (bản của tôi).');
-  await memoPanel.getByRole('button', { name: /Dùng bản mới cho phần xung đột/ }).click();
+  await memoPanel.getByRole('button', { name: /Use the new version for conflicts/ }).click();
   await expect(memoPanel.getByTestId('memo-conflict-banner')).toContainText(/New conflict in early_warning_calls/);
   await expect(sec3).toHaveValue('- 1 tài khoản gọi ký quỹ (bản của tôi).');
   expect(seed.sections.find((x: Record<string, any>) => x.id === 'early_warning_calls').body).toBe('- 1 tài khoản gọi ký quỹ (bản của người khác).');
 
   // Taking the server text for both, then saving a change elsewhere, keeps both of the other person's sections.
-  await memoPanel.getByRole('button', { name: /Dùng bản mới cho phần xung đột/ }).click();
+  await memoPanel.getByRole('button', { name: /Use the new version for conflicts/ }).click();
   await expect(sec3).toHaveValue('- 1 tài khoản gọi ký quỹ (bản của người khác).');
   await memoPanel.getByLabel(/Edit 1\. Bối cảnh/).fill('- Mục 1 do tôi sửa.');
-  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await memoPanel.getByRole('button', { name: /Save changes/ }).click();
   await expect(memoPanel.getByTestId('memo-section-market_overview')).toContainText('Mục 1 do tôi sửa');
   const saved = Object.fromEntries(seed.sections.map((x: Record<string, any>) => [x.id, x.body]));
   expect(saved.market_overview).toBe('- Mục 1 do tôi sửa.');
@@ -2195,9 +2215,9 @@ test('memo_edit_of_a_replaced_draft_keeps_the_text_and_starts_a_fresh_session_fo
   await page.getByRole('button', { name: /Sign In as Maker/i }).click();
   await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
 
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
   await memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/).fill('- Ghi chú chưa lưu của tôi.');
-  await memoPanel.getByPlaceholder(/Ghi chú chỉnh sửa/).fill('ghi chú cho bản cũ');
+  await memoPanel.getByPlaceholder(/Edit note/).fill('ghi chú cho bản cũ');
 
   // Someone else re-drafts meanwhile: my draft is superseded by a new one and can no longer be read.
   state.failSupersededMemoReads = true;
@@ -2208,7 +2228,7 @@ test('memo_edit_of_a_replaced_draft_keeps_the_text_and_starts_a_fresh_session_fo
     x.id === 'disclosures_and_watch' ? { ...x, body: '- Bản nháp mới của người khác.' } : x);
   state.memos.push(fresh);
 
-  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await memoPanel.getByRole('button', { name: /Save changes/ }).click();
   await expect(memoPanel.getByTestId('memo-notice')).toContainText(/no longer an editable live draft/);
   await expect(memoPanel.getByTestId('memo-orphan-note')).toHaveValue('ghi chú cho bản cũ');
   // The unsaved text stays readable, and the new draft is shown without an inherited edit session.
@@ -2218,27 +2238,27 @@ test('memo_edit_of_a_replaced_draft_keeps_the_text_and_starts_a_fresh_session_fo
   expect(old.revision).toBe(1);
 
   // A fresh edit session on the new draft saves normally.
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
   const editor = memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/);
   await expect(editor).toHaveValue('- Bản nháp mới của người khác.');
   // The replaced draft's edit note never travels to the new draft.
-  await expect(memoPanel.getByPlaceholder(/Ghi chú chỉnh sửa/)).toHaveValue('');
+  await expect(memoPanel.getByPlaceholder(/Edit note/)).toHaveValue('');
   await editor.fill('- Bản nháp mới của người khác (đã rà soát).');
-  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await memoPanel.getByRole('button', { name: /Save changes/ }).click();
   await expect(memoPanel.getByTestId('memo-section-disclosures_and_watch')).toContainText('đã rà soát');
   expect(fresh.revision).toBe(2);
   const freshRevs = state.memoRevisions.filter((r: Record<string, any>) => r.memo_id === fresh.id);
   expect(freshRevs[freshRevs.length - 1].edit_note).toBeNull();
 
   // A second replacement while the first replaced text is still on screen keeps both.
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
   await memoPanel.getByLabel(/Edit 1\. Bối cảnh/).fill('- Lần sửa thứ hai chưa lưu.');
   fresh.status = 'superseded';
   state.memos.push(seedMemo(old.workspace_id, 'dddddddd-dddd-4ddd-8ddd-0000000000f3'));
-  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await memoPanel.getByRole('button', { name: /Save changes/ }).click();
   await expect(memoPanel.getByTestId('memo-orphan-draft')).toHaveCount(2);
   await expect(memoPanel.getByTestId('memo-orphan-market_overview').nth(1)).toHaveValue('- Lần sửa thứ hai chưa lưu.');
-  await memoPanel.getByRole('button', { name: /Bỏ bản cũ/ }).first().click();
+  await memoPanel.getByRole('button', { name: /Discard copy/ }).first().click();
   await expect(memoPanel.getByTestId('memo-orphan-draft')).toHaveCount(1);
   await expect(memoPanel.getByTestId('memo-orphan-market_overview')).toHaveValue('- Lần sửa thứ hai chưa lưu.');
 });
@@ -2252,14 +2272,14 @@ for (const outcome of ['submitted', 'approved'] as const) {
     const memoPanel = page.locator('[data-panel-id="memo"]');
     await page.getByRole('button', { name: /Sign In as Maker/i }).click();
     await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
-    await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+    await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
     await memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/).fill('- Văn bản chưa lưu.');
-    await memoPanel.getByPlaceholder(/Ghi chú chỉnh sửa/).fill('ghi chú chưa lưu');
+    await memoPanel.getByPlaceholder(/Edit note/).fill('ghi chú chưa lưu');
     // Another maker submits (and a checker possibly approves) the same memo meanwhile.
     const seed = state.memos[0];
     seed.status = outcome;
     seed.revision += outcome === 'submitted' ? 1 : 2;
-    await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+    await memoPanel.getByRole('button', { name: /Save changes/ }).click();
     await expect(memoPanel.getByTestId('memo-status')).toHaveText(outcome);
     await expect(memoPanel.getByTestId('memo-orphan-disclosures_and_watch')).toHaveValue('- Văn bản chưa lưu.');
     await expect(memoPanel.getByTestId('memo-orphan-note')).toHaveValue('ghi chú chưa lưu');
@@ -2277,7 +2297,7 @@ test('memo_unsaved_edit_of_a_memo_left_for_another_is_kept_when_it_is_replaced',
   await page.getByRole('button', { name: /Sign In as Maker/i }).click();
   await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
   await memoPanel.getByLabel('Memo session').selectOption(first.id);
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
   await memoPanel.getByLabel(/Edit 1\. Bối cảnh/).fill('- Sửa dở trên memo A.');
   // Switch to the other memo, then memo A is replaced before any reload.
   await memoPanel.getByLabel('Memo session').selectOption('dddddddd-dddd-4ddd-8ddd-0000000000e1');
@@ -2297,7 +2317,7 @@ test('memo_reopened_after_submit_and_reject_starts_from_the_current_revision', a
   const seed = state.memos[0];
 
   // Session 1: opened without changes; another maker edits section 4 and submits meanwhile.
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
   seed.sections = seed.sections.map((x: Record<string, any>) =>
     x.id === 'disclosures_and_watch' ? { ...x, body: '- Bản của người khác.' } : x);
   seed.status = 'submitted';
@@ -2311,10 +2331,10 @@ test('memo_reopened_after_submit_and_reject_starts_from_the_current_revision', a
   seed.revision += 1;
   await memoPanel.getByRole('button', { name: /^Refresh$/ }).click();
   await expect(memoPanel.getByTestId('memo-status')).toHaveText('rejected');
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
   await expect(memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/)).toHaveValue('- Bản của người khác.');
   await memoPanel.getByLabel(/Edit 1\. Bối cảnh/).fill('- Phiên ngày 2026-12-11 ghi nhận tổng 2 đề xuất (rà soát lại).');
-  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await memoPanel.getByRole('button', { name: /Save changes/ }).click();
   await expect(memoPanel.getByTestId('memo-section-market_overview')).toContainText('rà soát lại');
   expect(seed.sections.find((x: Record<string, any>) => x.id === 'disclosures_and_watch').body).toBe('- Bản của người khác.');
 });
@@ -2333,7 +2353,7 @@ test('memo_rejected_again_without_seeing_submitted_ends_the_old_session', async 
   const memoPanel = page.locator('[data-panel-id="memo"]');
   await page.getByRole('button', { name: /Sign In as Maker/i }).click();
   await expect(memoPanel.getByTestId('memo-status')).toHaveText('rejected');
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
   await memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/).fill('- Bản vòng trước chưa lưu.');
   seed.sections = seed.sections.map((x: Record<string, any>) =>
     x.id === 'disclosures_and_watch' ? { ...x, body: '- Bản của người khác.' } : x);
@@ -2344,7 +2364,7 @@ test('memo_rejected_again_without_seeing_submitted_ends_the_old_session', async 
   await expect(memoPanel.getByTestId('memo-status')).toHaveText('rejected');
   // The unsaved text of the previous round is only a read-only copy; a new session starts from the current text.
   await expect(memoPanel.getByTestId('memo-orphan-disclosures_and_watch')).toHaveValue('- Bản vòng trước chưa lưu.');
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
   await expect(memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/)).toHaveValue('- Bản của người khác.');
 });
 
@@ -2359,7 +2379,7 @@ test('memo_rejected_then_edited_back_to_draft_ends_the_old_session', async ({ pa
   const memoPanel = page.locator('[data-panel-id="memo"]');
   await page.getByRole('button', { name: /Sign In as Maker/i }).click();
   await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
   await memoPanel.getByLabel(/Edit 1\. Bối cảnh/).fill('- Bản vòng trước chưa lưu.');
   const base = seed.revision;
   const push = (revision: number, role: string) => state.memoRevisions.push({
@@ -2379,7 +2399,7 @@ test('memo_rejected_then_edited_back_to_draft_ends_the_old_session', async ({ pa
   await memoPanel.getByRole('button', { name: /^Refresh$/ }).click();
   await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
   await expect(memoPanel.getByTestId('memo-orphan-market_overview')).toHaveValue('- Bản vòng trước chưa lưu.');
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
   await expect(memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/)).toHaveValue('- Bản của người khác.');
   await expect(memoPanel.getByLabel(/Edit 1\. Bối cảnh/)).not.toHaveValue('- Bản vòng trước chưa lưu.');
 });
@@ -2393,22 +2413,22 @@ test('memo_kept_copy_is_independent_of_a_new_session_on_the_same_memo', async ({
   await page.getByRole('button', { name: /Sign In as Maker/i }).click();
   await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
   const seed = state.memos[0];
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
   await memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/).fill('- Bản cũ chưa lưu.');
   seed.status = 'submitted';
   seed.revision += 1;
-  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await memoPanel.getByRole('button', { name: /Save changes/ }).click();
   await expect(memoPanel.getByTestId('memo-orphan-disclosures_and_watch')).toHaveValue('- Bản cũ chưa lưu.');
   seed.status = 'rejected';
   seed.revision += 1;
   await memoPanel.getByRole('button', { name: /^Refresh$/ }).click();
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
   const editor = memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/);
   await expect(editor).toHaveValue('- 2026-12-11 | LGC (HOSE): chậm công bố thông tin.');
   await editor.fill('- Bản mới đang sửa.');
   // The kept copy does not follow the new session, and discarding it keeps the new session.
   await expect(memoPanel.getByTestId('memo-orphan-disclosures_and_watch')).toHaveValue('- Bản cũ chưa lưu.');
-  await memoPanel.getByRole('button', { name: /Bỏ bản cũ/ }).click();
+  await memoPanel.getByRole('button', { name: /Discard copy/ }).click();
   await expect(memoPanel.getByTestId('memo-orphan-draft')).toHaveCount(0);
   await expect(editor).toHaveValue('- Bản mới đang sửa.');
 });
@@ -2424,7 +2444,7 @@ test('memo_switching_back_to_a_memo_submitted_meanwhile_keeps_the_unsaved_text',
   await page.getByRole('button', { name: /Sign In as Maker/i }).click();
   await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
   await memoPanel.getByLabel('Memo session').selectOption(first.id);
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
   await memoPanel.getByLabel(/Edit 1\. Bối cảnh/).fill('- Sửa dở trên A.');
   await memoPanel.getByLabel('Memo session').selectOption('dddddddd-dddd-4ddd-8ddd-0000000000e2');
   first.status = 'submitted';
@@ -2445,27 +2465,27 @@ test('memo_reject_reason_is_per_memo_and_draft_waits_for_a_loaded_selection', as
   await page.locator('.sidebar button[title="Risk Memo [MEMO]"]').click();
   await page.getByRole('button', { name: /Sign In as Checker/i }).click();
   const memoPanel = page.locator('[data-panel-id="memo"]');
-  await expect(memoPanel.getByRole('button', { name: /Phê duyệt/ })).toBeVisible();
-  await expect(memoPanel.getByRole('button', { name: /Tạo \/ Làm mới nháp/ })).toBeEnabled();
+  await expect(memoPanel.getByRole('button', { name: /Approve memo/ })).toBeVisible();
+  await expect(memoPanel.getByRole('button', { name: /Create or refresh draft/ })).toBeEnabled();
 
   // A reason typed for one memo never pre-fills (or enables reject on) another memo.
-  await memoPanel.getByPlaceholder(/Lý do từ chối/).fill('Thiếu đối chiếu số liệu phiên 11/12.');
-  await expect(memoPanel.getByRole('button', { name: /^Từ chối$/ })).toBeEnabled();
+  await memoPanel.getByPlaceholder(/Reason for rejection/).fill('Thiếu đối chiếu số liệu phiên 11/12.');
+  await expect(memoPanel.getByRole('button', { name: /^Reject memo$/ })).toBeEnabled();
   await memoPanel.getByLabel('Memo session').selectOption(OTHER_ID);
-  await expect(memoPanel.getByRole('button', { name: /Phê duyệt/ })).toBeVisible();
-  await expect(memoPanel.getByPlaceholder(/Lý do từ chối/)).toHaveValue('');
-  await expect(memoPanel.getByRole('button', { name: /^Từ chối$/ })).toBeDisabled();
+  await expect(memoPanel.getByRole('button', { name: /Approve memo/ })).toBeVisible();
+  await expect(memoPanel.getByPlaceholder(/Reason for rejection/)).toHaveValue('');
+  await expect(memoPanel.getByRole('button', { name: /^Reject memo$/ })).toBeDisabled();
   await memoPanel.getByLabel('Memo session').selectOption(MEMO_SEED_ID);
-  await expect(memoPanel.getByPlaceholder(/Lý do từ chối/)).toHaveValue('Thiếu đối chiếu số liệu phiên 11/12.');
+  await expect(memoPanel.getByPlaceholder(/Reason for rejection/)).toHaveValue('Thiếu đối chiếu số liệu phiên 11/12.');
 
   // A selection whose detail failed to load blocks drafting (the API would pick another session).
   state.memos = state.memos.filter((m) => m.id !== OTHER_ID);
   await memoPanel.getByLabel('Memo session').selectOption(OTHER_ID);
   await expect(memoPanel).toContainText(/404/);
-  await expect(memoPanel.getByRole('button', { name: /Tạo \/ Làm mới nháp/ })).toBeDisabled();
+  await expect(memoPanel.getByRole('button', { name: /Create or refresh draft/ })).toBeDisabled();
   const draftsBefore = state.memos.length;
   await memoPanel.getByRole('button', { name: /Refresh/ }).click();
-  await expect(memoPanel.getByRole('button', { name: /Tạo \/ Làm mới nháp/ })).toBeEnabled();
+  await expect(memoPanel.getByRole('button', { name: /Create or refresh draft/ })).toBeEnabled();
   expect(state.memos.length).toBe(draftsBefore);
 });
 
@@ -2510,10 +2530,10 @@ test('memo_save_in_flight_at_sign_out_never_reaches_the_next_person', async ({ p
   const memoPanel = page.locator('[data-panel-id="memo"]');
   await page.getByRole('button', { name: /Sign In as Maker/i }).click();
   await expect(memoPanel.getByTestId('memo-status')).toHaveText('draft');
-  await memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ }).click();
+  await memoPanel.getByRole('button', { name: /^Edit$/ }).click();
   const editor = memoPanel.getByLabel(/Edit 4\. Sự kiện công bố thông tin/);
   await editor.fill('- Nội dung chưa lưu của maker.');
-  await memoPanel.getByRole('button', { name: /Lưu chỉnh sửa/ }).click();
+  await memoPanel.getByRole('button', { name: /Save changes/ }).click();
   // Inputs are locked while the save is in flight.
   await expect(editor).toBeDisabled();
   await expect.poll(() => started).toBe(true);
@@ -2525,11 +2545,53 @@ test('memo_save_in_flight_at_sign_out_never_reaches_the_next_person', async ({ p
   await expect.poll(() => state.memos[0].source_kind).toBe('maker_edit');
   // The visitor sees the saved memo read-only and no leftover banner or edit state from the maker.
   await expect(memoPanel.getByTestId('memo-guard-badge')).toContainText(/Maker edit/);
-  await expect(memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ })).toHaveCount(0);
+  await expect(memoPanel.getByRole('button', { name: /^Edit$/ })).toHaveCount(0);
   await expect(memoPanel.getByRole('alert')).toHaveCount(0);
   await page.getByRole('button', { name: /Sign In as Maker/i }).click();
-  await expect(memoPanel.getByRole('button', { name: /^Chỉnh sửa$/ })).toBeEnabled();
+  await expect(memoPanel.getByRole('button', { name: /^Edit$/ })).toBeEnabled();
   await expect(memoPanel.getByTestId('memo-orphan-draft')).toHaveCount(0);
+});
+
+test('calls_on_market_ltv_show_the_approved_limit_as_its_own_figure', async ({ page }) => {
+  const state = createInitialState();
+  await installDeskMocks(page, state);
+  state.memos = [seedMemo(WS_GEN2_ID, 'dddddddd-dddd-4ddd-8ddd-0000000000c1', { as_of: '2026-12-11' })];
+  const row = {
+    market_ltv_now: null, market_ltv_stress: null, status_now: 'OK', status_stress: 'OK', shortfall_vnd: 0,
+    newly_crossing: false, zero_capacity: false, data_quality: 'OK', missing_tickers: [],
+    market_collateral_now_vnd: 1_000_000_000, approved_collateral_now_vnd: 400_000_000, approved_collateral_stress_vnd: 372_000_000,
+  };
+  await page.route(/\/api\/desk\/workspaces\/[^/]+\/calls(\?|$)/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        workspace_id: WS_GEN2_ID, status: 'ready', as_of: '2026-12-12', policy_id: 'p1', policy_version: 1, policy_source_kind: 'bootstrap',
+        snapshot_id: 's1', book_id: 'b1', run_id: 'r1', data_mode: 'full_market_live', ltv_basis: 'market_collateral', synthetic: true,
+        items: [
+          { ...row, account_id: 'ACC-OVER', loan_vnd: 650_000_000, ltv_now: 0.65, ltv_stress: 0.6989 },
+          { ...row, account_id: 'ACC-AT', loan_vnd: 400_000_000, ltv_now: 0.4, ltv_stress: 0.43 },
+        ],
+        next_cursor: null, limit: 100, total_rows: 2, job_id: null, job_status: null,
+      }),
+    }),
+  );
+  await page.setViewportSize({ width: 1586, height: 992 });
+  await page.goto('/');
+  await page.locator('.sidebar button[title="Call List [CALL]"]').click();
+  const calls = page.locator('[data-panel-id="calls"]');
+  await expect(calls).toContainText('loan ÷ market value');
+  await expect(calls.getByTestId('calls-over-limit')).toContainText('1 of 2 accounts');
+  // Over the limit is not a call: the status still comes from the server, and a loan equal to the limit is within it.
+  const over = calls.locator('tr', { hasText: 'ACC-OVER' });
+  await expect(over).toContainText('250,000,000');
+  await expect(over).toContainText('OK');
+  await expect(over).not.toContainText('Margin call');
+  await expect(calls.locator('tr', { hasText: 'ACC-AT' })).toContainText('Within limit');
+
+  // The memo is one day older than the call list and says so.
+  await page.locator('.sidebar button[title="Risk Memo [MEMO]"]').click();
+  await expect(page.locator('[data-panel-id="memo"]')).toContainText('The newest memo is for 11 Dec 2026, the call list is for 12 Dec 2026.');
 });
 
 test('mlst_keeps_valid_scores_when_only_the_evaluation_is_withheld', async ({ page }) => {
