@@ -41,7 +41,19 @@ export interface TickerDataMeta {
   risk_history_days?: number;
 }
 
+/** A whole exchange moving to another (config/venue_changes.yml). */
+export interface VenueChange {
+  from: ExchangeCode;
+  to: ExchangeCode;
+  last_session: string;
+  suspended_sessions: string[];
+  /** First session on the new exchange. */
+  effective: string;
+  ended_indices: string[];
+}
+
 export interface BundleMeta {
+  venue_changes?: VenueChange[];
   project_name?: string;
   as_of_date: string;
   last_completed_session?: string;
@@ -74,10 +86,12 @@ export interface MarketIndex {
   code: string;
   name: string;
   close: number;
-  change_1d_pct: number;
-  change_5d_pct: number;
-  change_1m_pct: number;
-  change_ytd_pct: number;
+  change_1d_pct: number | null;
+  change_5d_pct: number | null;
+  change_1m_pct: number | null;
+  change_ytd_pct: number | null;
+  /** Last session of an index that is no longer calculated. */
+  ended_on?: string;
 }
 
 export interface MarketBreadth {
@@ -136,6 +150,9 @@ export interface ScorecardRow {
   ticker: string;
   company_name: string;
   exchange: ExchangeCode;
+  /** `suspended_transfer` while the stock moves exchange: values are those of `last_trade_date`. */
+  trading_status?: string;
+  last_trade_date?: string;
   /** VN30 | HOSE_MIDCAP | HNX30 (ohlcv_live bundles). */
   index_group?: string;
   /** Today's volume / 20D average volume (ohlcv_live). */

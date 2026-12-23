@@ -1,5 +1,6 @@
 import React from 'react';
 import type { DashboardBundle, MarketBreadth } from '../../types/market';
+import { moveInProgress } from '../../components/VenueChangeNotice';
 import { SplitBar, StatStrip } from '../../components/ui';
 import { fmtNum, fmtPct, signClass } from '../../utils/format';
 import { fmtDay, minus } from '../../utils/display';
@@ -20,7 +21,7 @@ const SHORT: Record<string, string> = { HNXINDEX: 'HNX' };
 export const MarketStrip: React.FC<{ bundle: DashboardBundle; phone: boolean }> = ({ bundle, phone }) => {
   const { indices, breadth } = bundle.market_overview;
   const listed = (bundle.meta.index_codes ?? []).map((c) => indices.find((i) => i.code === c)).filter((i) => i !== undefined);
-  const shown = listed.length > 0 ? listed : indices.slice(0, 3);
+  const shown = (listed.length > 0 ? listed : indices.slice(0, 3)).filter((i) => !i.ended_on || moveInProgress(bundle.meta));
 
   if (phone) {
     const main = shown[0];
@@ -44,7 +45,7 @@ export const MarketStrip: React.FC<{ bundle: DashboardBundle; phone: boolean }> 
         <span key={i.code} title={i.name}>
           <b>{SHORT[i.code] ?? i.name}</b>
           <span>{fmtNum(i.close, 2)}</span>
-          <span className={signClass(i.change_1d_pct)}>{minus(fmtPct(i.change_1d_pct))}</span>
+          {i.ended_on ? <span>({fmtDay(i.ended_on)})</span> : <span className={signClass(i.change_1d_pct)}>{minus(fmtPct(i.change_1d_pct))}</span>}
         </span>
       ))}
       <span className="market-breadth" title={`Tickers up, flat and down among the ${bundle.meta.total_tickers} tracked`}>

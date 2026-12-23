@@ -3,6 +3,7 @@ import { Layout, Layouts, Responsive } from 'react-grid-layout';
 import { ArrowUpRight, SlidersHorizontal } from 'lucide-react';
 import { DashboardBundle, FunctionCode, ThemeMode, TimeframeKey, WorkspacePreset } from '../types/market';
 import { useFreshness } from '../components/DataStatus';
+import { VenueChangeNotice, moveInProgress } from '../components/VenueChangeNotice';
 import { BrokerMarginPanel } from '../components/BrokerMarginPanel';
 import { NormalizedPerfChart, TimeframeControl } from '../components/NormalizedPerfChart';
 import { Button, Notice, PageHeader, Panel } from '../components/ui';
@@ -135,9 +136,10 @@ export const TodayRiskView: React.FC<TodayRiskViewProps> = ({
 
   // ---------- Chart ----------
   const defaultSymbols = useMemo(() => {
-    // Both exchange indices and the riskiest ticker.
+    // The market index, a second index still calculated, and the riskiest ticker.
     const top = [...bundle.scorecard].sort((a, b) => b.risk_score - a.risk_score)[0]?.ticker;
-    const list = ['VNINDEX', 'HNXINDEX', top].filter((s): s is string => Boolean(s) && isChartableSymbol(bundle, s));
+    const second = bundle.market_overview.indices.some((i) => i.code === 'HNXINDEX' && !i.ended_on) ? 'HNXINDEX' : 'VN30';
+    const list = ['VNINDEX', second, top].filter((s): s is string => Boolean(s) && isChartableSymbol(bundle, s));
     return list.length > 0 ? list : Object.keys(bundle.price_series).slice(0, 3);
   }, [bundle]);
   const [symbols, setSymbolsState] = useState<string[]>(() => {
@@ -256,6 +258,7 @@ export const TodayRiskView: React.FC<TodayRiskViewProps> = ({
         }
       />
 
+      {moveInProgress(bundle.meta) && <div className="today-notice"><VenueChangeNotice meta={bundle.meta} /></div>}
       {freshness.stale && (
         <div className="today-notice">
           <Notice tone="warn" title="Market data is not up to date.">

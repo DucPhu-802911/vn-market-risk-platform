@@ -28,7 +28,7 @@ export const IndicesPanel: React.FC<{ bundle: DashboardBundle; symbols: string[]
                 <td>
                   <input type="checkbox" className="plain-check" checked={symbols.includes(i.code)} disabled={!has} aria-label={`Show ${i.name} on the chart`} title={has ? undefined : 'No price history for this index'} onChange={() => onToggleSymbol(i.code)} />
                 </td>
-                <td title={i.code}>{i.name}</td>
+                <td title={i.code}>{i.name}{i.ended_on && `, ended ${fmtDate(i.ended_on)}`}</td>
                 <td className="num">{fmtNum(i.close, 2)}</td>
                 <td className="num"><Signed value={i.change_1d_pct} /></td>
                 <td className="num"><Signed value={i.change_ytd_pct} /></td>

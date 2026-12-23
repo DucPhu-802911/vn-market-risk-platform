@@ -3,6 +3,7 @@ import { ChevronDown } from 'lucide-react';
 import type { DashboardBundle, SecuritySubTab, ThemeMode, TimeframeKey } from '../types/market';
 import { Notice, PageHeader, Panel, Segmented, StatStrip, StateBlock, Tabs, Term } from '../components/ui';
 import { useFreshness } from '../components/DataStatus';
+import { SuspendedLabel } from '../components/VenueChangeNotice';
 import { TimeframeControl } from '../components/NormalizedPerfChart';
 import { Signed } from './security/Signed';
 import { filterSeriesByTimeframe, fmtNum, fmtPct } from '../utils/format';
@@ -130,7 +131,7 @@ export const SecurityView: React.FC<SecurityViewProps> = ({ bundle, ticker, subT
         }
       >
         <TickerPicker bundle={bundle} ticker={row.ticker} onPick={(t) => onSelectTicker(t, subTab)} />
-        <div className="sec-id"><span>{row.company_name}</span><span>{row.exchange}</span><span>{row.sector}</span></div>
+        <div className="sec-id"><span>{row.company_name}</span><span>{row.exchange}</span><span>{row.sector}</span><SuspendedLabel row={row} /></div>
       </PageHeader>
 
       <Tabs id="sec" label={`${row.ticker} views`} tabs={TABS} value={subTab} onChange={onChangeSubTab} />

@@ -3,6 +3,7 @@ import { ColumnDef, Row, SortingState, VisibilityState, flexRender, getCoreRowMo
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Columns3, Download } from 'lucide-react';
 import type { DashboardBundle, ExchangeFilter, RiskTier, ScorecardRow } from '../types/market';
 import { StaleNotice } from '../components/StaleNotice';
+import { SuspendedLabel, VenueChangeNotice, isSuspended } from '../components/VenueChangeNotice';
 import {
   Bar, Button, Choice, Drawer, InfoTip, PageHeader, Panel, SearchInput, Segmented, Select, StateBlock, StatusLabel, Term, TierBadge, rowAction,
 } from '../components/ui';
@@ -105,7 +106,7 @@ const COLUMNS: ColumnDef<ScorecardRow>[] = [
     cell: ({ row: { original: r } }) => <span className="scr-clip" title={r.reasons.join('\n')}>{driver(r)}</span>,
   },
   { accessorKey: 'close', header: 'Close', meta: { align: 'num', tip: 'Thousand VND.' }, cell: ({ row: { original: r } }) => fmtNum(r.close, 2) },
-  { accessorKey: 'change_1d_pct', header: '1 day', meta: { align: 'num' }, cell: ({ row: { original: r } }) => <Signed value={r.change_1d_pct} /> },
+  { accessorKey: 'change_1d_pct', header: '1 day', meta: { align: 'num' }, cell: ({ row: { original: r } }) => isSuspended(r) ? <Term plain tip={`Not trading while it moves exchange. Prices are from ${fmtDate(r.last_trade_date)}.`}>Halted</Term> : <Signed value={r.change_1d_pct} /> },
   { accessorKey: 'change_5d_pct', header: '5 days', meta: { align: 'num' }, cell: ({ row: { original: r } }) => <Signed value={r.change_5d_pct} /> },
   {
     accessorKey: 'vol_20d', header: 'Volatility', meta: { align: 'num', tip: 'Price swings over 20 sessions, stated as a yearly rate.' },
@@ -138,7 +139,10 @@ const COLUMNS: ColumnDef<ScorecardRow>[] = [
   },
 ];
 
-const average = (rows: Row<ScorecardRow>[], pick: (r: ScorecardRow) => number) => rows.reduce((sum, r) => sum + pick(r.original), 0) / rows.length;
+const average = (rows: Row<ScorecardRow>[], pick: (r: ScorecardRow) => number | null) => {
+  const values = rows.map((r) => pick(r.original)).filter((v): v is number => v !== null); // a stock not trading has no move
+  return values.length > 0 ? values.reduce((sum, v) => sum + v, 0) / values.length : NaN;
+};
 
 export const ScorecardView: React.FC<{ bundle: DashboardBundle; onSelectTicker: (ticker: string) => void }> = ({ bundle, onSelectTicker }) => {
   const phone = useMediaQuery(PHONE);
@@ -266,6 +270,7 @@ export const ScorecardView: React.FC<{ bundle: DashboardBundle; onSelectTicker: 
           <span>margin {marginText(r)}</span>
           <span>{fmtNum(r.close, 2)} <Signed value={r.change_1d_pct} /></span>
           <span>{r.sector}</span>
+          <SuspendedLabel row={r} />
           {r.regulatory_ineligible && <StatusLabel tone="danger">Not marginable</StatusLabel>}
         </span>
       </button>
@@ -293,6 +298,7 @@ export const ScorecardView: React.FC<{ bundle: DashboardBundle; onSelectTicker: 
       />
       <div className="screen-stack">
         <StaleNotice meta={bundle.meta} what="Prices and scores are" />
+        <VenueChangeNotice meta={bundle.meta} />
 
         <div className="filters" role="search">
           <SearchInput label="Filter ticker, company or driver" value={query} onChange={(e) => setQuery(e.target.value)} />
