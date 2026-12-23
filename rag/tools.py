@@ -6,7 +6,8 @@ The same functions back the MCP server (`mcp_server.py`).
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Optional
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from rag.retriever import HybridRetriever
 from rag.tokens import estimate_tokens, pack_by_budget
@@ -86,7 +87,13 @@ class ToolBox:
         self._accounts = accounts_loader
         self._bands = price_bands
         self.retriever = retriever
+        self.deadline: Optional[float] = None       # `time.monotonic()` end of the run; bounds embeddings
         self.citations: List[Dict[str, Any]] = []   # accumulated across one agent run, numbered [1], [2], ...
+        self.results: List[Tuple[str, Dict[str, Any]]] = []   # every tool result of the run, for the fallback answer
+
+    def start_run(self, budget_s: Optional[float] = None) -> None:
+        self.citations, self.results = [], []
+        self.deadline = time.monotonic() + budget_s if budget_s is not None else None
 
     # --- tools -------------------------------------------------------------------------------------
     def get_scorecard(self, ticker: str) -> Dict[str, Any]:
@@ -149,7 +156,7 @@ class ToolBox:
         if self.retriever is None:
             return {"error": "regulation index is not loaded"}
         k = max(1, min(int(k or 4), 6))
-        res = self.retriever.search(str(query), k=k + 2, mode=AGENT_SEARCH_MODE)
+        res = self.retriever.search(str(query), k=k + 2, mode=AGENT_SEARCH_MODE, deadline=self.deadline)
         hits = res["hits"]
         texts = [h.chunk["text"] for h in hits]
         kept, used = pack_by_budget(list(zip(hits, texts)), texts, SEARCH_TOKEN_BUDGET)
@@ -172,9 +179,11 @@ class ToolBox:
         if fn is None:
             return {"error": f"unknown tool {name}"}
         try:
-            return fn(**{k: v for k, v in (args or {}).items() if v is not None})
+            result = fn(**{k: v for k, v in (args or {}).items() if v is not None})
         except TypeError as exc:
             return {"error": f"bad arguments for {name}: {exc}"}
+        self.results.append((name, result))
+        return result
 
 
 def preview(result: Dict[str, Any], limit: int = 280) -> str:

@@ -11,10 +11,11 @@ import json
 import os
 import re
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Awaitable, Dict, List, Optional, Set
 
 from brief.llm_summary import extract_numeric_tokens, gemini_model_chain, verify_numeric_grounding
-from rag.agent import _deterministic_fallback, _numbers_from
+from rag.agent import _numbers_from
+from rag.fallback import render_fallback
 from rag.jsonlog import log_event, new_request_id
 from rag.llm import LLMError
 from rag.tokens import estimate_tokens
@@ -22,9 +23,37 @@ from rag.tools import ToolBox, preview, result_tokens
 
 GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 DECISION_MARKER = "COMMITTEE_DECISION_FINAL"
-# Wall-clock budget for the team run across model fallbacks; the guard-repair call is skipped once it is
-# spent. Keeps the endpoint under the browser's 65 s abort in `web/src/utils/apiEngine.ts`.
+# Wall-clock budget for the whole request: index load, every model attempt, tools, embeddings and the guard
+# repair. Keeps the endpoint under the browser's 65 s abort in `web/src/utils/apiEngine.ts`.
 TOTAL_BUDGET_S = 45.0
+_CLOSE_TIMEOUT_S = 2.0
+_abandoned: Set["asyncio.Future[Any]"] = set()   # keeps cancelled runs referenced until they really end
+
+
+async def bounded(aw: Awaitable[Any], seconds: float) -> Any:
+    """Await `aw` for at most `seconds`, then cancel it and raise `asyncio.TimeoutError` at once.
+
+    `asyncio.wait_for` is not enough: it waits until the cancelled task has ended, and AutoGen's runtime only
+    ends after its in-flight model or tool call returns, which kept the endpoint open for minutes.
+    """
+    task = asyncio.ensure_future(aw)
+    try:
+        done, _ = await asyncio.wait({task}, timeout=max(0.0, seconds))
+    except asyncio.CancelledError:
+        task.cancel()
+        raise
+    if done:
+        return task.result()
+    _abandoned.add(task)
+
+    def _drop(t: "asyncio.Future[Any]") -> None:
+        _abandoned.discard(t)
+        if not t.cancelled():
+            t.exception()  # retrieved, so asyncio does not log it as unhandled
+
+    task.add_done_callback(_drop)
+    task.cancel()
+    raise asyncio.TimeoutError
 
 _QUANT_PROMPT = (
     "You are Quant_Risk_Analyst on a Vietnamese brokerage Margin Risk Committee (VN100: HOSE + HNX). "
@@ -99,6 +128,8 @@ def _build_traced_tools(
     request_id: str,
 ):
     def _record(name: str, args: Dict[str, Any]) -> str:
+        if toolbox.deadline is not None and time.monotonic() >= toolbox.deadline:
+            return json.dumps({"error": "time budget exhausted"})  # an abandoned run must not keep working
         t0 = time.perf_counter()
         clean = {k: v for k, v in args.items() if v is not None}
         result = toolbox.call(name, clean)
@@ -289,11 +320,13 @@ async def run_autogen_committee(
     request_id: Optional[str] = None,
     max_messages: int = 9,
     model_client: Any = None,
+    budget_s: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Run the 3-agent AutoGen Margin Risk Committee and verify the final memo via `verify_numeric_grounding`."""
     rid = request_id or new_request_id()
     t_start = time.perf_counter()
-    toolbox.citations = []
+    budget_s = TOTAL_BUDGET_S if budget_s is None else budget_s
+    toolbox.start_run(budget_s)
     user_text = question.strip() + (f"\n(Scope: ticker {ticker.upper()})" if ticker else "")
     allowed: List[str] = extract_numeric_tokens(user_text)
     steps: List[Dict[str, Any]] = []
@@ -304,35 +337,41 @@ async def run_autogen_committee(
     task_result: Any = None
     active_model: Optional[str] = None
     last_err: Optional[Exception] = None
-    deadline = t_start + TOTAL_BUDGET_S
+    deadline = t_start + budget_s
     timed_out = False
 
     if model_client is not None:
         models_used.append(getattr(model_client, "model", None) or "custom_autogen_model")
-        task_result = await _run_team_once(model_client, user_text, quant_tools, compliance_tools, max_messages)
+        try:
+            task_result = await bounded(
+                _run_team_once(model_client, user_text, quant_tools, compliance_tools, max_messages),
+                deadline - time.perf_counter(),
+            )
+        except asyncio.TimeoutError:
+            timed_out = True
     else:
         if not api_key:
             raise LLMError("GEMINI_API_KEY is required for AutoGen committee.")
         for cand in _model_candidates(model):
             remaining = deadline - time.perf_counter()
             if remaining <= 0:
-                last_err = last_err or TimeoutError("time budget exhausted")
+                timed_out = True
                 break
             steps.clear()
-            toolbox.citations = []
+            toolbox.start_run(remaining)
             allowed[:] = extract_numeric_tokens(user_text)
             client = _make_gemini_openai_client(api_key, cand)
             try:
-                task_result = await asyncio.wait_for(
+                task_result = await bounded(
                     _run_team_once(client, user_text, quant_tools, compliance_tools, max_messages),
-                    timeout=remaining,
+                    remaining,
                 )
                 models_used = [cand]
                 active_model = cand
                 break
-            except asyncio.TimeoutError as exc:
+            except asyncio.TimeoutError:
                 # Budget spent mid-deliberation: keep the tool calls already traced and fall back to them.
-                last_err, timed_out, models_used = exc, True, [cand]
+                timed_out, models_used = True, [cand]
                 break
             except Exception as exc:
                 last_err = exc
@@ -345,13 +384,15 @@ async def run_autogen_committee(
                 raise LLMError(f"AutoGen Gemini error ({cand}): {msg[:180]}") from exc
             finally:
                 try:
-                    await client.close()
+                    await bounded(client.close(), _CLOSE_TIMEOUT_S)
                 except Exception:
                     pass
-        if timed_out and not steps:
-            raise LLMError(f"AutoGen committee exceeded its {TOTAL_BUDGET_S:.0f} s time budget before any tool call.")
         if task_result is None and not timed_out:
             raise LLMError(f"AutoGen Gemini models exhausted: {str(last_err)[:180]}")
+
+    # Copies: a run abandoned at the deadline may still be finishing its last tool call.
+    steps, allowed = list(steps), list(allowed)
+    citations, results = list(toolbox.citations), list(toolbox.results)
 
     # Extract per-agent text turns & token usage from AutoGen TaskResult.messages
     turns: List[Dict[str, Any]] = []
@@ -374,7 +415,7 @@ async def run_autogen_committee(
     chair_turn = next((t["content"] for t in reversed(turns) if t["agent"] == "Risk_Committee_Chair"), "")
     answer = chair_turn or (turns[-1]["content"] if turns else "")
 
-    for c in toolbox.citations:
+    for c in citations:
         allowed.extend(extract_numeric_tokens(f"{c['citation']} {c.get('doc_number') or ''} [{c['ref']}]"))
         allowed.append(str(c["ref"]))
 
@@ -388,7 +429,8 @@ async def run_autogen_committee(
             owned_client = True
         if repair_client is not None:
             try:
-                fixed = await _repair_chair_memo(repair_client, answer, rejected, allowed)
+                fixed = await bounded(
+                    _repair_chair_memo(repair_client, answer, rejected, allowed), deadline - time.perf_counter())
                 if fixed:
                     answer = fixed
                     passed, checked, rejected = verify_numeric_grounding(answer, allowed)
@@ -397,17 +439,21 @@ async def run_autogen_committee(
                         if t["agent"] == "Risk_Committee_Chair":
                             t["content"] = fixed
                             break
+            except asyncio.TimeoutError:
+                pass  # the unrepaired memo is replaced below
             finally:
                 if owned_client:
                     try:
-                        await repair_client.close()
+                        await bounded(repair_client.close(), _CLOSE_TIMEOUT_S)
                     except Exception:
                         pass
 
     source = "autogen_committee"
     if not answer or not passed:
-        answer, source = _deterministic_fallback(steps, toolbox.citations), "guard_fallback"
-        passed, checked, rejected = verify_numeric_grounding(answer, allowed + _numbers_from(steps))
+        reason = "time_budget" if timed_out else ("guard" if answer else "empty")
+        answer = render_fallback(question, results, reason)
+        source = "time_budget_fallback" if timed_out else "guard_fallback"
+        passed, checked, _ = verify_numeric_grounding(answer, allowed)
 
     total_ms = round((time.perf_counter() - t_start) * 1000, 1)
     est_ctx = estimate_tokens("\n".join(t["content"] for t in turns))
@@ -419,7 +465,7 @@ async def run_autogen_committee(
         "models": models_used,
         "turns": turns,
         "steps": steps,
-        "citations": toolbox.citations,
+        "citations": citations,
         "stop_reason": "time_budget" if timed_out else str(getattr(task_result, "stop_reason", "answered") or "answered"),
         "guard": {"passed": passed, "checked": checked, "rejected": rejected, "repaired": repaired},
         "tokens": {**usage, "estimated_context_tokens": est_ctx},
@@ -434,7 +480,7 @@ async def run_autogen_committee(
         source=source,
         guard_passed=passed,
         rejected=len(rejected),
-        citations=len(toolbox.citations),
+        citations=len(citations),
         latency_ms=total_ms,
         total_tokens=usage["total_tokens"],
         models=models_used,

@@ -49,9 +49,9 @@ def _box() -> ToolBox:
     key = get_gemini_api_key()
     embed = None
     if key:
-        from rag.embeddings import GeminiEmbedder
+        from rag.embeddings import interactive_embedder
 
-        embed = GeminiEmbedder(key).embed_query
+        embed = interactive_embedder(key).embed_query
     bands = {str(k): float(v) for k, v in load_risk_config().get("price_bands", {}).items()}
     return ToolBox(_bundle, _accounts, bands, HybridRetriever(load_index(), embed_query=embed))
 

@@ -16,8 +16,9 @@ import time
 from typing import Any, Dict, List, Optional
 
 from brief.llm_summary import extract_numeric_tokens, verify_numeric_grounding
+from rag.fallback import render_fallback
 from rag.jsonlog import log_event, new_request_id
-from rag.llm import ChatModel, LLMError
+from rag.llm import ChatModel, LLMError, LLMTimeBudgetError
 from rag.tokens import estimate_tokens
 from rag.tools import TOOL_DECLARATIONS, ToolBox, preview, result_tokens
 
@@ -68,23 +69,13 @@ def _text_of(parts: List[Dict[str, Any]]) -> str:
     return "".join(p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought")).strip()
 
 
-def _deterministic_fallback(steps: List[Dict[str, Any]], citations: List[Dict[str, Any]]) -> str:
-    lines = ["Câu trả lời của mô hình chứa số liệu không truy được về dữ liệu nên đã bị thay bằng tóm tắt kết quả công cụ:"]
-    for s in steps:
-        if s.get("tool"):
-            lines.append(f"- {s['tool']}: {s.get('result_preview', '')}")
-    if citations:
-        lines.append("Nguồn: " + "; ".join(f"[{c['ref']}] {c['citation']}" for c in citations))
-    return "\n".join(lines)
-
-
 def run_agent(question: str, toolbox: ToolBox, llm: ChatModel, max_steps: int = MAX_STEPS,
               ticker: Optional[str] = None, request_id: Optional[str] = None) -> Dict[str, Any]:
     rid = request_id or new_request_id()
     t_start = time.perf_counter()
     if hasattr(llm, "start_budget"):
         llm.start_budget()  # type: ignore[attr-defined]
-    toolbox.citations = []
+    toolbox.start_run(getattr(llm, "total_budget_s", None))
     user_text = question.strip() + (f"\n(Scope: ticker {ticker.upper()})" if ticker else "")
     contents: List[Dict[str, Any]] = [{"role": "user", "parts": [{"text": user_text}]}]
     allowed: List[str] = extract_numeric_tokens(user_text)
@@ -134,6 +125,10 @@ def run_agent(question: str, toolbox: ToolBox, llm: ChatModel, max_steps: int = 
             contents.append({"role": "user", "parts": responses})
         else:
             stop_reason = "max_steps"
+    except LLMTimeBudgetError as exc:
+        # Out of time: hand over what the tools already returned instead of an error page.
+        log_event("agent.time_budget", request_id=rid, error=str(exc)[:200])
+        answer, stop_reason = "", "time_budget"
     except LLMError as exc:
         log_event("agent.error", request_id=rid, error=str(exc)[:200])
         raise
@@ -159,13 +154,11 @@ def run_agent(question: str, toolbox: ToolBox, llm: ChatModel, max_steps: int = 
         except LLMError:
             pass
     source = "gemini_agent"
-    if not answer:
-        answer, source = _deterministic_fallback(steps, toolbox.citations), "guard_fallback"
-        passed, checked, rejected = verify_numeric_grounding(answer, allowed + _numbers_from(steps))
-    elif not passed:
-        answer, source = _deterministic_fallback(steps, toolbox.citations), "guard_fallback"
-        checked_after = verify_numeric_grounding(answer, allowed + _numbers_from(steps))
-        passed = checked_after[0]
+    if not answer or not passed:
+        reason = "guard" if answer else ("time_budget" if stop_reason == "time_budget" else "empty")
+        answer = render_fallback(question, toolbox.results, reason)
+        source = "time_budget_fallback" if reason == "time_budget" else "guard_fallback"
+        passed, checked, _ = verify_numeric_grounding(answer, allowed)
 
     total_ms = round((time.perf_counter() - t_start) * 1000, 1)
     out = {

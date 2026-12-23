@@ -9,6 +9,7 @@ hashed `/assets/*`, `/data/*`, root-level static files, and an `index.html` fall
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 from email.parser import BytesParser
 from email.policy import default as email_default_policy
@@ -522,13 +523,13 @@ def _rag_retriever():
     """Load the committed index into Qdrant once (lazy: health checks and cold starts stay fast)."""
     with _rag_lock:
         if "retriever" not in _rag_state:
-            from rag.embeddings import GeminiEmbedder
+            from rag.embeddings import interactive_embedder
             from rag.index import load_index
             from rag.retriever import HybridRetriever
 
             index = load_index()
             key = get_gemini_api_key()
-            embed = GeminiEmbedder(key).embed_query if key else None
+            embed = interactive_embedder(key).embed_query if key else None
             _rag_state["retriever"] = HybridRetriever(index, embed_query=embed)
         return _rag_state["retriever"]
 
@@ -592,7 +593,7 @@ def ai_agent(req: AgentRequest) -> Dict[str, Any]:
 @app.post("/api/ai/committee")
 async def ai_committee(req: CommitteeRequest) -> Dict[str, Any]:
     """AutoGen 3-agent Margin Risk Committee (Quant -> Compliance -> Chair), numeric-guarded."""
-    from rag.autogen_committee import run_autogen_committee
+    from rag.autogen_committee import TOTAL_BUDGET_S, bounded, run_autogen_committee
     from rag.llm import LLMError
 
     api_key = get_gemini_api_key()
@@ -604,13 +605,19 @@ async def ai_committee(req: CommitteeRequest) -> Dict[str, Any]:
     if not _chat_limiter.allow():
         raise HTTPException(status_code=429, detail="AI rate limit reached; retry in a minute.")
     try:
+        t0 = time.perf_counter()
+        # The first call loads the regulation index: off the event loop, and inside the same time budget.
+        toolbox = await bounded(asyncio.to_thread(_toolbox), TOTAL_BUDGET_S)
         result = await run_autogen_committee(
             req.question,
-            _toolbox(),
+            toolbox,
             api_key,
             model=os.getenv("GEMINI_MODEL") or None,
             ticker=req.ticker,
+            budget_s=TOTAL_BUDGET_S - (time.perf_counter() - t0),
         )
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="AI committee timed out while loading; retry in a minute.") from exc
     except LLMError as exc:
         raise HTTPException(status_code=502, detail=f"Gemini upstream error: {str(exc)[:160]}") from exc
     bundle = _load_bundle()

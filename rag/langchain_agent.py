@@ -16,7 +16,8 @@ from typing import Any, Dict, List, Optional, Sequence
 from pydantic import BaseModel, Field
 
 from brief.llm_summary import extract_numeric_tokens, gemini_model_chain, verify_numeric_grounding
-from rag.agent import SYSTEM_PROMPT, _deterministic_fallback, _numbers_from
+from rag.agent import SYSTEM_PROMPT, _numbers_from
+from rag.fallback import render_fallback
 from rag.jsonlog import log_event, new_request_id
 from rag.llm import LLMError
 from rag.tokens import estimate_tokens
@@ -255,7 +256,7 @@ def run_langchain_agent(
     rid = request_id or new_request_id()
     t_start = time.perf_counter()
     deadline = t_start + TOTAL_BUDGET_S
-    toolbox.citations = []
+    toolbox.start_run(TOTAL_BUDGET_S)
     user_text = question.strip() + (f"\n(Scope: ticker {ticker.upper()})" if ticker else "")
     allowed: List[str] = extract_numeric_tokens(user_text)
     steps: List[Dict[str, Any]] = []
@@ -281,7 +282,7 @@ def run_langchain_agent(
                 last_err = last_err or TimeoutError("time budget exhausted")
                 break
             steps.clear()
-            toolbox.citations = []
+            toolbox.start_run(max(0.0, deadline - time.perf_counter()))
             allowed[:] = extract_numeric_tokens(user_text)
             try:
                 llm = ChatGoogleGenerativeAI(
@@ -354,8 +355,10 @@ def run_langchain_agent(
 
     source = "langchain_agent"
     if not answer or not passed:
-        answer, source = _deterministic_fallback(steps, toolbox.citations), "guard_fallback"
-        passed, checked, rejected = verify_numeric_grounding(answer, allowed + _numbers_from(steps))
+        reason = "guard" if answer else ("time_budget" if stop_reason == "time_budget" else "empty")
+        answer = render_fallback(question, toolbox.results, reason)
+        source = "time_budget_fallback" if reason == "time_budget" else "guard_fallback"
+        passed, checked, _ = verify_numeric_grounding(answer, allowed)
 
     total_ms = round((time.perf_counter() - t_start) * 1000, 1)
     est_ctx = estimate_tokens("\n".join(_extract_text(getattr(m, "content", "")) for m in messages))

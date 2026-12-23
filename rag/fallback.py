@@ -1,0 +1,96 @@
+"""Deterministic answer shown when the model's own answer is missing, late or rejected.
+
+Built only from what the tools returned in this run: ticker facts as short sentences and regulation passages
+quoted whole, so nothing is computed, reworded or cut mid-rule.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Sequence, Tuple
+
+ToolResult = Tuple[str, Dict[str, Any]]
+QUOTED_PASSAGES = 2   # best-ranked passages quoted in full; the rest are listed by citation
+
+_VIETNAMESE_RE = re.compile(r"[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]", re.IGNORECASE)
+_ENGLISH_RE = re.compile(r"\b(what|which|how|who|when|why|is|are|does|do|can|should|the|of|for|if|please|show|list|assess|review)\b",
+                         re.IGNORECASE)
+
+_HEAD = {
+    "guard": ("Câu trả lời của mô hình có số liệu không khớp với nguồn nên đã bị loại. Dữ liệu và trích dẫn gốc:",
+              "The model's answer contained figures that do not match the sources, so it was discarded. Source data:"),
+    "empty": ("Mô hình không đưa ra câu trả lời hoàn chỉnh. Dữ liệu và trích dẫn gốc đã tra cứu được:",
+              "The model did not return a complete answer. Source data retrieved so far:"),
+    "time_budget": ("AI chưa trả lời xong trong thời gian cho phép, nên đây chưa phải là kết luận. "
+                    "Dữ liệu và trích dẫn gốc đã tra cứu được:",
+                    "The AI did not finish in the time allowed, so this is not a conclusion. Source data retrieved so far:"),
+}
+_NOTHING = ("Chưa tra cứu được dữ liệu nào. Vui lòng thử lại sau ít phút.",
+            "No data was retrieved. Please try again in a few minutes.")
+
+
+def is_english(question: str) -> bool:
+    return not _VIETNAMESE_RE.search(question) and bool(_ENGLISH_RE.search(question))
+
+
+def _scorecard(r: Dict[str, Any], en: bool) -> str:
+    where = ", ".join(str(r[k]) for k in ("exchange", "sector") if r.get(k))
+    if en:
+        return (f"- {r.get('ticker')} ({where}), session {r.get('as_of_date')}: risk score {r.get('risk_score')}, "
+                f"tier {r.get('risk_tier')}, suggested margin ratio {r.get('suggested_margin_ratio')}%.")
+    return (f"- {r.get('ticker')} ({where}), phiên {r.get('as_of_date')}: điểm rủi ro {r.get('risk_score')}, "
+            f"hạng {r.get('risk_tier')}, tỷ lệ ký quỹ đề xuất {r.get('suggested_margin_ratio')}%.")
+
+
+def _top_risk(r: Dict[str, Any], en: bool) -> str:
+    rows = "; ".join(f"{t.get('ticker')} {t.get('risk_score')} ({t.get('risk_tier')}, {t.get('suggested_margin_ratio')}%)"
+                     for t in r.get("tickers", []))
+    if en:
+        return f"- Highest risk scores (tier, suggested margin), session {r.get('as_of_date')}: {rows or 'none'}."
+    return f"- Điểm rủi ro cao nhất (hạng, ký quỹ đề xuất), phiên {r.get('as_of_date')}: {rows or 'không có'}."
+
+
+def _stress(r: Dict[str, Any], en: bool) -> str:
+    if en:
+        return (f"- Stress test: shock {r.get('shock_pct')}%, floor-lock sessions: {r.get('floor_lock_days')}; "
+                f"accounts called: {r.get('accounts_called')}, force-sell: {r.get('accounts_force_sell')}, "
+                f"shortfall: {r.get('shortfall_bn_vnd')} bn VND.")
+    return (f"- Kiểm tra sức chịu đựng: cú sốc {r.get('shock_pct')}%, số phiên khóa sàn: {r.get('floor_lock_days')}; "
+            f"tài khoản bị gọi ký quỹ: {r.get('accounts_called')}, bán giải chấp: {r.get('accounts_force_sell')}, "
+            f"thiếu hụt: {r.get('shortfall_bn_vnd')} tỷ đồng.")
+
+
+def _alerts(r: Dict[str, Any], en: bool) -> str:
+    rows = "; ".join(f"{a.get('date')} {a.get('title')}" for a in r.get("alerts", [])[:5])
+    if en:
+        return f"- Alerts matching: {r.get('total_matching')}. Latest: {rows or 'none'}."
+    return f"- Số cảnh báo khớp: {r.get('total_matching')}. Mới nhất: {rows or 'không có'}."
+
+
+_RENDER = {"get_scorecard": _scorecard, "top_risk": _top_risk, "run_stress_test": _stress, "get_alerts": _alerts}
+
+
+def render_fallback(question: str, results: Sequence[ToolResult], reason: str = "guard") -> str:
+    en = is_english(question)
+    lines: List[str] = []
+    passages: Dict[Any, Dict[str, Any]] = {}
+    for name, result in results:
+        if "error" in result:
+            continue
+        if name == "search_regulations":
+            for p in result.get("passages", []):
+                passages.setdefault(p.get("ref"), p)
+        elif name in _RENDER:
+            line = _RENDER[name](result, en)
+            if line not in lines:
+                lines.append(line)
+    quoted = list(passages.values())
+    for p in quoted[:QUOTED_PASSAGES]:
+        note = f" ({p['status_note']})" if p.get("status_note") else ""
+        lines.append(f"- [{p.get('ref')}] {p.get('citation')}{note}:\n“{str(p.get('text') or '').strip()}”")
+    if len(quoted) > QUOTED_PASSAGES:
+        more = "; ".join(f"[{p.get('ref')}] {p.get('citation')}" for p in quoted[QUOTED_PASSAGES:])
+        lines.append(f"- {'See also' if en else 'Xem thêm'}: {more}")
+    head = _HEAD[reason][1 if en else 0]
+    if not lines:
+        return f"{re.split(r'(?<=[.]) ', head)[0]} {_NOTHING[1 if en else 0]}"
+    return "\n".join([head, *lines])
