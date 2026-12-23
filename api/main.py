@@ -42,6 +42,7 @@ from local_env import load_local_env  # noqa: E402
 load_local_env()  # local dev: GEMINI_API_KEY etc. from gitignored .env (real env vars always win)
 
 from api.desk_routes import desk_router  # noqa: E402
+from api.schedule_status import read_schedule_status  # noqa: E402
 from brief.llm_summary import (  # noqa: E402
     extract_numeric_tokens,
     gemini_generate,
@@ -210,6 +211,12 @@ def health() -> Dict[str, Any]:
             "spa_ready": (WEB_DIST_DIR / "index.html").exists(),
             "error": str(exc)[:300],
         }
+
+
+@app.get("/api/health/schedules")
+def schedule_health() -> Dict[str, Any]:
+    """Whether GitHub accepted the latest on-time start of each daily workflow (ops/SCHEDULES.md)."""
+    return read_schedule_status()
 
 
 @app.get("/api/bundle")

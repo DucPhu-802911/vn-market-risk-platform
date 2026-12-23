@@ -12,6 +12,7 @@ time through GitHub's `workflow_dispatch` API. The `schedule:` triggers in the w
 | `vn-phase1-heavy` | `17 13 * * 1-5` | 20:17 Mon–Fri | `daily_phase1_heavy.yml` |
 | `vn-sandbox-reset` | `17 17 * * *` | 00:17 daily | `desk_sandbox_reset.yml` |
 | `vn-desk-refresh` | `23 * * * *` | every hour at :23 | `desk_refresh.yml` |
+| `vn-dispatch-check` | `*/10 * * * *` | every 10 minutes | none: records GitHub's answers, see [Check](#check) |
 
 Runs started this way have `[pg_cron]` in their name. When the late GitHub run arrives, `schedule_gate.yml`
 skips it if the on-time run succeeded or is still going, so the brief is not e-mailed twice and the demo is not
@@ -26,7 +27,8 @@ and `desk_refresh.yml` has none because an empty queue ends the run at once.
 
 ## Token expiry
 
-When the token expires, GitHub answers 401 and only the late backstop runs remain. Create a new token and run:
+When the token expires, GitHub answers 401 and only the late backstop runs remain. `/api/health/schedules` then
+says `failing` (see [Check](#check)). Create a new token and run:
 
 ```sql
 select vault.update_secret((select id from vault.secrets where name = 'github_vn_dispatch_token'), '<new token>');
@@ -34,7 +36,18 @@ select vault.update_secret((select id from vault.secrets where name = 'github_vn
 
 ## Check
 
+`vn-dispatch-check` copies GitHub's answer to every start into `ops.workflow_dispatches` (kept 30 days), together
+with starts that failed inside the database. `GET https://vn-market-risk-api.onrender.com/api/health/schedules`
+shows the latest result per workflow:
+
+- `ok`: the latest start of every workflow was accepted.
+- `failing`: at least one was refused or got no answer. `status_code` 401 means the token expired.
+- `stale`: the check itself has not run for 30 minutes, so `pg_cron` or `pg_net` is down.
+- `unknown`: the API cannot read the status (no Supabase settings, or `vn_schedules.sql` was not run again).
+
 ```sql
+select * from ops.workflow_dispatches where not ok order by dispatched_at desc limit 10;
+
 select j.jobname, r.start_time, r.status, r.return_message
 from cron.job_run_details r join cron.job j using (jobid)
 where j.jobname like 'vn-%' order by r.start_time desc limit 10;
