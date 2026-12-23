@@ -4,11 +4,11 @@
 
 ### Vietnam equity margin-risk monitor for HOSE + HNX: point-in-time risk tiers, a 5,000-account stress engine and a guarded morning broker brief
 
-*Built on real order-matched OHLCV for 100 HOSE and HNX stocks plus VN-Index, VN30 and HNX-Index, from 2020-01-02 to 2026-12-18. The core dashboard figures are computed from that data. Exceptions, each with its own source: the survivorship study adds delisted-ticker OHLCV (`data/delisted_ohlcv.csv.gz`), the broker margin-loan panel uses quarterly broker balance sheets (`data/broker_margin_debt.csv`), and MLST and the Risk Desk & AI Memo section use the full-market dataset (711 stocks, to 2026-12-18), the official exchange lists and the evaluation runs named next to each figure.*
+*Built on real order-matched OHLCV for 100 HOSE and HNX stocks plus VN-Index, VN30 and HNX-Index, from 2020-01-02 to 2026-12-22. The core dashboard figures are computed from that data. Exceptions, each with its own source: the survivorship study adds delisted-ticker OHLCV (`data/delisted_ohlcv.csv.gz`), the broker margin-loan panel uses quarterly broker balance sheets (`data/broker_margin_debt.csv`), and MLST and the Risk Desk & AI Memo section use the full-market dataset (711 stocks, to 2026-12-22), the official exchange lists and the evaluation runs named next to each figure.*
 
 [![Live App on Render](https://img.shields.io/badge/Live_App-Render-46E3B7?style=for-the-badge&logo=render&logoColor=white)](https://vn-market-risk-workspace.onrender.com/)
 [![Brief Archive on GitHub Pages](https://img.shields.io/badge/Brief_Archive-GitHub_Pages-222222?style=for-the-badge&logo=githubpages&logoColor=white)](https://ducphu-802911.github.io/vn-market-risk-platform/)
-[![Tests](https://img.shields.io/badge/tests-811_pytest_%2B_31_playwright-0d9452?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Tests](https://img.shields.io/badge/tests-996_pytest_%2B_31_playwright-0d9452?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
 [![Cost](https://img.shields.io/badge/cost-%240%2Fmonth-0d9452?style=for-the-badge)](render.yaml)
 
 ![React](https://img.shields.io/badge/React-TypeScript-3178C6?logo=typescript&logoColor=white)
@@ -51,18 +51,18 @@ Built with strict quantitative engineering guardrails:
 - **Zero look-ahead bias.** Every risk metric, cross-sectional percentile rank and walk-forward rebalance at date `t` uses only data `<= t`. Mutation tests verify this (`tests/test_lookahead.py`, `tests/test_legacy_walkforward.py`).
 - **Zero hardcoded risk weights.** Factor weights, margin tier policy, exchange price bands (`HOSE 7% / HNX 10% / UPCoM 15%`) and alert thresholds live in `config/*.yml`.
 - **Zero fabricated numbers.** The core dashboard metrics, the validation report and the morning brief are computed deterministically from `data/vn_market_ohlcv.csv.gz` (panels with other sources are listed after this block):
-  - **177,627** rows, **1,737** sessions (2020-01-02 to 2026-12-18)
+  - **177,833** rows, **1,739** sessions (2020-01-02 to 2026-12-22)
   - **100** equities (70 HOSE + 30 HNX) and **3** indices
   - units: prices in thousand VND, volume in order-matched shares
   - `data_mode: "ohlcv_live"`
   - other sources: the survivorship study also uses `data/delisted_ohlcv.csv.gz`; the broker margin-loan panel uses `data/broker_margin_debt.csv` (quarterly broker balance sheets); MLST uses the full-market OHLCV (`data/full_market/`) and the official non-marginable lists (`data/margin_ineligible_lists.csv`)
-- **Anti-hallucination numeric guard.** `brief/llm_summary.py` extracts every numeric token from the summary and rejects any LLM output that contains a number absent from the computed tables. Latest brief (2026-12-18): **11 / 11** tokens verified, **0** rejected.
+- **Anti-hallucination numeric guard.** `brief/llm_summary.py` extracts every numeric token from the summary and rejects any LLM output that contains a number absent from the computed tables. Latest brief (2026-12-22): **11 / 11** tokens verified, **0** rejected.
 
 ---
 
 ## 📸 Visual Product Tour
 
-*All screenshots: production build (`web/dist`) at 1440×860, captured with headless Chrome after a QA pass with **0 console errors** on every tab. Screenshots capture data as of **2026-12-04** (see Measured Quantitative Results below for the latest **2026-12-18** figures).*
+*All screenshots: production build (`web/dist`) at 1440×860, captured with headless Chrome after a QA pass with **0 console errors** on every tab. Screenshots capture data as of **2026-12-04** (see Measured Quantitative Results below for the latest **2026-12-22** figures).*
 
 | | |
 |---|---|
@@ -88,7 +88,7 @@ flowchart LR
     subgraph SRC["Sources"]
         CAFEF["CafeF OHLCV<br/>(primary)"]
         VND["VNDirect<br/>(cross-check + gap fill)"]
-        GZ["data/vn_market_ohlcv.csv.gz<br/>100 equities + 3 indices<br/>2020-01-02 to 2026-12-18"]
+        GZ["data/vn_market_ohlcv.csv.gz<br/>100 equities + 3 indices<br/>2020-01-02 to 2026-12-22"]
     end
 
     subgraph GHA["GitHub Actions (cron, ICT)"]
@@ -105,7 +105,7 @@ flowchart LR
     end
 
     subgraph SERVE["Serving layer"]
-        BUNDLE["dashboard_bundle.json 0.64 MiB<br/>+ 100 lazy ticker files"]
+        BUNDLE["dashboard_bundle.json 0.65 MiB<br/>+ 100 lazy ticker files"]
         API["FastAPI<br/>/api/stress-test (5,000 accts)<br/>/api/ai/chat · /agent · /committee"]
         SUPA[("Supabase Postgres<br/>daily sync (RLS on)")]
     end
@@ -139,12 +139,12 @@ Details: [`docs/architecture.md`](docs/architecture.md) · [`docs/data_contract.
 |---|---|---|
 | **OHLCV ingestion** | `ingestion/crawl_expanded_universe.py`, `ingestion/update_ohlcv_incremental.py` | Full backfill for 103 symbols. Each daily run re-fetches a 45-day window and splices it onto stored history only when raw closes agree on ≥3 overlapping sessions (±0.5%). A constant adjustment-factor change (dividend, bonus issue, split) rescales the stored `adj_close`, so returns stay exact. A ticker that fails the checks is not advanced that day; nothing is fabricated. |
 | **Quantitative margin risk engine** | `risk/metrics.py`, `risk/scoring.py` | 6-factor point-in-time scorecard: `vol_20d`, `adtv_20d_inv`, `amihud_20d`, floor pressure, `max_drawdown_250d`, `beta_120d`. Margin tiers `A–E` (50% → 0%), a minimum-ADTV eligibility rule and 5 alert rules, including volume spikes. |
-| **Collateral stress test engine** | `risk/loan_book.py`, `risk/stress_test.py` | Deterministic 5,000-account synthetic book (`seed=42`, as of 2026-12-18): 15,030 positions, 3,933.76 bn VND collateral, 1,832.05 bn VND loans, 46.57% average LTV. Floor-lock depth follows each position's exchange band. Ships 3 canonical scenarios plus custom live shocks. |
+| **Collateral stress test engine** | `risk/loan_book.py`, `risk/stress_test.py` | Deterministic 5,000-account synthetic book (`seed=42`, as of 2026-12-22): 15,169 positions, 3,912.70 bn VND collateral, 1,847.96 bn VND loans, 47.23% average LTV. Floor-lock depth follows each position's exchange band. Ships 3 canonical scenarios plus custom live shocks. |
 | **Walk-forward validation** | `risk/validation.py`, `portfolio_manager.py` | Monthly point-in-time tail-risk evaluation against Volatility-Only and Random baselines, broken down by exchange. Also runs zero-look-ahead Momentum and Low-Beta strategies net of 25 bps costs, with a liquidity caveat. |
 | **Morning market brief** | `brief/build_brief.py`, `brief/llm_summary.py` | 7-section Jinja2 HTML email brief (`output_reports/briefs/latest_brief.html`), stale-data banner, numeric grounding guard, optional Gemini summary. |
 | **Medallion pipeline** | `databricks/`, `.github/workflows/` | `bronze.raw_ohlcv` → `silver.fact_ohlcv_daily` + `silver.dq_quarantine` (OHLC envelope, non-positive prices, band breaches flagged and kept) → `gold.margin_risk_daily`. The pandas core in `databricks/ohlcv_medallion.py` is shared by Spark, local runs and the tests, so Gold matches the web bundle exactly. |
 | **Koyfin-style financial workspace** | `web/` (React + Vite + TypeScript) | `react-grid-layout`, a `cmdk` `/` palette, `lightweight-charts` candlesticks and volume, and a `@tanstack/react-table` scorecard. Per-ticker history loads lazily from `data/tickers/{TICKER}.json`. The `AI` tab supports four modes: **ReAct**, **LangChain**, **AutoGen · Committee** (3-agent deliberation transcript), and **Q&A**, displaying tool traces, citations and the Guard Ledger. |
-| **Serving & deployment** | `scripts/build_dashboard_data.py`, `api/main.py`, `render.yaml` | Static `dashboard_bundle.json` (0.64 MiB, 0.09 MiB gzip, 2026-12-18 build) and 100 per-ticker files, served from a Render static site. FastAPI exposes `/api/bundle`, `/api/stress-test`, `/api/health`, `/api/ai/chat`, `/api/ai/agent` (`engine=custom\|langchain`), `/api/ai/committee` and `/api/rag/search`. A `Dockerfile` and `docker-compose.yml` (API + Qdrant) run the same service locally. |
+| **Serving & deployment** | `scripts/build_dashboard_data.py`, `api/main.py`, `render.yaml` | Static `dashboard_bundle.json` (0.65 MiB, 0.09 MiB gzip, 2026-12-22 build) and 100 per-ticker files, served from a Render static site. FastAPI exposes `/api/bundle`, `/api/stress-test`, `/api/health`, `/api/ai/chat`, `/api/ai/agent` (`engine=custom\|langchain`), `/api/ai/committee` and `/api/rag/search`. A `Dockerfile` and `docker-compose.yml` (API + Qdrant) run the same service locally. |
 | **Regulation RAG + AI agents** | `rag/`, `scripts/build_rag_*.py`, `scripts/eval_*.py`, `mcp_server.py` | Legal-structure chunking (597 chunks), `gemini-embedding-001` vectors in Qdrant, BM25 fallback, token budgeting, three agent runtimes over 5 shared tools (`rag/agent.py` custom ReAct, `rag/langchain_agent.py` LangChain/LangGraph ReAct, `rag/autogen_committee.py` AutoGen 3-agent committee), numeric grounding guard, offline retrieval evaluation in CI and an MCP server. |
 | **Supabase + Power BI kit** | `supabase/schema.sql`, `databricks/sync_to_supabase.py`, `powerbi/` | The last Databricks task upserts the daily Gold scorecard and alerts into Supabase Postgres. Row Level Security keeps the public key out, and the secret key is stored in a Databricks secret scope. Power BI M queries and point-in-time DAX measures read those tables. |
 
@@ -219,8 +219,8 @@ The marginability model forecasts `newly_added_next` — which currently-margina
 
 ### 5. Verification, Tests & CI Process
 
-- **Python tests (`pytest --collect-only -q`):** **811** tests collected (**375** under `tests/desk/`); Postgres-backed desk persistence tests require `DESK_TEST_DATABASE_URL` and skip cleanly when unset.
-- **Web tests (`web/tests/`):** **25** Playwright E2E tests in `web/tests/desk-workflow.spec.ts` (`npx playwright test --list`) and **28** Node unit/client tests (`web/tests/desk-client.test.cjs`, `web/tests/web_utils.test.mjs`).
+- **Python tests (`pytest --collect-only -q`):** **996** tests collected (**486** under `tests/desk/`); Postgres-backed desk persistence tests require `DESK_TEST_DATABASE_URL` and skip cleanly when unset.
+- **Web tests (`web/tests/`):** **31** Playwright E2E tests in `web/tests/desk-workflow.spec.ts` (`npx playwright test --list`) and **28** Node unit/client tests (`web/tests/desk-client.test.cjs`, `web/tests/web_utils.test.mjs`).
 - **CI & review (`.github/workflows/ci.yml`):** pull requests into `main` run 4 CI jobs (`secret-scan`, `test-python`, `test-desk-postgres`, `build-web`); the Phase 1–4 pull requests were also reviewed by a second model family (Gemini and ChatGPT) before merge.
 
 ---
@@ -291,10 +291,10 @@ The live agent evaluation used 10 mixed data and regulation questions on the Gem
 - Logs are structured JSON with `request_id`, tool, latency and token counts.
 - The same five tools are exposed to Claude Desktop or Cursor through an **MCP server** (`mcp_server.py`).
 
-## Measured Quantitative Results (real HOSE + HNX OHLCV, 2020-01-02 to 2026-12-18)
+## Measured Quantitative Results (real HOSE + HNX OHLCV, 2020-01-02 to 2026-12-22)
 
 ### 1. Monthly walk-forward tail-risk validation ([`docs/validation_report.md`](docs/validation_report.md))
-- **Bad-event rule**: forward 20-session `adj_close` drawdown `<= -30%`, OR `>= 3` consecutive floor-limit closes on the stock's own exchange (raw close `<= -6.5%` on HOSE, `<= -9.5%` on HNX).
+- **Bad-event rule**: forward 20-session `adj_close` drawdown `<= -30%`, OR `>= 3` consecutive floor-limit closes on the stock's own exchange (raw close `<= -6.5%` on HOSE, `<= -9.5%` on HNX, or the tick-rounded floor price).
 - **Sample**: **78** monthly rebalances from 2020-06 to 2026-11, **7,731** stock-months and **225** bad events (base rate **2.91%**). A stock enters the ranking only after 120 printed sessions.
 
 | Model (top 10% flagged, strictly `<= t`) | Precision@Top-10% | Recall | Lift vs Random | Events Caught |
@@ -303,35 +303,42 @@ The live agent evaluation used 10 mixed data and regulation questions on the Gem
 | Baseline 1: Volatility-Only (20D) | 6.79% | 23.56% | 2.33x | 53 / 225 |
 | Baseline 2: Random Selection | 2.91% | 10.09% | 1.00x | ≈23 expected / 225 |
 
-> **Honest interpretation.** Both models more than double random tail-event detection, but the simpler volatility-only baseline beats the 6-factor composite on this price-drawdown label (lift **2.33x** vs **2.11x**). 40% of the composite weight (`adtv_20d_inv` + `amihud_20d`) deliberately penalizes illiquidity, which drives margin haircuts and forced-sale slippage, and a 20-day drawdown label does not reward that. By exchange, flag precision is **6.60%** on HNX (base rate 3.47%) and **5.28%** on HOSE (base rate 2.67%).
+> **Honest interpretation.** Both models more than double random tail-event detection, but the simpler volatility-only baseline beats the 6-factor composite on this price-drawdown label (lift **2.33x** vs **2.11x**). 40% of the composite weight (`adtv_20d_inv` + `amihud_20d`) deliberately penalizes illiquidity, which drives margin haircuts and forced-sale slippage, and a 20-day drawdown label does not reward that. By exchange, flag precision is **6.56%** on HNX (base rate 3.47%) and **5.34%** on HOSE (base rate 2.67%).
 
-### 2. Canonical margin stress test (`seed=42`, 5,000 accounts, 15,030 positions, call at 70% LTV, force-sell at 85%)
+### 2. Canonical margin stress test (`seed=42`, 5,000 accounts, 15,169 positions, call at 70% LTV, force-sell at 85%)
 
 | Scenario | Shock | Floor Lock | Margin Calls | Force-Sell | Shortfall (bn VND) | Locked Collateral (bn VND) |
 |---|---:|---:|---:|---:|---:|---:|
-| Broad Market −10% (3 sessions) | −10.0% | 0D | 740 | 0 | 0.00 | 0.00 |
-| Real Estate & Financials Floor Lock | HOSE −19.6% / HNX −27.1% | 3D | 890 | 60 | 7.06 | 32.42 |
-| 2022–2023 VN Crash Historical Replay | each ticker's real worst 20D drop (avg −36.5%) | 2D | 2,511 | 1,547 | 247.78 | 716.07 |
+| Broad Market −10% (3 sessions) | −10.0% | 0D | 790 | 0 | 0.00 | 0.00 |
+| Real Estate & Financials Floor Lock | HOSE −19.6% / HNX −27.1% | 3D | 963 | 47 | 6.01 | 27.56 |
+| 2022–2023 VN Crash Historical Replay | each ticker's real worst 20D drop (avg −36.5%) | 2D | 2,547 | 1,566 | 253.56 | 737.86 |
 
 ### 3. Legacy portfolio strategies: zero-look-ahead walk-forward audit (net of 25 bps)
 | Strategy (strict walk-forward `<= t-1`) | Net CAGR | Annualized Sharpe | Max Drawdown |
 |---|---:|---:|---:|
-| Walk-Forward Momentum (12M, net) | 19.18% | 0.53 | −64.74% |
-| Walk-Forward Low-Beta (net) | 30.67% | 1.16 | −15.28% |
-| VN-Index Benchmark | 7.75% | 0.22 | −32.78% |
+| Walk-Forward Momentum (12M, net) | 20.03% | 0.55 | −64.18% |
+| Walk-Forward Low-Beta (net) | 26.61% | 1.00 | −18.59% |
+| VN-Index Benchmark | 7.49% | 0.21 | −32.78% |
 
-> **Low-Beta is not investable at scale.** Its most-held names include illiquid stocks such as HGM (median traded value about 0 bn VND/day, 53.6% zero-volume sessions). Stale prices mechanically depress measured beta. The result is shown unfiltered for transparency, and the risk scorecard penalizes exactly these names.
+> **Low-Beta is not investable at scale.** Its most-held names include illiquid stocks such as HGM (median traded value about 0 bn VND/day, 53.5% zero-volume sessions). Stale prices mechanically depress measured beta. The result is shown unfiltered for transparency, and the risk scorecard penalizes exactly these names.
 
 ### 4. Data quality
-- **127** CafeF rows failed OHLC sanity checks, with **126** repaired from VNDirect (`data/vn_market_ohlcv_audit.json` records **901** VNDirect gap-fill rows from the initial backfill, out of **177,627** total rows as of 2026-12-18).
-- **418** sessions moved beyond the stock's exchange band on the raw or adjusted price. A raw move alone is never counted as a floor or ceiling close; corporate-action sessions are judged on the adjusted move instead (`docs/validation_report.md` §4):
-  - **271** corporate-action ex-dates
-  - **142** sessions traded under a wider venue band (UPCoM or HNX) before the stock transferred to HOSE
-  - **5** unadjusted outliers, which are excluded from returns
+- **169** CafeF rows failed OHLC or index cross-checks, with **167** repaired from VNDirect (`data/vn_market_ohlcv_audit.json` records **901** VNDirect gap-fill rows from the initial backfill, out of **177,833** total rows as of 2026-12-22).
+- **416** sessions moved beyond the stock's exchange band on the raw or adjusted price. A raw move alone is never counted as a floor or ceiling close; corporate-action sessions are judged on the adjusted move instead (`docs/validation_report.md` §4):
+  - **280** corporate-action ex-dates
+  - **136** sessions traded under a wider venue band (UPCoM or HNX) before the stock transferred to HOSE
+  - **0** unadjusted outliers (they would be excluded from returns)
+- **113** wrong CafeF closes, **40** wrong index sessions and **29** missing or wrong price adjustments in this dataset are corrected through `data/ohlcv_corrections.csv`. Each line is backed by at least two of VNDirect, SSI and Entrade.
 
 ---
 
 ## Quickstart
+
+### 0. Set up Python (once per clone, Python 3.12)
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
 
 ### 1. Build the dashboard bundle, validation report and morning brief
 ```powershell
@@ -351,7 +358,7 @@ For the initial seven-year backfill (about 20 minutes), run `ingestion/crawl_exp
 
 ### 3. Run the test suite
 ```powershell
-# Python suite: 811 collected tests (375 under tests/desk/; Postgres tests require DESK_TEST_DATABASE_URL)
+# Python suite: 996 collected tests (486 under tests/desk/; Postgres tests require DESK_TEST_DATABASE_URL)
 .\.venv\Scripts\pytest.exe -v
 
 # Web suite: 28 Node tests (web_utils + desk-client) and 31 Playwright E2E tests (web/tests/desk-workflow.spec.ts)

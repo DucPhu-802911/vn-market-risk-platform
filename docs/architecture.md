@@ -52,7 +52,7 @@ risk_alerts / pipeline_runs"]
     end
 
     subgraph Serving["Serving & Delivery"]
-        JSON["dashboard_bundle.json (0.64 MiB)
+        JSON["dashboard_bundle.json (0.65 MiB)
 + data/tickers/*.json (lazy)"]
         API["FastAPI (api/main.py)
 /api/stress-test (5,000 accts)
@@ -98,7 +98,7 @@ Gold and the web bundle are produced by the same pandas core (`databricks/ohlcv_
    - `config/risk_weights.yml`, `config/universe.yml`, `config/alerts.yml`, and `config/data_sources.yml` govern all quantitative parameters, exchange price bands (`HOSE 7% / HNX 10% / UPCoM 15%`), margin tier cutoffs, alert thresholds, margin-list classification overlap (`0.60`), and corporate-action adjustment tolerances (`0.75%`).
 2. **Dual-Mode Execution (Databricks Free Edition + Zero-Cost Offline Local Build)**:
    - `databricks/*.py` supports both `--mode spark` (Unity Catalog Delta tables via `databricks/job.yml`) and `--mode local` (pandas).
-   - `scripts/build_dashboard_data.py` compiles a deterministic `web/public/data/dashboard_bundle.json` (0.64 MiB; 0.09 MiB gzip, 2026-12-18 build) plus one lazily loaded `web/public/data/tickers/{TICKER}.json` per stock (price history, 250 OHLCV bars, risk history), matching `docs/data_contract.md`, enabling instant static deployment of the React workspace alongside optional live FastAPI `/api/stress-test`.
+   - `scripts/build_dashboard_data.py` compiles a deterministic `web/public/data/dashboard_bundle.json` (0.65 MiB; 0.09 MiB gzip, 2026-12-22 build) plus one lazily loaded `web/public/data/tickers/{TICKER}.json` per stock (price history, 250 OHLCV bars, risk history), matching `docs/data_contract.md`, enabling instant static deployment of the React workspace alongside optional live FastAPI `/api/stress-test`.
 3. **Causal Point-in-Time Computation**:
    - All rolling windows (`20D`, `60D`, `120D`, `250D`), cross-sectional percentile ranks (`PctRank_t`), and monthly walk-forward portfolio selections strictly filter to observations `<= t`.
    - In `ohlcv_live` mode, ADTV and Amihud use real order-matched traded value; floor/ceiling detection uses the raw close against each stock's exchange band; beta is measured against VN-Index (HOSE) or HNX-Index (HNX).

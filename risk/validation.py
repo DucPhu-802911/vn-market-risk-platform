@@ -208,7 +208,7 @@ def run_walkforward_validation(
         )
         bad_rule = (
             f"Forward {horizon_days}D adj_close drawdown <= {dd_thresh * 100:.0f}% OR "
-            f">= {floor_days} consecutive exchange floor-limit closes ({floor_desc})"
+            f">= {floor_days} consecutive exchange floor-limit closes ({floor_desc}, or at the tick-rounded floor price)"
         )
     else:
         bad_mat = _compute_forward_bad_events(
@@ -982,7 +982,8 @@ def write_validation_report(
             "drawdowns and 52-week levels use split/dividend-adjusted `adj_close`. Liquidity is REAL: ADTV = 20D mean "
             "of order-matched traded value (`value_vnd / 1e9`), Amihud = 20D mean of `|r| / max(value_bn, 0.01)`, "
             "volume spikes = volume / trailing 20D mean volume. Floor/ceiling closes use the RAW traded close against "
-            "each stock's exchange band (HOSE +/-7% -> <= -6.5%, HNX +/-10% -> <= -9.5%)."
+            "each stock's exchange band (HOSE +/-7% -> <= -6.5%, HNX +/-10% -> <= -9.5%), or a close at "
+            "the tick-rounded limit price."
         )
     else:
         intro = (

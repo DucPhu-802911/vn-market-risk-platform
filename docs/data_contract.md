@@ -35,6 +35,7 @@ The `ohlcv_live` changes only **add** fields. Every field documented for `eod_cl
     "date_range": { "start": "2020-01-02", "end": "2026-12-04", "trading_days": 1727 },
     "data_mode": "ohlcv_live",
     "data_mode_note": "Computed from real historical HOSE + HNX OHLCV (data/vn_market_ohlcv.csv.gz, ...).",
+    "exchange_holidays": ["2027-01-01", "2027-02-04"],
     "ohlcv_recent_days": 250,
     "is_stale": false,
     "weights": {
@@ -123,6 +124,9 @@ The `ohlcv_live` changes only **add** fields. Every field documented for `eod_cl
       "risk_tier": "D",
       "prev_tier_5d": "C",
       "suggested_margin_ratio": 20,
+      "model_margin_ratio": 20,
+      "regulatory_ineligible": false,
+      "regulatory": null,
       "reasons": ["High 20D Volatility (Pct 89)", "High Beta 1.48 (Pct 93)", "Floor Days 60D: 2"],
       "pct_ranks": {
         "vol_20d": 89.0,
@@ -298,6 +302,7 @@ The `ohlcv_live` changes only **add** fields. Every field documented for `eod_cl
       "risk_alerts": [
         { "ticker": "SHS", "alert_type": "TIER_DOWNGRADE", "detail": "Downgraded C -> D (Score 76.8)" }
       ],
+      "risk_alerts_total": 3,
       "guarded_summary": {
         "text": "HNX-Index declined -0.82% to 225.40 with negative breadth (11 advancers vs 17 decliners)...",
         "guard_passed": true,
@@ -358,6 +363,10 @@ The `ohlcv_live` changes only **add** fields. Every field documented for `eod_cl
 - `pipeline.quarantine_sample` contains real CafeF rows rejected by the crawler's OHLC envelope / sanity validator (`data/vn_market_ohlcv_quarantine.csv`), each repaired from the VNDirect fallback.
 - `briefs[].unusual_signals[].signal` is one of `FLOOR_LIMIT_HIT`, `CEILING_LIMIT_HIT`, `VOLUME_SPIKE` (`vol_ratio_20d >= 3.0`), `52W_LOW`, `52W_HIGH`, `DEEP_DRAWDOWN`, `VOLATILITY_SURGE` (priority order, one per ticker, at most 6). `briefs[].indices_summary` lists `VNINDEX`, `VN30`, `HNXINDEX`, `VN100_EW`.
 - `stress_test.scenarios[].id` values are `market_shock_10`, `re_fin_floor_lock`, `vn_crash_2022_2023`. The replay scenario also carries `ticker_shocks_pct` and `replay_window`.
+- `scorecard[].regulatory_ineligible` is true when the ticker is on the latest official non-marginable list announced by `as_of_date`. `suggested_margin_ratio` is then 0, `model_margin_ratio` keeps what the tier alone would give, and `regulatory` holds the exchange, announce date, reason and source URL.
+- `meta.exchange_holidays` lists the announced weekday closures (`config/trading_holidays.yml`).
+- `alerts` holds every alert of the last 10 sessions. A downgrade, score jump or high-risk entry appears once, on the session where it happens.
+- `briefs[].risk_alerts` lists up to 5 alerts and `risk_alerts_total` counts all of them. `briefs[].generated_at` is the real build time; `briefs[].date` is the session.
 - `validation.by_exchange` breaks the scorecard's Top-10% flags down by exchange. `validation.legacy_walkforward.low_beta_top_holdings` is a liquidity disclosure for the unconstrained Low-Beta audit.
 
 ---
