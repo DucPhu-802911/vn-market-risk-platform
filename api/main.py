@@ -46,6 +46,8 @@ from brief.llm_summary import (  # noqa: E402
     verify_numeric_grounding,
 )
 from ingestion.update_ohlcv_incremental import is_data_stale, last_completed_session_date  # noqa: E402
+from rag.fallback import is_english  # noqa: E402
+from rag.official_list import contradicts, flagged_tickers, notice, with_official_status  # noqa: E402
 from risk.book_analyzer import (  # noqa: E402
     MAX_BOOK_BYTES,
     BookValidationError,
@@ -321,10 +323,11 @@ _SCORECARD_FIELDS = (
     "vol_20d", "beta_120d", "adtv_20d_bn_vnd", "amihud_20d", "days_to_liquidate", "max_drawdown_250d",
     "floor_streak", "floor_days_60d", "risk_score", "prev_risk_score_5d", "score_change_5d", "risk_tier",
     "prev_tier_5d", "suggested_margin_ratio", "reasons", "pct_ranks",
-    "index_group", "vol_ratio_20d", "high_52w_pct", "is_52w_high", "is_52w_low",
+    "index_group", "vol_ratio_20d", "high_52w_pct", "is_52w_high", "is_52w_low", "regulatory_ineligible", "regulatory",
 )
 _COMPACT_ROW_FIELDS = ("ticker", "sector", "risk_score", "risk_tier", "suggested_margin_ratio", "vol_20d",
-                       "adtv_20d_bn_vnd", "max_drawdown_250d", "change_1d_pct", "score_change_5d")
+                       "adtv_20d_bn_vnd", "max_drawdown_250d", "change_1d_pct", "score_change_5d",
+                       "regulatory_ineligible")
 _ALERT_FIELDS = ("date", "ticker", "alert_type", "severity", "title", "value", "threshold", "metric_label")
 _SEVERITY_RANK = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
 
@@ -336,8 +339,10 @@ _CHAT_SYSTEM = (
     "annualise or re-round numbers, and never write numbers, dates or list numbering not present in FACTS. "
     "(2) If FACTS do not contain what is asked, say so plainly instead of guessing. (3) Risk score is 0-100 "
     "(higher = riskier), tiers run A (safest) to E, suggested_margin_ratio is the lending ratio in percent. "
-    "(4) Answer in at most 6 concise sentences of plain prose or '-' bullets, no markdown headings. "
-    "(5) This is risk analytics, not investment advice."
+    "(4) Tickers with regulatory_ineligible=true or listed in officially_non_marginable are barred from margin trading "
+    "by the exchange: say so first and give 0 percent as their margin ratio, whatever their tier. "
+    "(5) Answer in at most 6 concise sentences of plain prose or '-' bullets, no markdown headings. "
+    "(6) This is risk analytics, not investment advice."
 )
 
 
@@ -389,7 +394,7 @@ def build_chat_context(bundle: Dict[str, Any], ticker: Optional[str]) -> Dict[st
     """Compact, real facts from `dashboard_bundle.json` that ground the model's answer."""
     meta = bundle.get("meta", {})
     overview = bundle.get("market_overview", {})
-    scorecard: List[Dict[str, Any]] = bundle.get("scorecard", [])
+    scorecard = [with_official_status(r, meta.get("as_of_date")) for r in bundle.get("scorecard", [])]
     alerts: List[Dict[str, Any]] = bundle.get("alerts", [])
     ctx: Dict[str, Any] = {
         "as_of_date": meta.get("as_of_date"),
@@ -402,6 +407,9 @@ def build_chat_context(bundle: Dict[str, Any], ticker: Optional[str]) -> Dict[st
             "indices": overview.get("indices", []),
             "breadth": overview.get("breadth", {}),
         },
+        "officially_non_marginable": [
+            {"ticker": r["ticker"], **r["regulatory"]} for r in scorecard if r["regulatory_ineligible"]
+        ],
     }
     if ticker:
         row = next(r for r in scorecard if r.get("ticker") == ticker)
@@ -478,8 +486,9 @@ def ai_chat(req: ChatRequest) -> Dict[str, Any]:
     facts_json = json.dumps(ctx, ensure_ascii=False, separators=(",", ":"), default=str)
     # Allowed numbers = every number in FACTS + any the user typed themselves (e.g. "top 5") + metric window
     # lengths declared by FACTS field names (`beta_120d` -> "120-day beta"; `_\d+d` is never a data value).
+    numeric_facts = re.sub(r'https?://[^"\s]+', "", facts_json)  # digits inside a link are not facts
     window_lengths = re.findall(r"_(\d{1,3})d\b", facts_json)
-    allowed = extract_numeric_tokens(facts_json) + extract_numeric_tokens(req.question) + window_lengths
+    allowed = extract_numeric_tokens(numeric_facts) + extract_numeric_tokens(req.question) + window_lengths
 
     prompt = f"FACTS (JSON):\n{facts_json}\n\nQUESTION: {req.question.strip()}"
     # Thinking-capable fallback models count thought tokens against maxOutputTokens; 2048 leaves room for a
@@ -495,8 +504,14 @@ def ai_chat(req: ChatRequest) -> Dict[str, Any]:
 
     passed, checked, rejected = verify_numeric_grounding(res["text"], allowed)
     answer, source = res["text"], "gemini"
+    rows = [with_official_status(r, ctx["as_of_date"]) for r in bundle.get("scorecard", [])]
+    flagged = flagged_tickers(req.question, ticker, rows, ctx["as_of_date"])
     if not passed:
         answer, source = _grounded_fallback_answer(ctx), "grounded_fallback_guard_rejected"
+    elif contradicts(answer, flagged):
+        answer, source = _grounded_fallback_answer(ctx), "grounded_fallback_official_list"
+    official = [notice(tk, reg, is_english(req.question), reg.get("source_url") or "-") for tk, reg in flagged.items()]
+    answer = "\n".join([*official, answer])
     return {
         "answer": answer,
         "source": source,

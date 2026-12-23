@@ -9,6 +9,7 @@ from __future__ import annotations
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from rag.official_list import contradicts, flagged_tickers, notice, official_citation, with_official_status
 from rag.retriever import HybridRetriever
 from rag.tokens import estimate_tokens, pack_by_budget
 
@@ -23,7 +24,8 @@ AGENT_SEARCH_MODE = "vector"
 
 _ROW_FIELDS = ("ticker", "company_name", "exchange", "sector", "close", "change_1d_pct", "vol_20d", "beta_120d",
                "adtv_20d_bn_vnd", "amihud_20d", "max_drawdown_250d", "floor_streak", "floor_days_60d", "risk_score",
-               "score_change_5d", "risk_tier", "prev_tier_5d", "suggested_margin_ratio", "vol_ratio_20d")
+               "score_change_5d", "risk_tier", "prev_tier_5d", "suggested_margin_ratio",
+               "vol_ratio_20d", "regulatory_ineligible")
 _ALERT_FIELDS = ("date", "ticker", "alert_type", "severity", "title", "value", "threshold")
 
 
@@ -35,7 +37,8 @@ TOOL_DECLARATIONS: List[Dict[str, Any]] = [
     {
         "name": "get_scorecard",
         "description": "Point-in-time margin-risk scorecard of ONE ticker (risk score 0-100, tier A-E, suggested margin "
-                       "ratio, 6 risk factors, top risk drivers). Use for any question about a specific stock.",
+                       "ratio, 6 risk factors, top risk drivers) plus its official status: regulatory_ineligible=true "
+                       "means it is on the exchange's non-marginable list. Use for any question about a specific stock.",
         "parameters": {"type": "object", "properties": {
             "ticker": {"type": "string", "description": "Ticker symbol, e.g. HPG, SHS, PDR."}}, "required": ["ticker"]},
     },
@@ -95,14 +98,53 @@ class ToolBox:
         self.citations, self.results = [], []
         self.deadline = time.monotonic() + budget_s if budget_s is not None else None
 
+    # --- official non-marginable list ------------------------------------------------------------------
+    def _as_of(self) -> Optional[str]:
+        return self._bundle().get("meta", {}).get("as_of_date")
+
+    def _rows(self) -> List[Dict[str, Any]]:
+        return [with_official_status(r, self._as_of()) for r in self._bundle().get("scorecard", [])]
+
+    def _cite_official(self, ticker: str, reg: Dict[str, Any]) -> int:
+        chunk_id = f"official-list:{reg.get('exchange')}:{reg.get('announce_date')}:{ticker}"
+        found = next((c for c in self.citations if c["chunk_id"] == chunk_id), None)
+        if found is None:
+            found = {
+                "chunk_id": chunk_id, "ref": len(self.citations) + 1,
+                "citation": f"Danh sách chứng khoán không đủ điều kiện giao dịch ký quỹ, {reg.get('exchange')}, "
+                            f"công bố {reg.get('announce_date')} ({ticker})",
+                "doc_title": "Danh sách chứng khoán không đủ điều kiện giao dịch ký quỹ", "doc_number": None,
+                "issuer": reg.get("exchange"), "url": reg.get("source_url") or None, "accessed": None,
+                "status_note": reg.get("reason_text") or None, "score": 1.0, "bm25_rank": None, "vector_rank": None,
+            }
+            self.citations.append(found)
+        return found["ref"]
+
+    def official_tickers(self, question: str, scope: Optional[str]) -> Dict[str, Dict[str, str]]:
+        """Listed tickers this run is about: asked for by the user or looked up by the model."""
+        rows = self._rows()
+        looked_up = [str(r.get("ticker")) for name, r in self.results if name == "get_scorecard"]
+        return flagged_tickers(" ".join([question, *looked_up]), scope, rows, self._as_of())
+
+    def official_notice(self, flagged: Dict[str, Dict[str, str]], english: bool) -> str:
+        return "\n".join(notice(tk, reg, english, f"[{self._cite_official(tk, reg)}]") for tk, reg in flagged.items())
+
+    contradicts_official = staticmethod(contradicts)
+
     # --- tools -------------------------------------------------------------------------------------
     def get_scorecard(self, ticker: str) -> Dict[str, Any]:
         tk = str(ticker or "").strip().upper()
         bundle = self._bundle()
-        row = next((r for r in bundle.get("scorecard", []) if r.get("ticker") == tk), None)
+        row = next((r for r in self._rows() if r.get("ticker") == tk), None)
         if row is None:
-            return {"error": f"ticker {tk} is not in the {len(bundle.get('scorecard', []))}-stock universe"}
+            out = {"error": f"ticker {tk} is not in the {len(bundle.get('scorecard', []))}-stock universe", "ticker": tk}
+            reg = official_citation(tk, None, self._as_of())
+            if reg:
+                out.update(regulatory_ineligible=True, regulatory={**reg, "ref": self._cite_official(tk, reg)})
+            return out
         out = _pick(row, _ROW_FIELDS)
+        if row["regulatory_ineligible"]:
+            out["regulatory"] = {**row["regulatory"], "ref": self._cite_official(tk, row["regulatory"])}
         out["top_risk_drivers"] = list(row.get("reasons", []))[:3]
         out["as_of_date"] = bundle.get("meta", {}).get("as_of_date")
         return out
@@ -110,7 +152,7 @@ class ToolBox:
     def top_risk(self, n: int = 5, exchange: str = "ALL", sector: Optional[str] = None) -> Dict[str, Any]:
         n = max(1, min(int(n or 5), 20))
         ex = str(exchange or "ALL").upper()
-        rows = self._bundle().get("scorecard", [])
+        rows = self._rows()
         if ex in ("HOSE", "HNX"):
             rows = [r for r in rows if r.get("exchange") == ex]
         if sector:
@@ -118,7 +160,7 @@ class ToolBox:
         rows = sorted(rows, key=lambda r: -float(r.get("risk_score") or 0))[:n]
         return {"as_of_date": self._bundle().get("meta", {}).get("as_of_date"), "exchange": ex, "sector": sector,
                 "tickers": [_pick(r, ("ticker", "exchange", "sector", "risk_score", "risk_tier", "suggested_margin_ratio",
-                                      "adtv_20d_bn_vnd", "score_change_5d")) for r in rows]}
+                                      "regulatory_ineligible", "adtv_20d_bn_vnd", "score_change_5d")) for r in rows]}
 
     def run_stress_test(self, shock_pct: float, floor_lock_days: int = 0, target_sector: str = "ALL",
                         call_ltv: float = 0.70, force_sell_ltv: float = 0.85) -> Dict[str, Any]:

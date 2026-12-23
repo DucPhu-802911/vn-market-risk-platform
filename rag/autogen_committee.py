@@ -15,7 +15,7 @@ from typing import Any, Awaitable, Dict, List, Optional, Set
 
 from brief.llm_summary import extract_numeric_tokens, gemini_model_chain, verify_numeric_grounding
 from rag.agent import _numbers_from
-from rag.fallback import render_fallback
+from rag.fallback import is_english, render_fallback
 from rag.jsonlog import log_event, new_request_id
 from rag.llm import LLMError
 from rag.tokens import estimate_tokens
@@ -75,6 +75,8 @@ _CHAIR_PROMPT = (
     "- Quantitative risk findings, "
     "- Regulatory basis with [ref] citations (and note any amendment/status caveat), "
     "- Operational margin stance (maintain / tighten / monitor). "
+    "If a ticker has regulatory_ineligible=true it is on the exchange's official non-marginable list: state that first, "
+    "with margin ratio 0% and its [ref], whatever its tier. "
     "Strict rules: copy every number VERBATIM with exact decimals from tool outputs (e.g. write 39.75, NEVER round "
     "39.75 to 39.7; never compute sums/differences; never use numbered lists like 1. 2. 3.). "
     "End your response with the exact token COMMITTEE_DECISION_FINAL on its own line."
@@ -263,7 +265,8 @@ def _format_turn_content(agent: str, raw: str) -> str:
         return (
             f"{payload.get('ticker')} ({payload.get('exchange')}, {payload.get('sector')}): "
             f"risk_score {payload.get('risk_score')}, tier {payload.get('risk_tier')}, "
-            f"suggested_margin {payload.get('suggested_margin_ratio')}%, "
+            f"suggested_margin {payload.get('suggested_margin_ratio')}%"
+            f"{' (officially non-marginable)' if payload.get('regulatory_ineligible') else ''}, "
             f"vol_20d {payload.get('vol_20d')}%, adtv_20d {payload.get('adtv_20d_bn_vnd')} bn VND."
         )
     if "tickers" in payload and isinstance(payload["tickers"], list):
@@ -392,7 +395,10 @@ async def run_autogen_committee(
 
     # Copies: a run abandoned at the deadline may still be finishing its last tool call.
     steps, allowed = list(steps), list(allowed)
-    citations, results = list(toolbox.citations), list(toolbox.results)
+    results = list(toolbox.results)
+    flagged = toolbox.official_tickers(question, ticker)
+    official = toolbox.official_notice(flagged, is_english(question))
+    citations = list(toolbox.citations)
 
     # Extract per-agent text turns & token usage from AutoGen TaskResult.messages
     turns: List[Dict[str, Any]] = []
@@ -449,11 +455,14 @@ async def run_autogen_committee(
                         pass
 
     source = "autogen_committee"
-    if not answer or not passed:
-        reason = "time_budget" if timed_out else ("guard" if answer else "empty")
+    contradicted = toolbox.contradicts_official(answer, flagged)
+    if not answer or not passed or contradicted:
+        reason = "time_budget" if timed_out else "official" if contradicted else "guard" if answer else "empty"
         answer = render_fallback(question, results, reason)
         source = "time_budget_fallback" if timed_out else "guard_fallback"
         passed, checked, _ = verify_numeric_grounding(answer, allowed)
+    if official:
+        answer = f"{official}\n{answer}"
 
     total_ms = round((time.perf_counter() - t_start) * 1000, 1)
     est_ctx = estimate_tokens("\n".join(t["content"] for t in turns))

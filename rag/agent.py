@@ -16,7 +16,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from brief.llm_summary import extract_numeric_tokens, verify_numeric_grounding
-from rag.fallback import render_fallback
+from rag.fallback import is_english, render_fallback
 from rag.jsonlog import log_event, new_request_id
 from rag.llm import ChatModel, LLMError, LLMTimeBudgetError
 from rag.tokens import estimate_tokens
@@ -38,8 +38,10 @@ SYSTEM_PROMPT = (
     "status_note says it may be amended or is a secondary source, say so briefly.\n"
     "3. For ticker scores, tiers, margin ratios, alerts or stress scenarios call the data tools; do not use regulation "
     "passages for live numbers.\n"
-    "4. If the tools do not contain the answer, say what is missing instead of guessing.\n"
-    "5. Keep the answer under 180 words; use short bullet points for lists."
+    "4. regulatory_ineligible=true means the exchange's official list bars the ticker from margin trading: say so first, "
+    "give 0% as its margin ratio and cite the list as [ref], whatever its tier or score.\n"
+    "5. If the tools do not contain the answer, say what is missing instead of guessing.\n"
+    "6. Keep the answer under 180 words; use short bullet points for lists."
 )
 
 
@@ -51,8 +53,9 @@ def _numbers_from(obj: Any) -> List[str]:
     """
     out: List[str] = []
     if isinstance(obj, dict):
-        for v in obj.values():
-            out.extend(_numbers_from(v))
+        for k, v in obj.items():
+            if k != "source_url":  # digits inside a link are not facts
+                out.extend(_numbers_from(v))
     elif isinstance(obj, (list, tuple)):
         for v in obj:
             out.extend(_numbers_from(v))
@@ -133,6 +136,8 @@ def run_agent(question: str, toolbox: ToolBox, llm: ChatModel, max_steps: int = 
         log_event("agent.error", request_id=rid, error=str(exc)[:200])
         raise
 
+    flagged = toolbox.official_tickers(question, ticker)
+    official = toolbox.official_notice(flagged, is_english(question))
     for c in toolbox.citations:
         allowed.extend(extract_numeric_tokens(f"{c['citation']} {c.get('doc_number') or ''} [{c['ref']}]"))
     allowed.extend(str(c["ref"]) for c in toolbox.citations)
@@ -154,11 +159,14 @@ def run_agent(question: str, toolbox: ToolBox, llm: ChatModel, max_steps: int = 
         except LLMError:
             pass
     source = "gemini_agent"
-    if not answer or not passed:
-        reason = "guard" if answer else ("time_budget" if stop_reason == "time_budget" else "empty")
+    contradicted = toolbox.contradicts_official(answer, flagged)
+    if not answer or not passed or contradicted:
+        reason = "official" if contradicted else "guard" if answer else ("time_budget" if stop_reason == "time_budget" else "empty")
         answer = render_fallback(question, toolbox.results, reason)
         source = "time_budget_fallback" if reason == "time_budget" else "guard_fallback"
         passed, checked, _ = verify_numeric_grounding(answer, allowed)
+    if official:
+        answer = f"{official}\n{answer}"
 
     total_ms = round((time.perf_counter() - t_start) * 1000, 1)
     out = {

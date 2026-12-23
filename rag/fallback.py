@@ -18,6 +18,8 @@ _ENGLISH_RE = re.compile(r"\b(what|which|how|who|when|why|is|are|does|do|can|sho
 _HEAD = {
     "guard": ("Câu trả lời của mô hình có số liệu không khớp với nguồn nên đã bị loại. Dữ liệu và trích dẫn gốc:",
               "The model's answer contained figures that do not match the sources, so it was discarded. Source data:"),
+    "official": ("Câu trả lời của mô hình trái với danh sách chính thức của Sở giao dịch nên đã bị loại. Dữ liệu gốc:",
+                 "The model's answer contradicted the exchange's official list, so it was discarded. Source data:"),
     "empty": ("Mô hình không đưa ra câu trả lời hoàn chỉnh. Dữ liệu và trích dẫn gốc đã tra cứu được:",
               "The model did not return a complete answer. Source data retrieved so far:"),
     "time_budget": ("AI chưa trả lời xong trong thời gian cho phép, nên đây chưa phải là kết luận. "

@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from brief.llm_summary import extract_numeric_tokens, gemini_model_chain, verify_numeric_grounding
 from rag.agent import SYSTEM_PROMPT, _numbers_from
-from rag.fallback import render_fallback
+from rag.fallback import is_english, render_fallback
 from rag.jsonlog import log_event, new_request_id
 from rag.llm import LLMError
 from rag.tokens import estimate_tokens
@@ -322,6 +322,8 @@ def run_langchain_agent(
                 answer = txt
                 break
 
+    flagged = toolbox.official_tickers(question, ticker)
+    official = toolbox.official_notice(flagged, is_english(question))
     for c in toolbox.citations:
         allowed.extend(extract_numeric_tokens(f"{c['citation']} {c.get('doc_number') or ''} [{c['ref']}]"))
         allowed.append(str(c["ref"]))
@@ -354,11 +356,14 @@ def run_langchain_agent(
             pass
 
     source = "langchain_agent"
-    if not answer or not passed:
-        reason = "guard" if answer else ("time_budget" if stop_reason == "time_budget" else "empty")
+    contradicted = toolbox.contradicts_official(answer, flagged)
+    if not answer or not passed or contradicted:
+        reason = "official" if contradicted else "guard" if answer else ("time_budget" if stop_reason == "time_budget" else "empty")
         answer = render_fallback(question, toolbox.results, reason)
         source = "time_budget_fallback" if reason == "time_budget" else "guard_fallback"
         passed, checked, _ = verify_numeric_grounding(answer, allowed)
+    if official:
+        answer = f"{official}\n{answer}"
 
     total_ms = round((time.perf_counter() - t_start) * 1000, 1)
     est_ctx = estimate_tokens("\n".join(_extract_text(getattr(m, "content", "")) for m in messages))
