@@ -1,4 +1,4 @@
-import type { PricePoint, RiskTier, TimeframeKey } from '../types/market';
+import type { PricePoint, TimeframeKey } from '../types/market';
 
 export function fmtPct(val: number | null | undefined, digits = 2, showSign = true): string {
   if (val === null || val === undefined || Number.isNaN(val)) return '—';
@@ -19,12 +19,6 @@ export function fmtInt(val: number | null | undefined): string {
   return Math.round(val).toLocaleString('en-US');
 }
 
-export function fmtPrice(val: number | null | undefined): string {
-  if (val === null || val === undefined || Number.isNaN(val)) return '—';
-  if (val >= 100) return val.toFixed(2);
-  return val.toFixed(2);
-}
-
 export function fmtBn(val: number | null | undefined, digits = 1): string {
   if (val === null || val === undefined || Number.isNaN(val)) return '—';
   return `${val.toLocaleString('en-US', {
@@ -42,11 +36,6 @@ export function fmtScore(val: number | null | undefined): string {
 export function signClass(val: number | null | undefined): string {
   if (val === null || val === undefined || Number.isNaN(val) || val === 0) return 'num-flat';
   return val > 0 ? 'num-pos' : 'num-neg';
-}
-
-/** CSS value; only for `style`, a canvas needs `token()` from utils/chartTheme.ts. */
-export function tierColor(tier: RiskTier | string): string {
-  return /^[A-E]$/.test(tier) ? `var(--tier-${tier.toLowerCase()})` : 'var(--ink-3)';
 }
 
 export function filterSeriesByTimeframe<T extends { time: string }>(

@@ -3,6 +3,7 @@ import { ArrowUpRight } from 'lucide-react';
 import type { DashboardBundle, ScorecardRow } from '../../types/market';
 import { Bar, Button, Panel, Table, TierBadge, rowAction } from '../../components/ui';
 import { minus } from '../../utils/display';
+import { fmtScore } from '../../utils/format';
 
 interface TopRiskPanelProps {
   bundle: DashboardBundle;
@@ -17,7 +18,7 @@ interface TopRiskPanelProps {
 }
 
 const ScoreBar: React.FC<{ r: ScorecardRow }> = ({ r }) => (
-  <Bar value={r.risk_score} max={100} tier={r.risk_tier} label={`Risk score ${r.risk_score.toFixed(1)} out of 100`} />
+  <Bar value={r.risk_score} max={100} tier={r.risk_tier} label={`Risk score ${fmtScore(r.risk_score)} out of 100`} />
 );
 
 export const TopRiskPanel: React.FC<TopRiskPanelProps> = ({
@@ -48,7 +49,7 @@ export const TopRiskPanel: React.FC<TopRiskPanelProps> = ({
             <li key={r.ticker}>
               <button type="button" onClick={() => onSelectTicker(r.ticker)}>
                 <span className="ticker">{r.ticker}</span>
-                <span>{r.risk_score.toFixed(1)}</span>
+                <span>{fmtScore(r.risk_score)}</span>
                 <ScoreBar r={r} />
                 <TierBadge tier={r.risk_tier} size="m" />
                 <span className="top-rate">{r.suggested_margin_ratio}%</span>
@@ -77,12 +78,12 @@ export const TopRiskPanel: React.FC<TopRiskPanelProps> = ({
                 {wide && <td>{r.sector}</td>}
                 <td>
                   <span className="top-score">
-                    <span>{r.risk_score.toFixed(1)}</span>
+                    <span>{fmtScore(r.risk_score)}</span>
                     <ScoreBar r={r} />
                   </span>
                 </td>
                 {maximized && (
-                  <td className="num">{minus(`${r.score_change_5d > 0 ? '+' : ''}${r.score_change_5d.toFixed(1)}`)}</td>
+                  <td className="num">{minus(`${r.score_change_5d > 0 ? '+' : ''}${fmtScore(r.score_change_5d)}`)}</td>
                 )}
                 <td><TierBadge tier={r.risk_tier} size="m" /></td>
                 <td>{r.suggested_margin_ratio}%</td>

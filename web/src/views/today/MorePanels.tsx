@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { ArrowUpRight, CircleCheck, ShieldAlert } from 'lucide-react';
 import type { DashboardBundle, FunctionCode, RiskTier } from '../../types/market';
-import { SignedPct } from '../../components/TickerBadges';
+import { Signed } from '../security/Signed';
 import { Button, StateBlock, StatusLabel, Table, Term, TierBadge, rowAction } from '../../components/ui';
-import { fmtBn, fmtInt, fmtNum, fmtPct, signClass } from '../../utils/format';
+import { fmtBn, fmtInt, fmtNum, fmtPct, fmtScore, signClass } from '../../utils/format';
 import { fmtDate, minus, plural } from '../../utils/display';
 
 /** Panels that are off by default and can be added under Customize. */
@@ -30,15 +30,15 @@ export const IndicesPanel: React.FC<{ bundle: DashboardBundle; symbols: string[]
                 </td>
                 <td title={i.code}>{i.name}</td>
                 <td className="num">{fmtNum(i.close, 2)}</td>
-                <td className="num"><SignedPct value={i.change_1d_pct} /></td>
-                <td className="num"><SignedPct value={i.change_ytd_pct} /></td>
+                <td className="num"><Signed value={i.change_1d_pct} /></td>
+                <td className="num"><Signed value={i.change_ytd_pct} /></td>
               </tr>
             );
           })}
         </tbody>
       </Table>
       <div className="more-foot">
-        <span>Ceiling {breadth.ceiling_count}, floor {breadth.floor_count}, average risk {breadth.avg_risk_score.toFixed(1)}</span>
+        <span>Ceiling {breadth.ceiling_count}, floor {breadth.floor_count}, average risk {fmtScore(breadth.avg_risk_score)}</span>
         <span className="tier-counts">
           {TIERS.map((t) => <span key={t}><TierBadge tier={t} /> {breadth.tier_counts[t] ?? 0}</span>)}
         </span>
@@ -58,9 +58,9 @@ export const SectorsPanel: React.FC<{ bundle: DashboardBundle; onSector: (s: str
       {bundle.sectors.map((s) => (
         <tr key={s.sector} {...rowAction(() => onSector(s.sector), `Show ${s.sector} in the Scorecard`)}>
           <td>{s.sector} <span className="exchange">{s.ticker_count}</span></td>
-          <td className="num"><SignedPct value={s.change_1d_pct} /></td>
-          <td className="num"><SignedPct value={s.change_5d_pct} /></td>
-          <td className="num">{s.avg_risk_score.toFixed(1)}</td>
+          <td className="num"><Signed value={s.change_1d_pct} /></td>
+          <td className="num"><Signed value={s.change_5d_pct} /></td>
+          <td className="num">{fmtScore(s.avg_risk_score)}</td>
           <td className="num">
             <Button variant="link" onClick={(e) => { e.stopPropagation(); onSelectTicker(s.top_risk_ticker); }}>{s.top_risk_ticker}</Button>
           </td>
@@ -159,8 +159,8 @@ export const BriefPanel: React.FC<{ bundle: DashboardBundle; onNavigate: (fn: Fu
       <p>{b.guarded_summary.text}</p>
       <div className="more-line">
         <span>
-          {b.top_sectors[0] && <>Best sector {b.top_sectors[0].sector} <SignedPct value={b.top_sectors[0].change_pct} digits={1} /></>}
-          {b.bottom_sectors[0] && <>, weakest {b.bottom_sectors[0].sector} <SignedPct value={b.bottom_sectors[0].change_pct} digits={1} /></>}
+          {b.top_sectors[0] && <>Best sector {b.top_sectors[0].sector} <Signed value={b.top_sectors[0].change_pct} digits={1} /></>}
+          {b.bottom_sectors[0] && <>, weakest {b.bottom_sectors[0].sector} <Signed value={b.bottom_sectors[0].change_pct} digits={1} /></>}
         </span>
         <Button variant="link" iconEnd={<ArrowUpRight size={16} />} onClick={() => onNavigate('BRF')}>Full brief</Button>
       </div>

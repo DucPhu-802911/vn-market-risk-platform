@@ -9,8 +9,8 @@ React, no UI library. The look comes from `docs/ui-proposals/chosen/`; Today's R
 | `src/styles/tokens.css` | Every colour, type size, space and radius, light and dark. The only file with hex values. |
 | `src/styles/ui.css` | Shared components. |
 | `src/styles/shell.css` | Rail, top bar, bottom bar, search palette. |
-| `src/styles/screens/<screen>.css` | One file per screen: `today`, `security`, `desk`, `stress`. |
-| `src/styles/koyfin.css` | Classes for screens not rebuilt yet. Remove a block when its last user goes. |
+| `src/styles/screens/<screen>.css` | One file per screen, plus `common` for the page stack, panel pairs, filter row and grouped tables. |
+| `src/styles/koyfin.css` | Classes the desk screens still use. Remove a block when its last user goes. |
 
 **Tokens**
 - Surfaces `--bg --surface --surface-2 --surface-3 --surface-hover --surface-selected`, lines `--line --line-soft --line-strong`, text `--ink --ink-2 --ink-3`.
@@ -51,6 +51,9 @@ React, no UI library. The look comes from `docs/ui-proposals/chosen/`; Today's R
 - `components/DataStatus.tsx`: `useTopBarStatus('Live API')` changes the top bar label while a screen is open. Stale data always wins.
 - `utils/deskOverview.ts`: read-only summary of proposals. Call `markDeskOverviewDirty()` after a desk write.
 - `components/GridPanel.tsx`: `Panel` for the old Risk Desk grid.
+
+Also use `components/StaleNotice` at the top of a screen whose prices may be old, and `utils/route.ts` (`navigate`, `useQueryParam`) so that
+screens, tickers and filters keep their address. Charts read `utils/chartTheme.ts`.
 
 ## Rules
 
