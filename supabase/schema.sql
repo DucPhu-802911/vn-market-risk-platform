@@ -43,6 +43,8 @@ create table if not exists public.margin_risk_scorecard (
   suggested_margin_ratio numeric,
   regulatory_ineligible  boolean,   -- on an official non-marginable list as of the date: suggested ratio is 0
   model_margin_ratio     numeric,   -- what the score alone would allow
+  trading_status         text,      -- trading | suspended_transfer (between two exchanges: metrics of last_trade_date)
+  last_trade_date        date,
   synced_at              timestamptz not null default now(),
   primary key (as_of_date, ticker)
 );
@@ -55,6 +57,8 @@ alter table public.margin_risk_scorecard add column if not exists is_52w_high   
 alter table public.margin_risk_scorecard add column if not exists is_52w_low    boolean;
 alter table public.margin_risk_scorecard add column if not exists regulatory_ineligible boolean;
 alter table public.margin_risk_scorecard add column if not exists model_margin_ratio numeric;
+alter table public.margin_risk_scorecard add column if not exists trading_status text;
+alter table public.margin_risk_scorecard add column if not exists last_trade_date date;
 alter table public.margin_risk_scorecard add column if not exists synced_at     timestamptz not null default now();
 
 create table if not exists public.margin_risk_alerts (
