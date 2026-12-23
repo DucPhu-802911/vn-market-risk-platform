@@ -16,6 +16,8 @@ import requests
 EMBED_MODEL = os.getenv("GEMINI_EMBED_MODEL", "gemini-embedding-001")
 EMBED_DIM = 768
 _BATCH = 50
+# Interactive callers (API, MCP): one quick retry inside this budget, then the retriever uses BM25.
+QUERY_BUDGET_S = 5.0
 _ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:batchEmbedContents"
 
 
@@ -29,14 +31,21 @@ def l2_normalize(mat: np.ndarray) -> np.ndarray:
     return mat / np.where(norms == 0, 1.0, norms)
 
 
+def interactive_embedder(api_key: str) -> "GeminiEmbedder":
+    """Embedder for a waiting user: bounded by `QUERY_BUDGET_S` instead of the 5/10/20 s quota back-off."""
+    return GeminiEmbedder(api_key, max_retries=1, query_budget_s=QUERY_BUDGET_S)
+
+
 class GeminiEmbedder:
     def __init__(self, api_key: str, model: str = EMBED_MODEL, dim: int = EMBED_DIM, timeout: float = 30.0,
-                 max_retries: int = 6, session: Optional[requests.Session] = None) -> None:
+                 max_retries: int = 6, session: Optional[requests.Session] = None,
+                 query_budget_s: Optional[float] = None) -> None:
         if not api_key:
             raise EmbeddingError("GEMINI_API_KEY is not configured")
         self._key = api_key
         self.model, self.dim, self.timeout, self.max_retries = model, dim, timeout, max_retries
         self._http = session or requests.Session()
+        self.query_budget_s = query_budget_s  # None (index builds, evaluations) = patient free-tier back-off
 
     def _call(self, texts: Sequence[str], task: str, titles: Optional[Sequence[str]] = None,
               deadline: Optional[float] = None) -> np.ndarray:
@@ -49,7 +58,7 @@ class GeminiEmbedder:
             if titles and task == "RETRIEVAL_DOCUMENT":
                 r["title"] = titles[i]
             reqs.append(r)
-        delay = 5.0
+        delay = 5.0 if deadline is None or self.query_budget_s is None else 1.0
         for attempt in range(self.max_retries + 1):
             timeout = self.timeout
             if deadline is not None:
@@ -83,6 +92,9 @@ class GeminiEmbedder:
         return np.vstack(out) if out else np.zeros((0, self.dim), dtype=np.float32)
 
     def embed_query(self, text: str, deadline: Optional[float] = None) -> np.ndarray:
+        if self.query_budget_s is not None:
+            own = time.monotonic() + self.query_budget_s
+            deadline = own if deadline is None else min(deadline, own)
         return self._call([text], "RETRIEVAL_QUERY", deadline=deadline)[0]
 
     def embed_queries(self, texts: Sequence[str]) -> np.ndarray:

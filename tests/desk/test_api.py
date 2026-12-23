@@ -61,6 +61,21 @@ def test_calls_are_sliced_in_postgres_not_downloaded_in_full(desk_api_env, monke
     assert calls[0][1]["p_limit"] == 1
 
 
+@pytest.mark.parametrize(("query", "job_status", "expected"), [
+    ("?as_of=2030-01-01", "succeeded", 404), ("?as_of=2030-01-01", "running", 404), ("?as_of=2026-01-05", "succeeded", 404),
+    ("?as_of=2026-12-11", "running", 202), ("?as_of=2026-12-11", "queued", 202), ("", "succeeded", 202),
+])
+def test_calls_for_a_session_no_job_will_produce_are_404(desk_api_env, monkeypatch, query, job_status, expected):
+    """Audit L4: 202 with a finished job made clients poll for ever."""
+    client, repo = desk_api_env
+    monkeypatch.setattr(repo, "rpc", lambda _name, params: {
+        "status": "recomputing", "workspace_id": str(repo.demo_ws_id), "items": [], "next_cursor": None,
+        "limit": params["p_limit"], "job_id": str(uuid.uuid4()), "job_status": job_status})
+    response = client.get(f"/api/desk/workspaces/{repo.demo_ws_id}/calls{query}")
+    assert response.status_code == expected
+    assert response.headers["cache-control"] == "no-store"
+
+
 def test_policy_snapshot_never_silently_truncates(desk_api_env, monkeypatch):
     client, repo = desk_api_env
     original = repo.page

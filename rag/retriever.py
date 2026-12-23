@@ -39,7 +39,7 @@ class Hit:
 
 
 class HybridRetriever:
-    def __init__(self, index: RagIndex, embed_query: Optional[Callable[[str], np.ndarray]] = None,
+    def __init__(self, index: RagIndex, embed_query: Optional[Callable[..., np.ndarray]] = None,
                  store: Optional[VectorStore] = None) -> None:
         self.index = index
         self.bm25 = BM25([c["text"] or "" for c in index.chunks])
@@ -56,7 +56,8 @@ class HybridRetriever:
         return Hit(ch, score, br, vr, self.index.sources.get(str(ch["doc_id"]), {}))
 
     def search(self, query: str, k: int = 5, mode: str = "hybrid", query_vector: Optional[np.ndarray] = None,
-               doc_ids: Optional[Sequence[str]] = None) -> Dict[str, object]:
+               doc_ids: Optional[Sequence[str]] = None, deadline: Optional[float] = None) -> Dict[str, object]:
+        """`deadline` (`time.monotonic()` value) bounds the query embedding; past it the search uses BM25."""
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
         allowed = set(doc_ids) if doc_ids else None
@@ -67,7 +68,8 @@ class HybridRetriever:
         if mode in ("vector", "hybrid"):
             if query_vector is None and self.vector_ready:
                 try:
-                    query_vector = self.embed_query(query)  # type: ignore[misc]
+                    query_vector = (self.embed_query(query) if deadline is None  # type: ignore[misc]
+                                    else self.embed_query(query, deadline=deadline))  # type: ignore[misc]
                 except Exception as exc:  # quota (429) / network: degrade to BM25 instead of failing the answer
                     mode_used = f"bm25 (vector unavailable: {type(exc).__name__})"
             if query_vector is not None and self.store is not None:
