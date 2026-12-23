@@ -8,7 +8,7 @@
 
 [![Live App on Render](https://img.shields.io/badge/Live_App-Render-46E3B7?style=for-the-badge&logo=render&logoColor=white)](https://vn-market-risk-workspace.onrender.com/)
 [![Brief Archive on GitHub Pages](https://img.shields.io/badge/Brief_Archive-GitHub_Pages-222222?style=for-the-badge&logo=githubpages&logoColor=white)](https://ducphu-802911.github.io/vn-market-risk-platform/)
-[![Tests](https://img.shields.io/badge/tests-996_pytest_%2B_31_playwright-0d9452?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+[![Tests](https://img.shields.io/badge/tests-1142_pytest_%2B_35_playwright-0d9452?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
 [![Cost](https://img.shields.io/badge/cost-%240%2Fmonth-0d9452?style=for-the-badge)](render.yaml)
 
 ![React](https://img.shields.io/badge/React-TypeScript-3178C6?logo=typescript&logoColor=white)
@@ -26,10 +26,10 @@
 > ### 🚀 Live Demo & Quick Access
 > | What | Link | Notes |
 > |---|---|---|
-> | **Koyfin-style risk workspace** | **[vn-market-risk-workspace.onrender.com](https://vn-market-risk-workspace.onrender.com/)** | Static site with no cold start. Press **`/`** for the command bar, then try `STRS`, `HPG` or `SHS`. |
+> | **Risk workspace** | **[vn-market-risk-workspace.onrender.com](https://vn-market-risk-workspace.onrender.com/)** | Static site with no cold start. Press **`/`** for the command bar, then try `STRS`, `HPG` or `SHS`. |
 > | Morning Brief archive | [ducphu-802911.github.io/vn-market-risk-platform](https://ducphu-802911.github.io/vn-market-risk-platform/) | Published by `morning_brief.yml` at 07:30 ICT on weekdays. |
 > | Walk-forward validation report | [`docs/validation_report.md`](docs/validation_report.md) | Out-of-sample results, including where the model **loses** to a simpler baseline. |
-> | Visual tour | [jump ↓](#-visual-product-tour) | 11 screenshots from the verified production build. |
+> | Visual tour | [jump ↓](#-visual-product-tour) | 12 screenshots from the live site. |
 
 **The business problem.** Vietnamese brokers lend on margin against HOSE and HNX collateral. That collateral can hit **floor-limit locks**: sessions at the exchange's daily price limit (HOSE −7%, HNX −10%) with no buyers, when the broker cannot sell at any price. Before the 09:00 open, a risk desk needs three answers:
 
@@ -42,7 +42,7 @@ This platform answers all three every trading day, at **$0/month** infrastructur
 **What this repository contains:**
 - **Daily market data pipeline:** GitHub Actions incremental OHLCV refresh (CafeF primary, VNDirect cross-check and gap fill, overlap-verified splicing, corporate-action rescaling) feeding a Databricks Unity Catalog Bronze/Silver/Gold Medallion job with DQ quarantine and exchange price-band auditing, plus daily upsert to Supabase Postgres.
 - **Quantitative margin risk & stress engine:** 6-factor point-in-time risk scorecard (`A–E` tiers, 0–50% suggested margin ratios), real ADTV/Amihud liquidity metrics, exchange-aware floor-limit detection (`HOSE ±7%`, `HNX ±10%`), a 5,000-account synthetic loan-book stress test (including a 2022–2023 crash replay), and zero-look-ahead monthly walk-forward validation.
-- **Analytics workspace & reporting:** Koyfin-style React/TypeScript workspace (OHLC candles, HOSE/HNX filters, index comparison, drag-and-drop grid, `/` command bar), a 7-section morning broker brief with GitHub Pages archive, and a Power BI kit (M queries + DAX).
+- **Analytics workspace & reporting:** React/TypeScript workspace (margin cuts first, an explanation for every risk level, OHLC candles, movable panels, `/` command bar, dark theme, phone layout), a 7-section morning broker brief with GitHub Pages archive, and a Power BI kit (M queries + DAX).
 - **Regulation RAG & multi-framework AI agents:** Qdrant vector search over 597 chunks (574 from 10 regulation documents, 23 from internal methodology docs) of Vietnamese securities regulations (`gemini-embedding-001`, BM25 fallback), three agent runtimes sharing the same 5 tools (custom ReAct, LangChain/LangGraph ReAct, and an AutoGen 3-agent Margin Risk Committee), a value-level numeric anti-hallucination guard, and an MCP server (`mcp_server.py`).
 
 ---
@@ -62,22 +62,22 @@ Built with strict quantitative engineering guardrails:
 
 ## 📸 Visual Product Tour
 
-*All screenshots: production build (`web/dist`) at 1440×860, captured with headless Chrome after a QA pass with **0 console errors** on every tab. Screenshots capture data as of **2026-12-04** (see Measured Quantitative Results below for the latest **2026-12-22** figures).*
+*Taken from the live site at 1440×900.*
 
 | | |
 |---|---|
-| **1 · Today's Risk (`RISK`): Koyfin-style 3-column desk**<br>VN-Index / VN30 / HNX-Index / VN100 equal-weight with breadth, the risk-alert feed, the riskiest tickers with margin cuts, a normalized performance chart (indices + any ticker, loaded on demand), ICB sectors, a 3×3 volatility × liquidity matrix and the morning brief. Every panel is draggable, maximizable (`↗`) and persisted. | **2 · Risk Scorecard (`SCR`): Perspective-style grid**<br>All 100 names × 17 columns, with an **All / HOSE (70) / HNX (30)** exchange filter. Columns include the 6 risk factors, volume vs its 20-day average, a composite 0–100 score with 5-day change, tier A–E and the suggested margin ratio. Group by sector, tier or exchange; export CSV. |
-| [![Today's Risk](docs/screenshots/01_todays_risk_koyfin.png)](docs/screenshots/01_todays_risk_koyfin.png) | [![Risk Scorecard](docs/screenshots/02_scorecard_perspective.png)](docs/screenshots/02_scorecard_perspective.png) |
-| **3 · Margin Stress Test (`STRS`): exchange-aware floor locks**<br>5,000-account synthetic book (**15,056** positions, **3,939 bn VND** collateral). A 3-session floor lock costs −19.6% on HOSE but −27.1% on HNX. Replaying each ticker's real worst 20-session drop from 2022–2023 gives **2,547** margin calls, **1,586** forced sales and **264.77 bn VND** of unrecoverable shortfall. | **4 · Morning Brief (`BRF`): numeric guard**<br>The 07:30 ICT broker brief in 7 sections: indices, breadth with ceiling/floor hits, sector leaders, top traded value, unusual price/volume signals and margin alerts. The executive summary passes the **Numeric Guard**. |
-| [![Stress Test](docs/screenshots/03_stress_test_workbench.png)](docs/screenshots/03_stress_test_workbench.png) | [![Morning Brief](docs/screenshots/04_morning_brief_guard.png)](docs/screenshots/04_morning_brief_guard.png) |
-| **5 · Walk-Forward Validation (`VAL`)**<br>78 monthly out-of-sample rebalances (**7,731** stock-months). The 6-factor score reaches **2.12×** lift over random, but the volatility-only baseline does better (**2.35×**). That result is reported on screen, not hidden, together with precision by exchange. | **6 · Security Deep-Dive (`SEC`): HPG**<br>Real OHLC candles with a 20-day SMA and colored volume bars (crosshair legend: O/H/L/C, % change, volume vs 20-day average). Also shows the 6-factor score decomposition (raw metric → percentile → weight → contribution), sector peers and the ticker's loan-book exposure. Beta is measured against VN-Index for HOSE names and HNX-Index for HNX names. |
-| [![Validation](docs/screenshots/05_walkforward_validation.png)](docs/screenshots/05_walkforward_validation.png) | [![Security Analysis](docs/screenshots/06_security_deepdive.png)](docs/screenshots/06_security_deepdive.png) |
-| **7 · Dark Terminal theme**<br>One-click dark mode for the trading floor. Colour is reserved for numbers, tier pills and chart lines. | **8 · `/` command bar (`cmdk`)**<br>Bloomberg/Koyfin-style function codes (`RISK`, `SCR`, `ALRT`, `STRS`, `BOOK`, `DESK`, `CALL`, `AUDIT`, `MEMO`, `MLST`, `BRF`, `VAL`, `PIPE`, `SEC`, `AI`) and ticker or sector search. An exact ticker ranks first: `PDR` + Enter opens its `SEC` page. (Screenshot captured before `BOOK` and Phases 3–4 desk panels were added.) |
-| [![Dark Terminal](docs/screenshots/07_dark_terminal.png)](docs/screenshots/07_dark_terminal.png) | [![Command Palette](docs/screenshots/08_command_palette.png)](docs/screenshots/08_command_palette.png) |
-| **9 · Risk Alerts (`ALRT`)**<br>Tier downgrades, entries into the high-risk zone, 5-day score spikes and **volume spikes** (≥3× the 20-day average, from real volume), filterable by exchange and severity. Each alert links to `SEC`. | **10 · Pipeline Health & DQ (`PIPE`)**<br>Medallion run log and a DQ quarantine inspector: OHLC-envelope failures repaired from VNDirect. An **exchange price-band audit** separates corporate actions, HNX/UPCoM→HOSE venue transfers and unadjusted outliers from genuine limit moves. |
-| [![Risk Alerts](docs/screenshots/09_risk_alerts.png)](docs/screenshots/09_risk_alerts.png) | [![Pipeline Health](docs/screenshots/10_pipeline_dq.png)](docs/screenshots/10_pipeline_dq.png) |
-| **11 · AI Risk Agent (`AI`): ReAct + regulation RAG**<br>For "Compare HOSE vs HNX price bands, then stress a 15% drop with 3 floor-lock days", the agent called `search_regulations` and `run_stress_test`. It answered with figures that passed the numeric guard and cited [1]–[4], each with document, Điều/Mục, source link and status note. The trace shows every tool call with its latency and tokens. Captured with the custom ReAct engine before the LangChain and AutoGen modes were added, so the mode switch shows two options; it now has four (ReAct, LangChain, AutoGen · Committee, Q&A). | **What the agent can call**<br>`get_scorecard`, `top_risk`, `run_stress_test` (full 5,000-account book), `get_alerts` and `search_regulations` (Qdrant vector search over 597 chunks (574 from 10 regulation documents, 23 from internal methodology docs), BM25 fallback). The same tools are served over MCP (`mcp_server.py`). |
-| [![AI Agent](docs/screenshots/11_ai_agent_rag.png)](docs/screenshots/11_ai_agent_rag.png) | |
+| **1 · Today's Risk (`RISK`)**<br>Opens with the margin cuts waiting for a decision, read live from the Risk Desk. Below: VN-Index, VN30 and breadth, relative performance of any index or stock, recent risk alerts and the highest scores. Panels can be moved, hidden and maximized. | **2 · Risk Desk (`DESK`)**<br>Proposals for the full market with the evidence for each beside the list. The maker accepts or overrides with a reason; a different person approves the batch. Every action goes to an append-only log. |
+| [![Today's Risk](docs/screenshots/01_todays_risk.png)](docs/screenshots/01_todays_risk.png) | [![Risk Desk](docs/screenshots/02_risk_desk.png)](docs/screenshots/02_risk_desk.png) |
+| **3 · Scorecard (`SCR`)**<br>100 stocks, up to 17 columns: score, five-day change, level A to E, suggested margin, main driver and the measures behind it. Filters by exchange, level and sector live in the address, so a view can be shared. CSV export. | **4 · Ticker detail (`SEC`)**<br>Says in one sentence why a stock has its level, then shows each of the six factors: observed value, percentile, weight and points. Candles with volume, recent alerts and sector peers follow. |
+| [![Scorecard](docs/screenshots/03_scorecard.png)](docs/screenshots/03_scorecard.png) | [![Ticker detail](docs/screenshots/04_ticker_detail.png)](docs/screenshots/04_ticker_detail.png) |
+| **5 · Stress Test (`STRS`)**<br>5,000-account synthetic book. Floor locks follow each exchange's daily limit. On the 22 December 2026 book, replaying each stock's worst 20-session fall of 2022–2023 gives **2,547** margin calls, **1,566** forced sales and **253.56 bn VND** of shortfall. | **6 · Alerts (`ALRT`)**<br>Margin cuts, entries into the high-risk zone, five-day score jumps, floor closes and volume of at least 3 times the 20-day average. Each alert shows the measured value beside its limit and appears once, on the day it happens. |
+| [![Stress Test](docs/screenshots/05_stress_test.png)](docs/screenshots/05_stress_test.png) | [![Alerts](docs/screenshots/06_alerts.png)](docs/screenshots/06_alerts.png) |
+| **7 · Morning Brief (`BRF`)**<br>The 07:30 ICT broker brief: indices, breadth, sectors, most traded, unusual moves and risk alerts. Every figure in the summary is checked against the computed tables. | **8 · Validation (`VAL`)**<br>78 monthly out-of-sample rebalances (**7,731** stock-months). The first line on the screen says that a simpler method, volatility alone, does slightly better than the score. |
+| [![Morning Brief](docs/screenshots/07_morning_brief.png)](docs/screenshots/07_morning_brief.png) | [![Validation](docs/screenshots/08_validation.png)](docs/screenshots/08_validation.png) |
+| **9 · AI Analyst (`AI`)**<br>Asked to compare price bands and then stress a 15% fall with three floor sessions, the agent calls `search_regulations` and `run_stress_test`, cites its sources and passes the numeric guard. Four modes: ReAct, LangChain, AutoGen committee and Q&A. The five tools are also served over MCP (`mcp_server.py`). | **10 · Pipeline (`PIPE`)**<br>Each step of the latest run, the rows set aside with the failed check and the outcome, and an audit that separates dividends, splits and exchange moves from real limit moves. |
+| [![AI Analyst](docs/screenshots/09_ai_analyst.png)](docs/screenshots/09_ai_analyst.png) | [![Pipeline](docs/screenshots/10_pipeline.png)](docs/screenshots/10_pipeline.png) |
+| **11 · Command bar**<br>Press `/` or Ctrl+K. Function codes, stocks and sectors in one search; an exact ticker ranks first. | **12 · Dark theme**<br>One click. Colour is kept for figures, levels and chart lines. |
+| [![Command bar](docs/screenshots/11_command_bar.png)](docs/screenshots/11_command_bar.png) | [![Dark theme](docs/screenshots/12_dark_theme.png)](docs/screenshots/12_dark_theme.png) |
 
 ---
 
@@ -111,7 +111,7 @@ flowchart LR
     end
 
     subgraph USERS["Consumers"]
-        RENDER["Render.com<br/>Koyfin React workspace"]
+        RENDER["Render.com<br/>React workspace"]
         PAGES["GitHub Pages<br/>brief archive"]
         PBI["Power BI<br/>DAX measures"]
     end
@@ -143,7 +143,7 @@ Details: [`docs/architecture.md`](docs/architecture.md) · [`docs/data_contract.
 | **Walk-forward validation** | `risk/validation.py`, `portfolio_manager.py` | Monthly point-in-time tail-risk evaluation against Volatility-Only and Random baselines, broken down by exchange. Also runs zero-look-ahead Momentum and Low-Beta strategies net of 25 bps costs, with a liquidity caveat. |
 | **Morning market brief** | `brief/build_brief.py`, `brief/llm_summary.py` | 7-section Jinja2 HTML email brief (`output_reports/briefs/latest_brief.html`), stale-data banner, numeric grounding guard, optional Gemini summary. |
 | **Medallion pipeline** | `databricks/`, `.github/workflows/` | `bronze.raw_ohlcv` → `silver.fact_ohlcv_daily` + `silver.dq_quarantine` (OHLC envelope, non-positive prices, band breaches flagged and kept) → `gold.margin_risk_daily`. The pandas core in `databricks/ohlcv_medallion.py` is shared by Spark, local runs and the tests, so Gold matches the web bundle exactly. |
-| **Koyfin-style financial workspace** | `web/` (React + Vite + TypeScript) | `react-grid-layout`, a `cmdk` `/` palette, `lightweight-charts` candlesticks and volume, and a `@tanstack/react-table` scorecard. Per-ticker history loads lazily from `data/tickers/{TICKER}.json`. The `AI` tab supports four modes: **ReAct**, **LangChain**, **AutoGen · Committee** (3-agent deliberation transcript), and **Q&A**, displaying tool traces, citations and the Guard Ledger. |
+| **Risk workspace** | `web/` (React + Vite + TypeScript) | `react-grid-layout`, a `cmdk` `/` palette, `lightweight-charts` candlesticks and volume, and a `@tanstack/react-table` scorecard. Per-ticker history loads lazily from `data/tickers/{TICKER}.json`. The `AI` tab supports four modes: **ReAct**, **LangChain**, **AutoGen · Committee** (3-agent deliberation transcript), and **Q&A**, displaying tool traces, citations and the Guard Ledger. |
 | **Serving & deployment** | `scripts/build_dashboard_data.py`, `api/main.py`, `render.yaml` | Static `dashboard_bundle.json` (0.65 MiB, 0.09 MiB gzip, 2026-12-22 build) and 100 per-ticker files, served from a Render static site. FastAPI exposes `/api/bundle`, `/api/stress-test`, `/api/health`, `/api/ai/chat`, `/api/ai/agent` (`engine=custom\|langchain`), `/api/ai/committee` and `/api/rag/search`. A `Dockerfile` and `docker-compose.yml` (API + Qdrant) run the same service locally. |
 | **Regulation RAG + AI agents** | `rag/`, `scripts/build_rag_*.py`, `scripts/eval_*.py`, `mcp_server.py` | Legal-structure chunking (597 chunks), `gemini-embedding-001` vectors in Qdrant, BM25 fallback, token budgeting, three agent runtimes over 5 shared tools (`rag/agent.py` custom ReAct, `rag/langchain_agent.py` LangChain/LangGraph ReAct, `rag/autogen_committee.py` AutoGen 3-agent committee), numeric grounding guard, offline retrieval evaluation in CI and an MCP server. |
 | **Supabase + Power BI kit** | `supabase/schema.sql`, `databricks/sync_to_supabase.py`, `powerbi/` | The last Databricks task upserts the daily Gold scorecard and alerts into Supabase Postgres. Row Level Security keeps the public key out, and the secret key is stored in a Databricks secret scope. Power BI M queries and point-in-time DAX measures read those tables. |
@@ -173,16 +173,16 @@ The marginability model forecasts `newly_added_next` — which currently-margina
 
 | Model / Baseline | Macro PR-AUC | Pooled PR-AUC | Macro ROC-AUC | Pooled ROC-AUC | Macro P@20 | Lift@20 | Macro R@20 | Pooled Brier |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Selected Procedure (Nested LR/HGB)** | 0.3134 | 0.1588 | 0.7981 | 0.7807 | 21.29% | 6.02x | 43.19% | 0.0291 |
+| **Selected Procedure (Nested LR/HGB)** | 0.3000 | 0.1787 | 0.7986 | 0.7666 | 21.29% | 6.02x | 42.51% | 0.0278 |
 | Baseline (a): Current Tier Rule (D/E) | 0.0428 | 0.0364 | 0.5672 | 0.5758 | 4.35% | 1.23x | 8.62% | 0.6076 |
 | Baseline (b): Published-Rule Proxy | 0.0665 | 0.0347 | 0.5392 | 0.5165 | 5.30% | 1.50x | 14.36% | 0.0389 |
-| Baseline (c): Logistic Regression (Fixed) | 0.3136 | 0.1733 | 0.8074 | 0.7757 | 21.77% | 6.15x | 43.58% | 0.0293 |
-| Model: HistGradientBoosting (Fixed) | 0.2840 | 0.1708 | 0.8062 | 0.8011 | 21.45% | 6.06x | 41.93% | 0.0279 |
+| Baseline (c): Logistic Regression (Fixed) | 0.3113 | 0.1665 | 0.8073 | 0.7713 | 21.45% | 6.06x | 42.75% | 0.0296 |
+| Model: HistGradientBoosting (Fixed) | 0.2993 | 0.1708 | 0.8046 | 0.7797 | 21.69% | 6.13x | 42.60% | 0.0278 |
 
-- **Production artifact** (`models/marginability.joblib`, 84.9 KB, `model_version=0.1.0`): **HistGradientBoosting** (`hist_gradient_boosting`), selected on the latest matured training window's nested inner split (`2020-01-07..2026-07-09`, inner cutoff `2026-07-09`, inner Macro PR-AUC **0.5611** vs Logistic Regression **0.5139**), trained on **11,510** rows / **367** positives with label cutoff `2026-10-08`. Outer test folds are never used for selection.
-- **Secondary task `removed_next`** (`docs/validation_report.md` §6): **38** test folds (**29** included), **1,879** stock-quarters, **299** removals (base rate **15.91%**). Selected Procedure Macro PR-AUC **0.4446** vs Current Tier Rule **0.2065** and Published-Rule Proxy **0.2340** (Fixed Logistic Regression **0.4443**, Fixed HistGradientBoosting **0.4690**).
+- **Production artifact** (`models/marginability.joblib`, 5.0 KB, `model_version=0.1.0`): **Logistic Regression** (`logistic_regression`), selected on the latest matured training window's nested inner split (`2020-01-07..2026-07-09`, inner cutoff `2026-07-09`, inner Macro PR-AUC **0.5240** vs HistGradientBoosting **0.5334**: within the 0.01 tie band, so the lower Brier score decided, **0.0449** vs **0.0465**), trained on **11,510** rows / **367** positives with label cutoff `2026-10-08`. Outer test folds are never used for selection.
+- **Secondary task `removed_next`** (`docs/validation_report.md` §6): **38** test folds (**29** included), **1,879** stock-quarters, **299** removals (base rate **15.91%**). Selected Procedure Macro PR-AUC **0.4411** vs Current Tier Rule **0.2065** and Published-Rule Proxy **0.2340** (Fixed Logistic Regression **0.4488**, Fixed HistGradientBoosting **0.4702**).
 
-> **Honest finding (marginability).** The headline Selected Procedure (Nested LR/HGB) achieves Macro PR-AUC **0.3134**, which is about equal to the fixed Logistic Regression baseline (**0.3136**), not better. It beats only the rule baselines: Current Tier Rule (**0.0428**) and Published-Rule Proxy (**0.0665**). Lift@20 is measured against the **3.54%** base rate of the 31 included folds.
+> **Honest finding (marginability).** The headline Selected Procedure (Nested LR/HGB) achieves Macro PR-AUC **0.3000**, slightly below the fixed Logistic Regression baseline (**0.3113**). Choosing the family in each fold does not pay. It beats only the rule baselines: Current Tier Rule (**0.0428**) and Published-Rule Proxy (**0.0665**). Lift@20 is measured against the **3.54%** base rate of the 31 included folds.
 >
 > **Survivorship.** The model universe is the **711** currently listed stocks plus **15** verified delisted tickers; older delisted or UPCoM-migrated names are missing, and **10** stocks that left before the next list are excluded rather than labelled 0. HOSE list history starts in 2022Q1 (`docs/validation_report.md` §6).
 
@@ -219,8 +219,8 @@ The marginability model forecasts `newly_added_next` — which currently-margina
 
 ### 5. Verification, Tests & CI Process
 
-- **Python tests (`pytest --collect-only -q`):** **996** tests collected (**486** under `tests/desk/`); Postgres-backed desk persistence tests require `DESK_TEST_DATABASE_URL` and skip cleanly when unset.
-- **Web tests (`web/tests/`):** **31** Playwright E2E tests in `web/tests/desk-workflow.spec.ts` (`npx playwright test --list`) and **28** Node unit/client tests (`web/tests/desk-client.test.cjs`, `web/tests/web_utils.test.mjs`).
+- **Python tests (`pytest --collect-only -q`):** **1142** tests collected (**508** under `tests/desk/`); Postgres-backed desk persistence tests require `DESK_TEST_DATABASE_URL` and skip cleanly when unset.
+- **Web tests (`web/tests/`):** **35** Playwright E2E tests in `web/tests/desk-workflow.spec.ts` (`npx playwright test --list`) and **28** Node unit/client tests (`web/tests/desk-client.test.cjs`, `web/tests/web_utils.test.mjs`).
 - **CI & review (`.github/workflows/ci.yml`):** pull requests into `main` run 4 CI jobs (`secret-scan`, `test-python`, `test-desk-postgres`, `build-web`); the Phase 1–4 pull requests were also reviewed by a second model family (Gemini and ChatGPT) before merge.
 
 ---
@@ -358,10 +358,10 @@ For the initial seven-year backfill (about 20 minutes), run `ingestion/crawl_exp
 
 ### 3. Run the test suite
 ```powershell
-# Python suite: 996 collected tests (486 under tests/desk/; Postgres tests require DESK_TEST_DATABASE_URL)
+# Python suite: 1142 collected tests (508 under tests/desk/; Postgres tests require DESK_TEST_DATABASE_URL)
 .\.venv\Scripts\pytest.exe -v
 
-# Web suite: 28 Node tests (web_utils + desk-client) and 31 Playwright E2E tests (web/tests/desk-workflow.spec.ts)
+# Web suite: 32 Node tests (web_utils + desk-client) and 35 Playwright E2E tests (web/tests/desk-workflow.spec.ts)
 Set-Location web; npm ci; npx playwright install chromium; node --test tests/web_utils.test.mjs; npm run test:desk; Set-Location ..
 ```
 

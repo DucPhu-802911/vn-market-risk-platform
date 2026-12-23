@@ -11,6 +11,7 @@ import {
 } from '../src/utils/numericGuard.ts';
 import { filterSeriesByTimeframe, normalizeSeriesToPct } from '../src/utils/format.ts';
 import { isAsOfStale, lastCompletedSessionDate, sessionsBetween } from '../src/utils/freshness.ts';
+import { featureName } from '../src/utils/modelFeatures.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -146,4 +147,15 @@ test('a "+/-" band is not read as a negative number', () => {
     for (const ok of ['HNX: +/-10%.', 'HNX: ±10%.', 'HNX: 10%.']) assert.equal(verifyNumericGrounding(ok, facts).passed, true, ok);
     for (const bad of ['HNX: -10%.', 'HNX: +/-9%.']) assert.equal(verifyNumericGrounding(bad, facts).passed, false, bad);
   }
+
+test('every model input has a plain name', () => {
+  const evaluation = JSON.parse(fs.readFileSync(path.join(__dirname, '../../data/marginability_eval.json'), 'utf8'));
+  const features = evaluation.primary.feature_names;
+  assert.ok(features.length > 0);
+  for (const f of features) {
+    const name = featureName(f);
+    assert.ok(name && !/_|\b(ev|fin|vol|adtv|pct|ord|bn)\b|\d[dqy]\b/.test(name), `${f}: ${name}`);
+  }
+  assert.equal(featureName('ev_late_filing_365d'), 'late filing notices in 365 days');
+  assert.equal(featureName('new_input'), 'new input');
 });

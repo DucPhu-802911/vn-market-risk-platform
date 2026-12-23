@@ -75,13 +75,14 @@ export const Bar: React.FC<{
 };
 
 /** Parts of a whole: advancing, flat and falling stocks. */
-export const SplitBar: React.FC<{ parts: { value: number; text: string; fill: 'up' | 'flat' | 'down' }[] }> = ({ parts }) => {
+/** `tight`: a short bar, where a narrow part shows its count without the word. The label keeps every word. */
+export const SplitBar: React.FC<{ tight?: boolean; parts: { value: number; text: string; fill: 'up' | 'flat' | 'down' }[] }> = ({ tight = false, parts }) => {
   const total = parts.reduce((s, p) => s + p.value, 0);
   return (
     <span className="split-bar" role="img" aria-label={parts.map((p) => p.text).join(', ')}>
       {parts.map((p) => (
         <span key={p.fill} data-fill={p.fill} style={{ flexGrow: p.value, flexBasis: 0 }}>
-          {total > 0 && p.value / total >= 0.12 ? p.text : ''}
+          {total === 0 || p.value / total < 0.12 ? '' : tight && p.value / total < 0.25 ? p.value : p.text}
         </span>
       ))}
     </span>
