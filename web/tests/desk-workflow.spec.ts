@@ -2573,6 +2573,8 @@ test('calls_on_market_ltv_show_the_approved_limit_as_its_own_figure', async ({ p
           { ...row, account_id: 'ACC-AT', loan_vnd: 400_000_000, ltv_now: 0.4, ltv_stress: 0.43 },
         ],
         next_cursor: null, limit: 100, total_rows: 2, job_id: null, job_status: null,
+        status_counts: { now: { OK: 4927, MARGIN_CALL: 65, FORCE_SELL: 8 }, stress: { OK: 4366, MARGIN_CALL: 624, FORCE_SELL: 10 } },
+        call_ltv_pct: 70, force_sell_ltv_pct: 85,
       }),
     }),
   );
@@ -2582,6 +2584,8 @@ test('calls_on_market_ltv_show_the_approved_limit_as_its_own_figure', async ({ p
   const calls = page.locator('[data-panel-id="calls"]');
   await expect(calls).toContainText('loan ÷ market value');
   await expect(calls.getByTestId('calls-over-limit')).toContainText('1 of 2 accounts');
+  await expect(calls.getByTestId('calls-count-now')).toHaveText('Now: 8 force sell, 65 margin call, 4,927 OK');
+  await expect(calls.getByTestId('calls-count-stress')).toContainText('10 force sell, 624 margin call, 4,366 OK');
   // Over the limit is not a call: the status still comes from the server, and a loan equal to the limit is within it.
   const over = calls.locator('tr', { hasText: 'ACC-OVER' });
   await expect(over).toContainText('250,000,000');

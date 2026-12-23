@@ -33,6 +33,7 @@ import requests
 import yaml
 
 from api.desk_auth import get_demo_login_info, resolve_actor
+from risk.config import load_risk_config
 from risk.desk.contracts import (
     CallPage,
     DeskActor,
@@ -695,6 +696,12 @@ def get_batch_detail(
     return _json_response({"batch": batches[0], "items": detailed_items})
 
 
+@lru_cache(maxsize=1)
+def _call_thresholds_pct() -> tuple[float, float]:
+    stress = load_risk_config()["stress_test"]
+    return round(float(stress["call_ltv"]) * 100, 4), round(float(stress["force_sell_ltv"]) * 100, 4)
+
+
 @desk_router.get("/workspaces/{workspace_id}/calls")
 def get_calls(
     request: Request,
@@ -742,6 +749,7 @@ def get_calls(
         )
     if page.get("next_cursor") is not None:
         page["next_cursor"] = encode_cursor(page["next_cursor"])
+    page["call_ltv_pct"], page["force_sell_ltv_pct"] = _call_thresholds_pct()
     payload = CallPage.model_validate(page).model_dump(mode="json")
     return _json_response(payload, status_code=202 if payload["status"] == "recomputing" else 200)
 

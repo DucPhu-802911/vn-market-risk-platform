@@ -70,6 +70,9 @@ def test_calls_are_sliced_in_postgres_not_downloaded_in_full(desk_api_env, monke
     assert len(calls) == 1
     assert calls[0][0] == "desk_read_calls"
     assert calls[0][1]["p_limit"] == 1
+    # The database may not have the counts yet; the thresholds come from config/risk_weights.yml.
+    body = response.json()
+    assert (body["status_counts"], body["call_ltv_pct"], body["force_sell_ltv_pct"]) == (None, 70.0, 85.0)
 
 
 @pytest.mark.parametrize(("query", "job_status", "expected"), [

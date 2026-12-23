@@ -196,6 +196,10 @@ export interface CallPageResponse {
   next_cursor: string | null;
   limit: number;
   total_rows: number;
+  /** Accounts of the whole list by status; absent from an older API. */
+  status_counts?: Record<'now' | 'stress', Partial<Record<CallStatus, number>>> | null;
+  call_ltv_pct?: number | null;
+  force_sell_ltv_pct?: number | null;
   job_id: string | null;
   job_status: string | null;
 }
