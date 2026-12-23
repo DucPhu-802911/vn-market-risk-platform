@@ -52,7 +52,7 @@ def test_bundle_builds_with_100_names_on_every_session(day: str, tmp_path: Path,
     assert all(book[t]["trading_status"] == cards[t]["trading_status"] for t in book)
     if day > "2026-12-23":
         assert "HNX-Index" not in (tmp_path / "brief.html").read_text(encoding="utf-8")
-    json.dumps(bundle, allow_nan=False)
+    json.loads((tmp_path / "b.json").read_text(encoding="utf-8"), parse_constant=pytest.fail)  # no NaN reaches the web
 
 
 # ------------------------------------------------------------------------------------------------ ingestion
