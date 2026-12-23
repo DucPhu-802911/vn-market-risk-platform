@@ -12,11 +12,12 @@ from typing import Any, Dict, List, Optional, Protocol
 
 import requests
 
-from brief.llm_summary import gemini_model_chain
+from brief.llm_summary import SECOND_ROUND_DELAY_S, gemini_model_chain
 
 _ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 _RETRYABLE = {404, 429, 500, 502, 503, 504}
 _MAX_QUOTA_WAIT_S = 8.0
+_FIRST_ANSWER_TIMEOUT_S = 9.0  # while other models are left to try, a hanging one must not use up the budget
 
 
 class LLMError(RuntimeError):
@@ -66,6 +67,10 @@ class GeminiChatModel:
         self._deadline = time.perf_counter() + self.total_budget_s
         self._pinned = None
 
+    @property
+    def pinned_model(self) -> Optional[str]:
+        return self._pinned
+
     def _remaining(self) -> float:
         return (self._deadline - time.perf_counter()) if self._deadline else self.timeout
 
@@ -80,8 +85,13 @@ class GeminiChatModel:
             body["tools"] = [{"functionDeclarations": tools}]
             body["toolConfig"] = {"functionCallingConfig": {"mode": "AUTO" if allow_tools else "NONE"}}
         last_err = "no model tried"
-        for model in ([self._pinned] if self._pinned else self.chain):
-            quota_retries = 1 if self._pinned else 0
+        pinned = self._pinned
+        # Overloads often pass within seconds: before the first answer the whole chain gets a second round.
+        for n, model in enumerate([pinned] if pinned else self.chain * 2):
+            if n == len(self.chain):
+                time.sleep(SECOND_ROUND_DELAY_S)
+            per_call = self.timeout if pinned else min(self.timeout, _FIRST_ANSWER_TIMEOUT_S)
+            quota_retries = 1 if pinned else 0
             while True:
                 remaining = self._remaining()
                 if remaining < 2.0:
@@ -89,7 +99,7 @@ class GeminiChatModel:
                 t0 = time.perf_counter()
                 try:
                     resp = requests.post(_ENDPOINT.format(model=model), headers={"x-goog-api-key": self._key},
-                                         json=body, timeout=min(self.timeout, remaining))
+                                         json=body, timeout=min(per_call, remaining))
                 except requests.RequestException as exc:
                     last_err = type(exc).__name__
                     break

@@ -75,7 +75,7 @@ jobs:
       - name: Build Morning Brief & Dashboard Bundle
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash-lite' }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-flash-lite-latest' }}
         run: |
           # Gemini summary only when a key is configured; the numeric guard falls back to the
           # deterministic template whenever any number in the LLM text is not grounded in the data.

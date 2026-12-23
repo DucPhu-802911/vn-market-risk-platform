@@ -1,6 +1,6 @@
 import React from 'react';
 import { CircleCheck, ShieldAlert } from 'lucide-react';
-import { Skeleton, StatusLabel } from '../../components/ui';
+import { Button, Skeleton, StatusLabel } from '../../components/ui';
 import type { AgentCitation, AgentStep, CommitteeTurn } from '../../utils/apiEngine';
 import { minus, plural, readable } from '../../utils/display';
 import { fmtInt } from '../../utils/format';
@@ -74,7 +74,7 @@ function writer(e: TranscriptEntry): string {
   return 'AI, quick answer';
 }
 
-export const Answer: React.FC<{ entry: TranscriptEntry }> = ({ entry: e }) => {
+export const Answer: React.FC<{ entry: TranscriptEntry; onAskAgain?: () => void }> = ({ entry: e, onAskAgain }) => {
   const g = e.guard;
   return (
     <article className="ai-entry" aria-busy={e.status === 'pending' || undefined}>
@@ -116,6 +116,7 @@ export const Answer: React.FC<{ entry: TranscriptEntry }> = ({ entry: e }) => {
                 {g.passed ? `${plural(g.checked.length, 'number')} checked` : `${g.rejected.length} of ${plural(g.checked.length, 'number')} not in the data`}
               </StatusLabel>
             )}
+            {e.engine === 'offline' && e.note && onAskAgain && <Button size="s" onClick={onAskAgain}>Ask the AI again</Button>}
           </footer>
           <details>
             <summary>How this was answered</summary>

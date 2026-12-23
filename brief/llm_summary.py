@@ -17,8 +17,11 @@ import requests
 # (`aiplatform.googleapis.com`) returns 403 unless the Vertex API is enabled on the key's project.
 # ---------------------------------------------------------------------------------------------
 GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash-lite"
-FALLBACK_GEMINI_MODELS: Tuple[str, ...] = ("gemini-3.5-flash", "gemini-flash-lite-latest")
+# 2026-12-24: `gemini-2.5-flash-lite` hung for 15 s on every call before the next model could answer, so it is out.
+# Overloads and free quotas differ per model: a longer chain means fewer questions without an answer.
+DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest"
+FALLBACK_GEMINI_MODELS: Tuple[str, ...] = ("gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-3.6-flash")
+SECOND_ROUND_DELAY_S = 1.5
 # Statuses where another model may succeed (retired model / per-model quota / transient server error).
 _RETRYABLE_STATUS = {404, 429, 500, 502, 503, 504}
 
@@ -83,7 +86,11 @@ def gemini_generate(
         body["systemInstruction"] = {"parts": [{"text": system_instruction}]}
 
     deadline = time.perf_counter() + total_budget_s if total_budget_s else None
-    for m in gemini_model_chain(model):
+    chain = gemini_model_chain(model)
+    # Overloads (503) often pass within seconds: with a time budget the whole chain gets a second round.
+    for n, m in enumerate(chain * 2 if deadline is not None else chain):
+        if n == len(chain):
+            time.sleep(SECOND_ROUND_DELAY_S)
         per_call = timeout
         if deadline is not None:
             remaining = deadline - time.perf_counter()

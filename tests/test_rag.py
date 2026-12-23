@@ -429,6 +429,57 @@ def test_llm_client_pins_model_and_waits_out_quota(monkeypatch: pytest.MonkeyPat
     assert len(set(calls)) == 1, f"model switched mid-run: {calls}"
 
 
+def test_llm_client_survives_overloaded_and_hanging_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One bad moment at Google must not end in a canned answer: every model is tried, then all of them once more."""
+    import rag.llm as llm_mod
+
+    seen: List[tuple] = []
+
+    class Resp:
+        text = "{}"
+
+        def __init__(self, code: int) -> None:
+            self.status_code = code
+
+        def json(self) -> Dict[str, Any]:
+            return {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]} if self.status_code == 200 else {}
+
+    model = llm_mod.GeminiChatModel("k", timeout=15.0, total_budget_s=38.0)
+
+    def fake_post(url: str, **kw: Any) -> Resp:
+        seen.append((url.split("/models/")[1].split(":")[0], kw["timeout"]))
+        if len(seen) == 1:
+            raise llm_mod.requests.ReadTimeout()
+        return Resp(200 if len(seen) == len(model.chain) + 2 else 503)
+
+    monkeypatch.setattr(llm_mod.requests, "post", fake_post)
+    monkeypatch.setattr(llm_mod.time, "sleep", lambda s: None)
+    model.start_budget()
+    assert model.generate([], None, "s")["model"] == model.chain[1]
+    assert [m for m, _ in seen] == model.chain + model.chain[:2]
+    assert all(t <= 9.0 for _, t in seen)
+
+
+def test_agent_restarts_on_another_model_when_one_fails_halfway(monkeypatch: pytest.MonkeyPatch) -> None:
+    import api.main as main
+    import rag.agent as agent_mod
+    from rag.llm import LLMError
+
+    chains: List[List[str]] = []
+
+    def fake_run(question: str, toolbox: Any, llm: Any, ticker: Any = None) -> Dict[str, Any]:
+        chains.append(list(llm.chain))
+        if len(chains) == 1:
+            llm._pinned = llm.chain[0]
+            raise LLMError("all Gemini models failed (HTTP 503)")
+        return {"answer": "ok"}
+
+    monkeypatch.setattr(agent_mod, "run_agent", fake_run)
+    monkeypatch.setattr(main, "_toolbox", lambda: None)
+    assert main._run_custom_agent(main.AgentRequest(question="hello"), "k")["answer"] == "ok"
+    assert chains[1] == chains[0][1:]
+
+
 def test_search_regulations_returns_whole_passages_within_budget() -> None:
     """Long passages must not be cut at a fixed character count (filing deadlines sit at the end)."""
     index = load_index()
@@ -680,4 +731,5 @@ def test_quota_error_reads_as_a_plain_sentence() -> None:
     from api.main import _upstream_detail
 
     assert _upstream_detail(Exception("all Gemini models failed (HTTP 429)")) == "it is over its request limit, try again in a minute"
+    assert "overloaded" in _upstream_detail(Exception("all Gemini models failed (HTTP 503)"))
     assert "HTTP 500" in _upstream_detail(Exception("HTTP 500"))

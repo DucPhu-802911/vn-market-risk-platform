@@ -111,7 +111,7 @@ def _make_gemini_openai_client(api_key: str, model_name: str) -> Any:
         base_url=GEMINI_OPENAI_BASE_URL,
         temperature=0.0,
         max_tokens=1600,
-        timeout=14.0,
+        timeout=10.0,
         max_retries=0,
         model_info=ModelInfo(
             vision=False,
@@ -355,7 +355,7 @@ async def run_autogen_committee(
     else:
         if not api_key:
             raise LLMError("GEMINI_API_KEY is required for AutoGen committee.")
-        for cand in _model_candidates(model):
+        for cand in _model_candidates(model) * 2:
             remaining = deadline - time.perf_counter()
             if remaining <= 0:
                 timed_out = True
@@ -381,7 +381,7 @@ async def run_autogen_committee(
                 msg = str(exc)
                 if any(
                     tok in msg
-                    for tok in ("429", "RESOURCE_EXHAUSTED", "404", "NOT_FOUND", "500", "502", "503", "504", "DEADLINE_EXCEEDED", "UNAVAILABLE", "timed out")
+                    for tok in ("429", "RESOURCE_EXHAUSTED", "404", "NOT_FOUND", "500", "502", "503", "504", "DEADLINE_EXCEEDED", "UNAVAILABLE", "timed out", "Timeout")
                 ):
                     continue
                 raise LLMError(f"AutoGen Gemini error ({cand}): {msg[:180]}") from exc

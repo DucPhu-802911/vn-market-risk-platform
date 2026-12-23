@@ -124,6 +124,33 @@ export const AiAnalystView: React.FC<{ bundle: DashboardBundle; onSelectTicker: 
       await wakeApi();
       patch(id, { note: undefined });
     }
+    /** One model call over the published data. Also the second chance when the agent or the committee fails. */
+    const quick = async (note?: string) => {
+      if (note) patch(id, { note });
+      let res = await runAiChat(q, ticker);
+      if (!res.ok && (res.error === 'Request timed out' || res.error === 'Network error')) {
+        // One retry after waking: covers a service that fell asleep since the last probe.
+        patch(id, { note: 'No answer yet. Starting the AI service and trying once more.' });
+        const woken = await wakeApi();
+        if (woken?.ai_chat_ready) res = await runAiChat(q, ticker);
+      }
+      if (res.ok) {
+        const d = res.data;
+        patch(id, {
+          status: 'done',
+          mode: 'qa',
+          answer: d.answer,
+          model: d.model,
+          latencyMs: d.latency_ms ?? res.roundTripMs,
+          source: d.source,
+          guard: { passed: d.guard_passed, checked: d.checked_numbers, rejected: d.rejected_numbers },
+          note: undefined,
+        });
+      } else {
+        patch(id, offline(`The AI did not answer (${res.error}). This was written from the published data instead.`));
+      }
+    };
+
     if (mode === 'committee' && health?.ai_autogen_ready) {
       patch(id, {
         note: 'A risk analyst, a compliance officer and a chair are discussing this.',
@@ -152,7 +179,7 @@ export const AiAnalystView: React.FC<{ bundle: DashboardBundle; onSelectTicker: 
           note: undefined,
         });
       } else {
-        patch(id, offline(`The committee did not answer (${cr.error}). This was written from the published data instead.`));
+        await quick('The committee did not answer. Asking the AI for a quick answer.');
       }
       return;
     }
@@ -189,31 +216,11 @@ export const AiAnalystView: React.FC<{ bundle: DashboardBundle; onSelectTicker: 
           note: undefined,
         });
       } else {
-        patch(id, offline(`The AI did not answer (${ar.error}). This was written from the published data instead.`));
+        await quick('The agent did not answer. Asking the AI for a quick answer.');
       }
       return;
     }
-    let res = await runAiChat(q, ticker);
-    if (!res.ok && (res.error === 'Request timed out' || res.error === 'Network error')) {
-      // One retry after waking: covers a service that fell asleep since the last probe.
-      patch(id, { note: 'No answer yet. Starting the AI service and trying once more.' });
-      const woken = await wakeApi();
-      if (woken?.ai_chat_ready) res = await runAiChat(q, ticker);
-    }
-    if (res.ok) {
-      const d = res.data;
-      patch(id, {
-        status: 'done',
-        answer: d.answer,
-        model: d.model,
-        latencyMs: d.latency_ms ?? res.roundTripMs,
-        source: d.source,
-        guard: { passed: d.guard_passed, checked: d.checked_numbers, rejected: d.rejected_numbers },
-        note: undefined,
-      });
-    } else {
-      patch(id, offline(`The AI did not answer (${res.error}). This was written from the published data instead.`));
-    }
+    await quick();
   };
 
   const modes: { value: AiMode; label: string }[] = engine !== 'live' ? [] : [
@@ -280,7 +287,7 @@ export const AiAnalystView: React.FC<{ bundle: DashboardBundle; onSelectTicker: 
                   Every number in an answer is checked against the data on this site.
                   {engine === 'offline' && !waking && ' The live AI is not available now, so answers come from the published data.'}
                 </StateBlock>
-              ) : entries.map((e) => <Answer key={e.id} entry={e} />)}
+              ) : entries.map((e) => <Answer key={e.id} entry={e} onAskAgain={disabled ? undefined : () => ask(e.question)} />)}
             </div>
           </section>
 

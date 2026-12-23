@@ -277,7 +277,7 @@ def run_langchain_agent(
             raise LLMError("GEMINI_API_KEY is required for LangChain agent.")
         from langchain_google_genai import ChatGoogleGenerativeAI
 
-        for cand in _model_candidates(model):
+        for cand in _model_candidates(model) * 2:
             if time.perf_counter() >= deadline:
                 last_err = last_err or TimeoutError("time budget exhausted")
                 break
@@ -291,7 +291,7 @@ def run_langchain_agent(
                     temperature=0.0,
                     max_output_tokens=2048,
                     max_retries=0,
-                    timeout=14.0,
+                    timeout=10.0,
                 )
                 result_state = _invoke_graph(llm, lc_tools, user_text, max_steps, deadline)
                 active_llm = llm
@@ -303,7 +303,7 @@ def run_langchain_agent(
                 # Try next model on quota / 404 / transient upstream errors before giving up.
                 if any(
                     tok in msg
-                    for tok in ("429", "RESOURCE_EXHAUSTED", "404", "NOT_FOUND", "500", "502", "503", "504", "DEADLINE_EXCEEDED", "UNAVAILABLE", "timed out")
+                    for tok in ("429", "RESOURCE_EXHAUSTED", "404", "NOT_FOUND", "500", "502", "503", "504", "DEADLINE_EXCEEDED", "UNAVAILABLE", "timed out", "Timeout")
                 ):
                     continue
                 raise LLMError(f"LangChain Gemini error ({cand}): {msg[:180]}") from exc
