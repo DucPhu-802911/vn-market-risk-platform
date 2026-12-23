@@ -169,7 +169,7 @@ def test_real_broker_margin_csv_and_panel_exist() -> None:
     panel = REPO_ROOT / "web" / "src" / "components" / "BrokerMarginPanel.tsx"
     assert panel.exists()
     src = panel.read_text(encoding="utf-8")
-    assert "Loans (margin + advances)" in src
+    assert "Loans are margin loans plus advances" in src
     assert "brokers reported" in src
 
 

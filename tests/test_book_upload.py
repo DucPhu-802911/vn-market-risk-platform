@@ -241,10 +241,12 @@ def test_book_panel_and_command_palette_wiring() -> None:
     assert "/api/book/analyze" in src or "analyzeLoanBook" in src
 
     palette = (REPO_ROOT / "web" / "src" / "components" / "CommandPalette.tsx").read_text(encoding="utf-8")
-    assert "'BOOK'" in palette
+    assert "  BOOK: '" in palette
+    nav = (REPO_ROOT / "web" / "src" / "components" / "nav.tsx").read_text(encoding="utf-8")
+    assert "code: 'BOOK'" in nav
     types_ts = (REPO_ROOT / "web" / "src" / "types" / "market.ts").read_text(encoding="utf-8")
     assert "'BOOK'" in types_ts
-    assert "API: Static (unavailable)" in src
+    assert "The live API is not available here." in src
 
 
 def test_book_analyze_multipart_with_preceding_form_fields() -> None:
