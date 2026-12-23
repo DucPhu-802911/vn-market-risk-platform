@@ -23,6 +23,10 @@ class LLMError(RuntimeError):
     pass
 
 
+class LLMTimeBudgetError(LLMError):
+    """The run's wall-clock budget is spent (as opposed to the provider failing)."""
+
+
 class ChatModel(Protocol):
     def generate(self, contents: List[Dict[str, Any]], tools: Optional[List[Dict[str, Any]]], system: str,
                  allow_tools: bool = True) -> Dict[str, Any]: ...
@@ -81,7 +85,7 @@ class GeminiChatModel:
             while True:
                 remaining = self._remaining()
                 if remaining < 2.0:
-                    raise LLMError(f"time budget exhausted ({last_err})")
+                    raise LLMTimeBudgetError(f"time budget exhausted ({last_err})")
                 t0 = time.perf_counter()
                 try:
                     resp = requests.post(_ENDPOINT.format(model=model), headers={"x-goog-api-key": self._key},

@@ -465,3 +465,7 @@ See [`powerbi/README.md`](powerbi/README.md).
 - [Walk-Forward Validation Report](docs/validation_report.md)
 - [RAG & Daily Risk Memo Evaluation Report](docs/rag_eval_report.md)
 - [Security Policy](SECURITY.md)
+
+## License
+
+The code is released under the [MIT License](LICENSE). Market data, regulations and third-party packages keep their own terms.

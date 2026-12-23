@@ -6,10 +6,13 @@ The same functions back the MCP server (`mcp_server.py`).
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Optional
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from rag.official_list import contradicts, flagged_tickers, notice, official_citation, with_official_status
 from rag.retriever import HybridRetriever
 from rag.tokens import estimate_tokens, pack_by_budget
+from risk.config import load_alerts_config
 
 SEARCH_TOKEN_BUDGET = 2500   # per search_regulations call: passages packed into this many tokens
 # Retrieval mode for the agent, chosen from docs/rag_eval_report.md: on the 31-question set dense vectors beat
@@ -22,7 +25,8 @@ AGENT_SEARCH_MODE = "vector"
 
 _ROW_FIELDS = ("ticker", "company_name", "exchange", "sector", "close", "change_1d_pct", "vol_20d", "beta_120d",
                "adtv_20d_bn_vnd", "amihud_20d", "max_drawdown_250d", "floor_streak", "floor_days_60d", "risk_score",
-               "score_change_5d", "risk_tier", "prev_tier_5d", "suggested_margin_ratio", "vol_ratio_20d")
+               "score_change_5d", "risk_tier", "prev_tier_5d", "suggested_margin_ratio",
+               "vol_ratio_20d", "regulatory_ineligible")
 _ALERT_FIELDS = ("date", "ticker", "alert_type", "severity", "title", "value", "threshold")
 
 
@@ -30,11 +34,39 @@ def _pick(row: Dict[str, Any], fields: tuple) -> Dict[str, Any]:
     return {f: row.get(f) for f in fields if f in row}
 
 
+def unknown_sectors(target_sector: str, scorecard: List[Dict[str, Any]]) -> List[str]:
+    """Requested sectors that no scorecard ticker belongs to; a stress test on them would report a false all-clear."""
+    if target_sector.strip().upper() in ("", "ALL"):
+        return []
+    known = {str(r.get("sector", "")).lower() for r in scorecard}
+    asked = [s.strip() for s in target_sector.split(",") if s.strip()]
+    return [s for s in asked if s.lower() not in known] if asked else [target_sector]
+
+
+def alert_counts_by_session(feed: List[Dict[str, Any]], as_of: Optional[str], max_alerts: Optional[int],
+                            ticker: Optional[str] = None, severity: Optional[str] = None) -> Dict[str, int]:
+    """Matching alerts per session, newest first; the latest session is always there, with 0 when it raised none.
+
+    The bundle keeps the newest `max_alerts` alerts. When that feed is full its oldest session may be cut, so it
+    is left out rather than miscounted.
+    """
+    sessions = sorted({str(a.get("date")) for a in feed} | ({str(as_of)} if as_of else set()), reverse=True)
+    if max_alerts and len(feed) >= max_alerts and len(sessions) > 1:
+        sessions.pop()
+    counts = dict.fromkeys(sessions, 0)
+    for a in feed:
+        if str(a.get("date")) in counts and (not ticker or a.get("ticker") == ticker) \
+                and (not severity or a.get("severity") == severity):
+            counts[str(a.get("date"))] += 1
+    return counts
+
+
 TOOL_DECLARATIONS: List[Dict[str, Any]] = [
     {
         "name": "get_scorecard",
         "description": "Point-in-time margin-risk scorecard of ONE ticker (risk score 0-100, tier A-E, suggested margin "
-                       "ratio, 6 risk factors, top risk drivers). Use for any question about a specific stock.",
+                       "ratio, 6 risk factors, top risk drivers) plus its official status: regulatory_ineligible=true "
+                       "means it is on the exchange's non-marginable list. Use for any question about a specific stock.",
         "parameters": {"type": "object", "properties": {
             "ticker": {"type": "string", "description": "Ticker symbol, e.g. HPG, SHS, PDR."}}, "required": ["ticker"]},
     },
@@ -60,7 +92,9 @@ TOOL_DECLARATIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "get_alerts",
-        "description": "Active automated risk alerts (tier downgrades, score spikes, volume spikes, high-risk entries).",
+        "description": "Automated risk alerts of recent sessions, newest first (tier downgrades, score spikes, volume spikes, "
+                       "high-risk entries). For 'how many alerts today / in the latest session' use "
+                       "latest_session_count; total_matching covers several sessions.",
         "parameters": {"type": "object", "properties": {
             "ticker": {"type": "string", "description": "Optional ticker filter."},
             "severity": {"type": "string", "description": "Optional: CRITICAL, HIGH or MEDIUM."},
@@ -86,16 +120,61 @@ class ToolBox:
         self._accounts = accounts_loader
         self._bands = price_bands
         self.retriever = retriever
+        self.deadline: Optional[float] = None       # `time.monotonic()` end of the run; bounds embeddings
         self.citations: List[Dict[str, Any]] = []   # accumulated across one agent run, numbered [1], [2], ...
+        self.results: List[Tuple[str, Dict[str, Any]]] = []   # every tool result of the run, for the fallback answer
+
+    def start_run(self, budget_s: Optional[float] = None) -> None:
+        self.citations, self.results = [], []
+        self.deadline = time.monotonic() + budget_s if budget_s is not None else None
+
+    # --- official non-marginable list ------------------------------------------------------------------
+    def _as_of(self) -> Optional[str]:
+        return self._bundle().get("meta", {}).get("as_of_date")
+
+    def _rows(self) -> List[Dict[str, Any]]:
+        return [with_official_status(r, self._as_of()) for r in self._bundle().get("scorecard", [])]
+
+    def _cite_official(self, ticker: str, reg: Dict[str, Any]) -> int:
+        chunk_id = f"official-list:{reg.get('exchange')}:{reg.get('announce_date')}:{ticker}"
+        found = next((c for c in self.citations if c["chunk_id"] == chunk_id), None)
+        if found is None:
+            found = {
+                "chunk_id": chunk_id, "ref": len(self.citations) + 1,
+                "citation": f"Danh sách chứng khoán không đủ điều kiện giao dịch ký quỹ, {reg.get('exchange')}, "
+                            f"công bố {reg.get('announce_date')} ({ticker})",
+                "doc_title": "Danh sách chứng khoán không đủ điều kiện giao dịch ký quỹ", "doc_number": None,
+                "issuer": reg.get("exchange"), "url": reg.get("source_url") or None, "accessed": None,
+                "status_note": reg.get("reason_text") or None, "score": 1.0, "bm25_rank": None, "vector_rank": None,
+            }
+            self.citations.append(found)
+        return found["ref"]
+
+    def official_tickers(self, question: str, scope: Optional[str]) -> Dict[str, Dict[str, str]]:
+        """Listed tickers this run is about: asked for by the user or looked up by the model."""
+        rows = self._rows()
+        looked_up = [str(r.get("ticker")) for name, r in self.results if name == "get_scorecard"]
+        return flagged_tickers(" ".join([question, *looked_up]), scope, rows, self._as_of())
+
+    def official_notice(self, flagged: Dict[str, Dict[str, str]], english: bool) -> str:
+        return "\n".join(notice(tk, reg, english, f"[{self._cite_official(tk, reg)}]") for tk, reg in flagged.items())
+
+    contradicts_official = staticmethod(contradicts)
 
     # --- tools -------------------------------------------------------------------------------------
     def get_scorecard(self, ticker: str) -> Dict[str, Any]:
         tk = str(ticker or "").strip().upper()
         bundle = self._bundle()
-        row = next((r for r in bundle.get("scorecard", []) if r.get("ticker") == tk), None)
+        row = next((r for r in self._rows() if r.get("ticker") == tk), None)
         if row is None:
-            return {"error": f"ticker {tk} is not in the {len(bundle.get('scorecard', []))}-stock universe"}
+            out = {"error": f"ticker {tk} is not in the {len(bundle.get('scorecard', []))}-stock universe", "ticker": tk}
+            reg = official_citation(tk, None, self._as_of())
+            if reg:
+                out.update(regulatory_ineligible=True, regulatory={**reg, "ref": self._cite_official(tk, reg)})
+            return out
         out = _pick(row, _ROW_FIELDS)
+        if row["regulatory_ineligible"]:
+            out["regulatory"] = {**row["regulatory"], "ref": self._cite_official(tk, row["regulatory"])}
         out["top_risk_drivers"] = list(row.get("reasons", []))[:3]
         out["as_of_date"] = bundle.get("meta", {}).get("as_of_date")
         return out
@@ -103,7 +182,7 @@ class ToolBox:
     def top_risk(self, n: int = 5, exchange: str = "ALL", sector: Optional[str] = None) -> Dict[str, Any]:
         n = max(1, min(int(n or 5), 20))
         ex = str(exchange or "ALL").upper()
-        rows = self._bundle().get("scorecard", [])
+        rows = self._rows()
         if ex in ("HOSE", "HNX"):
             rows = [r for r in rows if r.get("exchange") == ex]
         if sector:
@@ -111,7 +190,7 @@ class ToolBox:
         rows = sorted(rows, key=lambda r: -float(r.get("risk_score") or 0))[:n]
         return {"as_of_date": self._bundle().get("meta", {}).get("as_of_date"), "exchange": ex, "sector": sector,
                 "tickers": [_pick(r, ("ticker", "exchange", "sector", "risk_score", "risk_tier", "suggested_margin_ratio",
-                                      "adtv_20d_bn_vnd", "score_change_5d")) for r in rows]}
+                                      "regulatory_ineligible", "adtv_20d_bn_vnd", "score_change_5d")) for r in rows]}
 
     def run_stress_test(self, shock_pct: float, floor_lock_days: int = 0, target_sector: str = "ALL",
                         call_ltv: float = 0.70, force_sell_ltv: float = 0.85) -> Dict[str, Any]:
@@ -124,6 +203,11 @@ class ToolBox:
             call, force = call / 100.0, force / 100.0
         if force <= call:
             return {"error": "force_sell_ltv must be greater than call_ltv"}
+        scorecard = self._bundle().get("scorecard", [])
+        unknown = unknown_sectors(str(target_sector or "ALL"), scorecard)
+        if unknown:
+            return {"error": f"unknown sector(s): {', '.join(unknown)[:100]}",
+                    "valid_sectors": sorted({str(r.get("sector")) for r in scorecard})}
         accounts = self._accounts()
         res = run_custom_stress_test(accounts=accounts, shock_pct=shock, floor_lock_days=days,
                                      target_sector=target_sector or "ALL", call_ltv=call, force_sell_ltv=force,
@@ -137,19 +221,25 @@ class ToolBox:
         return out
 
     def get_alerts(self, ticker: Optional[str] = None, severity: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
-        alerts = self._bundle().get("alerts", [])
+        alerts = feed = self._bundle().get("alerts", [])
+        counts = alert_counts_by_session(feed, self._as_of(), load_alerts_config().get("max_alerts"),
+                                         str(ticker).upper() if ticker else None,
+                                         str(severity).upper() if severity else None)
+        latest = next(iter(counts), None)
         if ticker:
             alerts = [a for a in alerts if a.get("ticker") == str(ticker).upper()]
         if severity:
             alerts = [a for a in alerts if a.get("severity") == str(severity).upper()]
-        limit = max(1, min(int(limit or 10), 20))
-        return {"total_matching": len(alerts), "alerts": [_pick(a, _ALERT_FIELDS) for a in alerts[:limit]]}
+        # Never cut the latest session: a partial list reads as the full one.
+        limit = max(1, min(int(limit or 10), 20), counts.get(str(latest), 0))
+        return {"latest_session": latest, "latest_session_count": counts.get(str(latest), 0),
+                "count_by_session": counts, "total_matching": len(alerts), "alerts": [_pick(a, _ALERT_FIELDS) for a in alerts[:limit]]}
 
     def search_regulations(self, query: str, k: int = 4) -> Dict[str, Any]:
         if self.retriever is None:
             return {"error": "regulation index is not loaded"}
         k = max(1, min(int(k or 4), 6))
-        res = self.retriever.search(str(query), k=k + 2, mode=AGENT_SEARCH_MODE)
+        res = self.retriever.search(str(query), k=k + 2, mode=AGENT_SEARCH_MODE, deadline=self.deadline)
         hits = res["hits"]
         texts = [h.chunk["text"] for h in hits]
         kept, used = pack_by_budget(list(zip(hits, texts)), texts, SEARCH_TOKEN_BUDGET)
@@ -172,9 +262,11 @@ class ToolBox:
         if fn is None:
             return {"error": f"unknown tool {name}"}
         try:
-            return fn(**{k: v for k, v in (args or {}).items() if v is not None})
+            result = fn(**{k: v for k, v in (args or {}).items() if v is not None})
         except TypeError as exc:
             return {"error": f"bad arguments for {name}: {exc}"}
+        self.results.append((name, result))
+        return result
 
 
 def preview(result: Dict[str, Any], limit: int = 280) -> str:

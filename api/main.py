@@ -9,11 +9,13 @@ hashed `/assets/*`, `/data/*`, root-level static files, and an `index.html` fall
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 from email.parser import BytesParser
 from email.policy import default as email_default_policy
 from functools import lru_cache
 import importlib.util
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -23,11 +25,13 @@ import threading
 import time
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from starlette.datastructures import MutableHeaders
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:  # `uvicorn api.main:app` from any CWD
@@ -38,6 +42,7 @@ from local_env import load_local_env  # noqa: E402
 load_local_env()  # local dev: GEMINI_API_KEY etc. from gitignored .env (real env vars always win)
 
 from api.desk_routes import desk_router  # noqa: E402
+from api.schedule_status import read_schedule_status  # noqa: E402
 from brief.llm_summary import (  # noqa: E402
     extract_numeric_tokens,
     gemini_generate,
@@ -45,12 +50,15 @@ from brief.llm_summary import (  # noqa: E402
     verify_numeric_grounding,
 )
 from ingestion.update_ohlcv_incremental import is_data_stale, last_completed_session_date  # noqa: E402
+from rag.fallback import is_english  # noqa: E402
+from rag.official_list import contradicts, flagged_tickers, notice, with_official_status  # noqa: E402
+from rag.tools import alert_counts_by_session, unknown_sectors  # noqa: E402
 from risk.book_analyzer import (  # noqa: E402
     MAX_BOOK_BYTES,
     BookValidationError,
     analyze_loan_book_csv,
 )
-from risk.config import load_risk_config  # noqa: E402
+from risk.config import load_alerts_config, load_risk_config  # noqa: E402
 from risk.loan_book import generate_synthetic_loan_book  # noqa: E402
 from risk.stress_test import run_custom_stress_test  # noqa: E402
 
@@ -79,10 +87,38 @@ app.add_middleware(
 )
 
 
+class NoSniffMiddleware:
+    """`X-Content-Type-Options: nosniff` on every response (the static site gets it from render.yaml)."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        async def send_with_header(message: Any) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["X-Content-Type-Options"] = "nosniff"
+            await send(message)
+
+        await self.app(scope, receive, send_with_header if scope["type"] == "http" else send)
+
+
+app.add_middleware(NoSniffMiddleware)
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """422 without echoing the input: a NaN or Infinity in the body cannot be written back as JSON."""
+    return JSONResponse(status_code=422, content={"detail": [
+        {"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in exc.errors()
+    ]})
+
+
 class StressTestRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     shock_pct: float = Field(-15.0, ge=-80.0, le=0.0, description="Equity collateral shock in percent (negative).")
     floor_lock_days: int = Field(0, ge=0, le=10, description="Consecutive floor-lock sessions.")
-    target_sector: str = Field("ALL", description="'ALL' or comma-separated ICB sectors.")
+    target_sector: str = Field("ALL", max_length=200, description="'ALL' or comma-separated ICB sectors.")
     call_ltv: float = Field(0.70, gt=0.10, lt=1.0, description="Margin call LTV threshold (0.0-1.0).")
     force_sell_ltv: float = Field(0.85, gt=0.20, le=1.0, description="Force-sell LTV threshold (0.0-1.0).")
     ticker_shocks_pct: Optional[Dict[str, float]] = Field(
@@ -98,6 +134,7 @@ class StressTestRequest(BaseModel):
             return v
         if len(v) > 500:
             raise ValueError("ticker_shocks_pct supports at most 500 tickers.")
+        v = {tk.strip().upper(): shock for tk, shock in v.items()}
         for tk, shock in v.items():
             if not -80.0 <= float(shock) <= 0.0:
                 raise ValueError(f"ticker_shocks_pct[{tk}] must be within [-80, 0].")
@@ -138,6 +175,7 @@ def _evaluate_freshness(as_of_date: Optional[str]) -> tuple[bool, str]:
     return stale, expected.isoformat()
 
 
+@app.head("/api/health", include_in_schema=False)
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
     """Service liveness and data freshness probe (always HTTP 200 so Render keeps the instance up)."""
@@ -175,6 +213,12 @@ def health() -> Dict[str, Any]:
         }
 
 
+@app.get("/api/health/schedules")
+def schedule_health() -> Dict[str, Any]:
+    """Whether GitHub accepted the latest on-time start of each daily workflow (ops/SCHEDULES.md)."""
+    return read_schedule_status()
+
+
 @app.get("/api/bundle")
 def get_bundle() -> Dict[str, Any]:
     """Serve the full pre-computed dashboard bundle JSON with request-time `is_stale`."""
@@ -196,8 +240,17 @@ def run_stress_test_endpoint(req: StressTestRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=422, detail="force_sell_ltv must be strictly greater than call_ltv.")
     try:
         accounts = _load_full_loan_book()
+        scorecard = _load_bundle()["scorecard"]
     except FileNotFoundError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    # Unknown names match no position: without this check the answer is "0 accounts called".
+    if unknown_sectors(req.target_sector, scorecard):
+        valid = ", ".join(sorted({str(r["sector"]) for r in scorecard}))
+        raise HTTPException(status_code=422, detail=f"Unknown target_sector. Use ALL or any of: {valid}.")
+    unknown = sorted(set(req.ticker_shocks_pct or {}) - {str(r["ticker"]) for r in scorecard})
+    if unknown:
+        shown = ", ".join(t[:10] for t in unknown[:10])
+        raise HTTPException(status_code=422, detail=f"ticker_shocks_pct has tickers outside {UNIVERSE_LABEL}: {shown}.")
 
     risk_cfg = load_risk_config()
     bands = {str(k): float(v) for k, v in risk_cfg.get("price_bands", {}).items()}
@@ -320,10 +373,11 @@ _SCORECARD_FIELDS = (
     "vol_20d", "beta_120d", "adtv_20d_bn_vnd", "amihud_20d", "days_to_liquidate", "max_drawdown_250d",
     "floor_streak", "floor_days_60d", "risk_score", "prev_risk_score_5d", "score_change_5d", "risk_tier",
     "prev_tier_5d", "suggested_margin_ratio", "reasons", "pct_ranks",
-    "index_group", "vol_ratio_20d", "high_52w_pct", "is_52w_high", "is_52w_low",
+    "index_group", "vol_ratio_20d", "high_52w_pct", "is_52w_high", "is_52w_low", "regulatory_ineligible", "regulatory",
 )
 _COMPACT_ROW_FIELDS = ("ticker", "sector", "risk_score", "risk_tier", "suggested_margin_ratio", "vol_20d",
-                       "adtv_20d_bn_vnd", "max_drawdown_250d", "change_1d_pct", "score_change_5d")
+                       "adtv_20d_bn_vnd", "max_drawdown_250d", "change_1d_pct", "score_change_5d",
+                       "regulatory_ineligible")
 _ALERT_FIELDS = ("date", "ticker", "alert_type", "severity", "title", "value", "threshold", "metric_label")
 _SEVERITY_RANK = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
 
@@ -335,8 +389,11 @@ _CHAT_SYSTEM = (
     "annualise or re-round numbers, and never write numbers, dates or list numbering not present in FACTS. "
     "(2) If FACTS do not contain what is asked, say so plainly instead of guessing. (3) Risk score is 0-100 "
     "(higher = riskier), tiers run A (safest) to E, suggested_margin_ratio is the lending ratio in percent. "
-    "(4) Answer in at most 6 concise sentences of plain prose or '-' bullets, no markdown headings. "
-    "(5) This is risk analytics, not investment advice."
+    "(4) Tickers with regulatory_ineligible=true or listed in officially_non_marginable are barred from margin trading "
+    "by the exchange: say so first and give 0 percent as their margin ratio, whatever their tier. "
+    "(5) 'Latest session' or 'today' means latest_session_alerts; its count is the number of alerts. "
+    "(6) Answer in at most 6 concise sentences of plain prose or '-' bullets, no markdown headings. "
+    "(7) This is risk analytics, not investment advice."
 )
 
 
@@ -348,24 +405,56 @@ class ChatRequest(BaseModel):
 
 
 class _RateLimiter:
-    """Tiny in-process sliding-window limiter so a public deploy can't drain the Gemini quota."""
+    """In-process sliding window: a ceiling for everyone (Gemini quota) and a smaller limit per client, so one
+    visitor cannot use up the ceiling. Refused calls cost nothing, so memory stays bounded by `max_calls`."""
 
-    def __init__(self, max_calls: int, window_s: float = 60.0) -> None:
-        self.max_calls, self.window_s = max_calls, window_s
-        self._calls: List[float] = []
+    def __init__(self, max_calls: int, window_s: float = 60.0, per_client: Optional[int] = None) -> None:
+        self.max_calls, self.window_s, self.per_client = max_calls, window_s, per_client
+        self._calls: List[tuple] = []  # (time, client)
         self._lock = threading.Lock()
 
-    def allow(self) -> bool:
+    def allow(self, client: str = "") -> bool:
         now = time.monotonic()
         with self._lock:
-            self._calls = [t for t in self._calls if now - t < self.window_s]
+            self._calls = [c for c in self._calls if now - c[0] < self.window_s]
             if len(self._calls) >= self.max_calls:
                 return False
-            self._calls.append(now)
+            if self.per_client is not None and sum(c[1] == client for c in self._calls) >= self.per_client:
+                return False
+            self._calls.append((now, client))
             return True
 
 
-_chat_limiter = _RateLimiter(max(1, int(os.getenv("AI_CHAT_MAX_PER_MIN", "20") or 20)))
+_chat_limiter = _RateLimiter(
+    max(1, int(os.getenv("AI_CHAT_MAX_PER_MIN", "20") or 20)),
+    per_client=max(1, int(os.getenv("AI_CLIENT_MAX_PER_MIN", "6") or 6)),
+)
+
+
+def _client_key(request: Request) -> str:
+    """Rate-limit bucket of the caller.
+
+    On Render every public request passes Cloudflare, which sets `CF-Connecting-IP` itself and refuses requests
+    that bring their own; `X-Forwarded-For` starts with whatever the caller sent. Elsewhere nothing vouches for
+    either header, so only the socket peer counts. Without a usable address all such callers share one bucket.
+    """
+    if os.getenv("RENDER"):
+        values = request.headers.getlist("cf-connecting-ip")
+        raw = values[0] if len(values) == 1 else ""
+    else:
+        raw = request.client.host if request.client else ""
+    try:
+        ip = ipaddress.ip_address(raw.strip())
+    except ValueError:
+        return "unknown"
+    if ip.version == 6:  # one subscriber usually holds a whole /64
+        return str(ip.ipv4_mapped or ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
+
+
+def _enforce_ai_limit(request: Request) -> None:
+    if not _chat_limiter.allow(_client_key(request)):
+        raise HTTPException(status_code=429, detail="AI rate limit reached; retry in a minute.", headers={"Retry-After": "60"})
 
 
 def _pick(row: Dict[str, Any], fields: tuple) -> Dict[str, Any]:
@@ -388,7 +477,7 @@ def build_chat_context(bundle: Dict[str, Any], ticker: Optional[str]) -> Dict[st
     """Compact, real facts from `dashboard_bundle.json` that ground the model's answer."""
     meta = bundle.get("meta", {})
     overview = bundle.get("market_overview", {})
-    scorecard: List[Dict[str, Any]] = bundle.get("scorecard", [])
+    scorecard = [with_official_status(r, meta.get("as_of_date")) for r in bundle.get("scorecard", [])]
     alerts: List[Dict[str, Any]] = bundle.get("alerts", [])
     ctx: Dict[str, Any] = {
         "as_of_date": meta.get("as_of_date"),
@@ -401,6 +490,9 @@ def build_chat_context(bundle: Dict[str, Any], ticker: Optional[str]) -> Dict[st
             "indices": overview.get("indices", []),
             "breadth": overview.get("breadth", {}),
         },
+        "officially_non_marginable": [
+            {"ticker": r["ticker"], **r["regulatory"]} for r in scorecard if r["regulatory_ineligible"]
+        ],
     }
     if ticker:
         row = next(r for r in scorecard if r.get("ticker") == ticker)
@@ -418,9 +510,14 @@ def build_chat_context(bundle: Dict[str, Any], ticker: Optional[str]) -> Dict[st
     else:
         top = sorted(scorecard, key=lambda r: float(r.get("risk_score") or 0.0), reverse=True)[:5]
         ctx["top_risky_tickers"] = [_pick(r, _COMPACT_ROW_FIELDS) for r in top]
-        ranked = sorted(alerts, key=lambda a: _SEVERITY_RANK.get(str(a.get("severity", "")).upper(), 9))
-        ctx["top_alerts"] = [_pick(a, _ALERT_FIELDS) for a in ranked[:6]]
-        ctx["total_alerts"] = len(alerts)
+        counts = alert_counts_by_session(alerts, meta.get("as_of_date"), load_alerts_config().get("max_alerts"))
+        latest = next(iter(counts), None)
+        ranked = sorted((a for a in alerts if a.get("date") == latest),
+                        key=lambda a: _SEVERITY_RANK.get(str(a.get("severity", "")).upper(), 9))
+        ctx["latest_session_alerts"] = {
+            "session": latest, "count": len(ranked), "alerts": [_pick(a, _ALERT_FIELDS) for a in ranked],
+        }
+        ctx["alert_count_by_session"] = counts
         ctx["sectors"] = [
             _pick(s, ("sector", "ticker_count", "change_1d_pct", "avg_risk_score", "avg_margin_ratio",
                       "top_risk_ticker"))
@@ -458,7 +555,7 @@ def _grounded_fallback_answer(ctx: Dict[str, Any]) -> str:
 
 
 @app.post("/api/ai/chat")
-def ai_chat(req: ChatRequest) -> Dict[str, Any]:
+def ai_chat(req: ChatRequest, request: Request) -> Dict[str, Any]:
     """Data-grounded Gemini Q&A. The key stays server-side; every number in the answer is guard-checked."""
     api_key = get_gemini_api_key()
     if not api_key:
@@ -470,15 +567,15 @@ def ai_chat(req: ChatRequest) -> Dict[str, Any]:
 
     scorecard_by_ticker = {str(r.get("ticker", "")).upper(): r for r in bundle.get("scorecard", [])}
     ticker = _resolve_ticker(req, scorecard_by_ticker)
-    if not _chat_limiter.allow():
-        raise HTTPException(status_code=429, detail="AI chat rate limit reached; retry in a minute.")
+    _enforce_ai_limit(request)
 
     ctx = build_chat_context(bundle, ticker)
     facts_json = json.dumps(ctx, ensure_ascii=False, separators=(",", ":"), default=str)
     # Allowed numbers = every number in FACTS + any the user typed themselves (e.g. "top 5") + metric window
     # lengths declared by FACTS field names (`beta_120d` -> "120-day beta"; `_\d+d` is never a data value).
+    numeric_facts = re.sub(r'https?://[^"\s]+', "", facts_json)  # digits inside a link are not facts
     window_lengths = re.findall(r"_(\d{1,3})d\b", facts_json)
-    allowed = extract_numeric_tokens(facts_json) + extract_numeric_tokens(req.question) + window_lengths
+    allowed = extract_numeric_tokens(numeric_facts) + extract_numeric_tokens(req.question) + window_lengths
 
     prompt = f"FACTS (JSON):\n{facts_json}\n\nQUESTION: {req.question.strip()}"
     # Thinking-capable fallback models count thought tokens against maxOutputTokens; 2048 leaves room for a
@@ -494,8 +591,14 @@ def ai_chat(req: ChatRequest) -> Dict[str, Any]:
 
     passed, checked, rejected = verify_numeric_grounding(res["text"], allowed)
     answer, source = res["text"], "gemini"
+    rows = [with_official_status(r, ctx["as_of_date"]) for r in bundle.get("scorecard", [])]
+    flagged = flagged_tickers(req.question, ticker, rows, ctx["as_of_date"])
     if not passed:
         answer, source = _grounded_fallback_answer(ctx), "grounded_fallback_guard_rejected"
+    elif contradicts(answer, flagged):
+        answer, source = _grounded_fallback_answer(ctx), "grounded_fallback_official_list"
+    official = [notice(tk, reg, is_english(req.question), reg.get("source_url") or "-") for tk, reg in flagged.items()]
+    answer = "\n".join([*official, answer])
     return {
         "answer": answer,
         "source": source,
@@ -522,13 +625,13 @@ def _rag_retriever():
     """Load the committed index into Qdrant once (lazy: health checks and cold starts stay fast)."""
     with _rag_lock:
         if "retriever" not in _rag_state:
-            from rag.embeddings import GeminiEmbedder
+            from rag.embeddings import interactive_embedder
             from rag.index import load_index
             from rag.retriever import HybridRetriever
 
             index = load_index()
             key = get_gemini_api_key()
-            embed = GeminiEmbedder(key).embed_query if key else None
+            embed = interactive_embedder(key).embed_query if key else None
             _rag_state["retriever"] = HybridRetriever(index, embed_query=embed)
         return _rag_state["retriever"]
 
@@ -556,7 +659,7 @@ class CommitteeRequest(BaseModel):
 
 
 @app.post("/api/ai/agent")
-def ai_agent(req: AgentRequest) -> Dict[str, Any]:
+def ai_agent(req: AgentRequest, request: Request) -> Dict[str, Any]:
     """ReAct agent: native Gemini or LangChain/LangGraph over risk tools + hybrid regulation RAG, numeric-guarded."""
     from rag.agent import run_agent
     from rag.llm import GeminiChatModel, LLMError
@@ -564,8 +667,7 @@ def ai_agent(req: AgentRequest) -> Dict[str, Any]:
     api_key = get_gemini_api_key()
     if not api_key:
         raise HTTPException(status_code=503, detail="AI agent unavailable: GEMINI_API_KEY is not configured on the server.")
-    if not _chat_limiter.allow():
-        raise HTTPException(status_code=429, detail="AI rate limit reached; retry in a minute.")
+    _enforce_ai_limit(request)
     try:
         if req.engine == "langchain":
             from rag.langchain_agent import run_langchain_agent
@@ -590,9 +692,9 @@ def ai_agent(req: AgentRequest) -> Dict[str, Any]:
 
 
 @app.post("/api/ai/committee")
-async def ai_committee(req: CommitteeRequest) -> Dict[str, Any]:
+async def ai_committee(req: CommitteeRequest, request: Request) -> Dict[str, Any]:
     """AutoGen 3-agent Margin Risk Committee (Quant -> Compliance -> Chair), numeric-guarded."""
-    from rag.autogen_committee import run_autogen_committee
+    from rag.autogen_committee import TOTAL_BUDGET_S, bounded, run_autogen_committee
     from rag.llm import LLMError
 
     api_key = get_gemini_api_key()
@@ -601,16 +703,21 @@ async def ai_committee(req: CommitteeRequest) -> Dict[str, Any]:
             status_code=503,
             detail="AI committee unavailable: GEMINI_API_KEY is not configured on the server.",
         )
-    if not _chat_limiter.allow():
-        raise HTTPException(status_code=429, detail="AI rate limit reached; retry in a minute.")
+    _enforce_ai_limit(request)
     try:
+        t0 = time.perf_counter()
+        # The first call loads the regulation index: off the event loop, and inside the same time budget.
+        toolbox = await bounded(asyncio.to_thread(_toolbox), TOTAL_BUDGET_S)
         result = await run_autogen_committee(
             req.question,
-            _toolbox(),
+            toolbox,
             api_key,
             model=os.getenv("GEMINI_MODEL") or None,
             ticker=req.ticker,
+            budget_s=TOTAL_BUDGET_S - (time.perf_counter() - t0),
         )
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="AI committee timed out while loading; retry in a minute.") from exc
     except LLMError as exc:
         raise HTTPException(status_code=502, detail=f"Gemini upstream error: {str(exc)[:160]}") from exc
     bundle = _load_bundle()
@@ -620,7 +727,7 @@ async def ai_committee(req: CommitteeRequest) -> Dict[str, Any]:
 
 
 @app.get("/api/rag/search")
-def rag_search(q: str, k: int = 5, mode: str = "hybrid") -> Dict[str, Any]:
+def rag_search(request: Request, q: str, k: int = Query(5, ge=1, le=10), mode: str = "hybrid") -> Dict[str, Any]:
     """Inspect retrieval directly (BM25, vector or hybrid) with citations; used by evaluation and the UI."""
     from rag.retriever import MODES
 
@@ -628,10 +735,9 @@ def rag_search(q: str, k: int = 5, mode: str = "hybrid") -> Dict[str, Any]:
         raise HTTPException(status_code=422, detail="q must be 2-300 characters")
     if mode not in MODES:
         raise HTTPException(status_code=422, detail=f"mode must be one of {MODES}")
-    if not _chat_limiter.allow():
-        raise HTTPException(status_code=429, detail="AI rate limit reached; retry in a minute.")
+    _enforce_ai_limit(request)
     t0 = time.perf_counter()
-    res = _rag_retriever().search(q, k=max(1, min(k, 10)), mode=mode)
+    res = _rag_retriever().search(q, k=k, mode=mode)
     return {"query": q, "mode": mode, "mode_used": res["mode_used"],
             "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
             "hits": [{**h.to_citation(), "text": h.chunk["text"]} for h in res["hits"]]}
@@ -653,9 +759,21 @@ def api_runtime_manifest() -> JSONResponse:
 app.include_router(desk_router)
 
 
+@lru_cache(maxsize=1)
+def _api_methods() -> List[tuple]:
+    """(method, path pattern) of every documented API route."""
+    return [(method.upper(), re.compile(re.sub(r"\{[^/}]+\}", "[^/]+", path)))
+            for path, ops in app.openapi()["paths"].items() for method in ops]
+
+
 @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
 def api_not_found(rest: str) -> JSONResponse:
-    """Unknown API paths return JSON 404 instead of falling through to the SPA's index.html."""
+    """Unknown API paths return JSON 404 instead of the SPA's index.html; a known path with the wrong method, 405."""
+    path = f"/api/{rest}"
+    allowed = sorted(m for m, ops in _api_methods() if ops.fullmatch(path))
+    if allowed:
+        return JSONResponse(status_code=405, content={"detail": "Method Not Allowed"},
+                            headers={"Allow": ", ".join(dict.fromkeys(allowed))})
     return JSONResponse(status_code=404, content={"detail": f"Unknown API route: /api/{rest}"})
 
 

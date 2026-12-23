@@ -279,8 +279,8 @@ def test_5000_account_book_spans_hose_and_hnx(bundle: dict) -> None:
         for p in a["positions"]:
             assert p["exchange"] == exch[p["ticker"]]
             tickers_held.add(p["ticker"])
-    eligible = {r["ticker"] for r in bundle["scorecard"] if r["risk_tier"] != "E"}
-    assert tickers_held == eligible  # tier E (0% margin) names are never pledged
+    eligible = {r["ticker"] for r in bundle["scorecard"] if r["risk_tier"] != "E" and not r["regulatory_ineligible"]}
+    assert tickers_held == eligible  # tier E and officially non-marginable names (0% margin) are never pledged
     sample = bundle["stress_test"]["account_sample"]
     assert len(sample) == 400 and all("exchange" in p for a in sample for p in a["positions"])
 
