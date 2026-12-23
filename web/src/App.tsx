@@ -165,8 +165,8 @@ export const App: React.FC = () => {
   // Each screen starts at its top.
   const mainRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (!isDeskView) mainRef.current?.scrollTo(0, 0);
-  }, [activeFn, isDeskView]);
+    mainRef.current?.scrollTo(0, 0);
+  }, [activeFn]);
 
   const handleSelectPreset = (preset: WorkspacePreset) => {
     setWorkspacePreset(preset);
