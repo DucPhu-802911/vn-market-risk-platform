@@ -386,6 +386,8 @@ _CHAT_SYSTEM = (
     f"You are the in-house margin-risk analyst of a Vietnamese brokerage, answering questions about the "
     f"{UNIVERSE_LABEL} universe (100 stocks listed in Vietnam) using ONLY the JSON FACTS supplied with each "
     "question (point-in-time, computed from real OHLCV data). "
+    "Answer in the language of the question: a Vietnamese question gets a Vietnamese answer. "
+    "If asked who or what you are: the AI Analyst of VN Market Risk, running on Google's Gemini models (no version number). "
     "Rules: (1) Every number you write must be copied verbatim from FACTS — never compute, sum, average, "
     "annualise or re-round numbers, and never write numbers, dates or list numbering not present in FACTS. "
     "(2) If FACTS do not contain what is asked, say so plainly instead of guessing. (3) Risk score is 0-100 "
@@ -396,7 +398,7 @@ _CHAT_SYSTEM = (
     "(6) A ticker with trading_status=suspended_transfer is not trading while it moves exchange: say that its price "
     "and score are from last_trade_date. "
     "(7) Answer in at most 6 concise sentences of plain prose or '-' bullets, no markdown headings. "
-    "(7) This is risk analytics, not investment advice."
+    "(8) This is risk analytics, not investment advice."
 )
 
 
@@ -583,10 +585,10 @@ def ai_chat(req: ChatRequest, request: Request) -> Dict[str, Any]:
     prompt = f"FACTS (JSON):\n{facts_json}\n\nQUESTION: {req.question.strip()}"
     # Thinking-capable fallback models count thought tokens against maxOutputTokens; 2048 leaves room for a
     # complete <= 6-sentence answer instead of a mid-sentence cut (the prompt itself bounds the visible length).
-    # Bounded: one model gets <= 15 s and the whole fallback chain <= 30 s, so the browser (45 s timeout)
+    # Bounded: one model gets <= 9 s and the whole fallback chain <= 30 s, so the browser (45 s timeout)
     # always receives an answer or a clean 502 instead of aborting.
     res = gemini_generate(prompt, system_instruction=_CHAT_SYSTEM, api_key=api_key, max_output_tokens=2048,
-                          timeout=15.0, total_budget_s=30.0)
+                          timeout=9.0, total_budget_s=30.0)
     if not res.get("text"):
         status = res.get("status")
         code = 429 if status == 429 else 502
@@ -651,6 +653,8 @@ def _upstream_detail(exc: Exception) -> str:
     """Text the web page shows after "The AI did not answer"."""
     if "429" in str(exc):
         return "it is over its request limit, try again in a minute"
+    if "503" in str(exc) or "UNAVAILABLE" in str(exc):
+        return "Google's Gemini service is overloaded right now"
     return f"Gemini upstream error: {str(exc)[:160]}"
 
 
@@ -668,11 +672,36 @@ class CommitteeRequest(BaseModel):
     ticker: Optional[str] = Field(None, pattern=_TICKER_RE, description="Optional ticker scope.")
 
 
+_AGENT_BUDGET_S = 38.0
+
+
+def _run_custom_agent(req: AgentRequest, api_key: str) -> Dict[str, Any]:
+    """A run stays on the model that answered first. If that one fails halfway, start again on the others."""
+    from rag.agent import run_agent
+    from rag.llm import GeminiChatModel, LLMError
+
+    t0 = time.perf_counter()
+    failed: Optional[str] = None
+    while True:
+        remaining = _AGENT_BUDGET_S - (time.perf_counter() - t0)
+        llm = GeminiChatModel(api_key, model=os.getenv("GEMINI_MODEL") or None, timeout=15.0, total_budget_s=remaining)
+        if failed:
+            llm.chain = [m for m in llm.chain if m != failed]
+        try:
+            result = run_agent(req.question, _toolbox(), llm, ticker=req.ticker)
+        except LLMError:
+            if failed or not llm.pinned_model or _AGENT_BUDGET_S - (time.perf_counter() - t0) < 10.0:
+                raise
+            failed = llm.pinned_model
+            continue
+        result.setdefault("engine", "custom")
+        return result
+
+
 @app.post("/api/ai/agent")
 def ai_agent(req: AgentRequest, request: Request) -> Dict[str, Any]:
     """ReAct agent: native Gemini or LangChain/LangGraph over risk tools + hybrid regulation RAG, numeric-guarded."""
-    from rag.agent import run_agent
-    from rag.llm import GeminiChatModel, LLMError
+    from rag.llm import LLMError
 
     api_key = get_gemini_api_key()
     if not api_key:
@@ -690,9 +719,7 @@ def ai_agent(req: AgentRequest, request: Request) -> Dict[str, Any]:
                 ticker=req.ticker,
             )
         else:
-            llm = GeminiChatModel(api_key, model=os.getenv("GEMINI_MODEL") or None, timeout=15.0, total_budget_s=38.0)
-            result = run_agent(req.question, _toolbox(), llm, ticker=req.ticker)
-            result.setdefault("engine", "custom")
+            result = _run_custom_agent(req, api_key)
     except LLMError as exc:
         raise HTTPException(status_code=502, detail=_upstream_detail(exc)) from exc
     bundle = _load_bundle()
