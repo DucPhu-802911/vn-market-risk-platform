@@ -33,6 +33,8 @@ th[aria-sort] .th-sort { color: var(--ink); font-weight: 700; }
 
 @media (max-width: 1500px) {
   .scr-clip { max-width: 170px; }
+  .scr-score { min-width: 0; gap: 8px; }
+  .scr-score .bar { min-width: 44px; }
 }
 @media (max-width: 899px) {
   .scr .panel { border-top-width: 1px; }
