@@ -11,6 +11,13 @@ import './styles/screens/today.css';
 import './styles/screens/security.css';
 import './styles/screens/desk.css';
 import './styles/screens/stress.css';
+import './styles/screens/common.css';
+import './styles/screens/scorecard.css';
+import './styles/screens/alerts.css';
+import './styles/screens/brief.css';
+import './styles/screens/validation.css';
+import './styles/screens/pipeline.css';
+import './styles/screens/ai.css';
 import { App } from './App';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

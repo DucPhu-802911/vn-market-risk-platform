@@ -3,7 +3,8 @@ import { ArrowUpRight, ChevronRight, ClipboardList, RefreshCw } from 'lucide-rea
 import type { ProposalRow, ProposalStatus } from '../../types/desk';
 import { formatRatioPct, parseDecimalRatio } from '../../types/desk';
 import { Button, Notice, Panel, RatioChange, Skeleton, StateBlock, StatusLabel, Table, Term, Tone, rowAction } from '../../components/ui';
-import { fmtDate, fmtDay, plural, weekdaysBetween } from '../../utils/display';
+import { fmtDate, fmtDay, plural } from '../../utils/display';
+import { sessionsBetween } from '../../utils/freshness';
 import { DeskOverview, cutReason, isOpenProposal, loadDeskOverview } from '../../utils/deskOverview';
 
 const MAX_ROWS = 6;
@@ -21,6 +22,7 @@ const STATUS: Record<ProposalStatus, { tone: Tone; label: string }> = {
 interface CutsPanelProps {
   desk: DeskOverview;
   marketDate: string;
+  holidays?: string[];
   phone: boolean;
   maximized: boolean;
   onOpenDesk: (ticker?: string) => void;
@@ -37,7 +39,7 @@ const Change: React.FC<{ p: ProposalRow }> = ({ p }) => (
 
 const retry = () => void loadDeskOverview(true);
 
-export const CutsPanel: React.FC<CutsPanelProps> = ({ desk, marketDate, phone, maximized, onOpenDesk, frame }) => {
+export const CutsPanel: React.FC<CutsPanelProps> = ({ desk, marketDate, holidays, phone, maximized, onOpenDesk, frame }) => {
   const ready = desk.phase === 'ready';
   const open = desk.cuts.filter(isOpenProposal).length;
   const closed = desk.cuts.length - open;
@@ -51,7 +53,7 @@ export const CutsPanel: React.FC<CutsPanelProps> = ({ desk, marketDate, phone, m
   const rows = maximized ? desk.cuts : desk.cuts.slice(0, MAX_ROWS);
   const more = desk.cuts.length - rows.length;
   // One session behind is normal: the desk works on the previous close.
-  const behind = desk.asOf ? weekdaysBetween(desk.asOf, marketDate) : 0;
+  const behind = desk.asOf ? sessionsBetween(desk.asOf, marketDate, holidays) : 0;
 
   const date = desk.asOf && (
     <Term

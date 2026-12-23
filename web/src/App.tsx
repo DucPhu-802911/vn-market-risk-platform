@@ -1,20 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import {
-  DashboardBundle,
-  FunctionCode,
-  SecuritySubTab,
-  ThemeMode,
-  WorkspacePreset,
-} from './types/market';
+import type { DashboardBundle, FunctionCode, SecuritySubTab, ThemeMode, WorkspacePreset } from './types/market';
 import { TopBar } from './components/TopBar';
 import { Sidebar } from './components/Sidebar';
 import { BottomBar } from './components/BottomBar';
 import { ShellProvider } from './components/DataStatus';
 import { SCREEN_TITLES } from './components/nav';
-import { Button, PageHeader } from './components/ui';
+import { Button, PageHeader, StateBlock } from './components/ui';
 import { publishDeskSession, markDeskOverviewDirty, useDeskOverview } from './utils/deskOverview';
 import { PHONE, useMediaQuery } from './utils/useMediaQuery';
+import { navigate, parseRoute, replaceUrl, screenUrl, scrollPage, takeReturnScroll, tickerUrl, useUrl } from './utils/route';
 import { CommandPalette } from './components/CommandPalette';
 import { TodayRiskView } from './views/TodayRiskView';
 import { ScorecardView } from './views/ScorecardView';
@@ -35,11 +30,12 @@ export const App: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [activeFn, setActiveFn] = useState<FunctionCode>('RISK');
-  const [selectedTicker, setSelectedTicker] = useState<string>('SHS');
-  const [secSubTab, setSecSubTab] = useState<SecuritySubTab>('snapshot');
-  const [scorecardSectorFilter, setScorecardSectorFilter] = useState<string>('ALL');
-  const [stressPresetId, setStressPresetId] = useState<string | null>(null);
+  const url = useUrl();
+  const route = useMemo(() => parseRoute(url), [url]);
+  const activeFn = route.fn;
+  // The last ticker opened, for the menu and the palette's Security Analysis entry.
+  const [lastTicker, setLastTicker] = useState<string>('SHS');
+  const selectedTicker = route.ticker ?? lastTicker;
 
   // `null` follows the window width until the user chooses.
   const [collapseChoice, setCollapseChoice] = useState<boolean | null>(null);
@@ -47,7 +43,6 @@ export const App: React.FC = () => {
   const sidebarCollapsed = collapseChoice ?? narrow;
   const phone = useMediaQuery(PHONE);
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
-  const [deskTicker, setDeskTicker] = useState<string | null>(null);
   const deskRole = useDeskOverview().role;
   const [paletteOpen, setPaletteOpen] = useState<boolean>(false);
   const [gridLocked, setGridLocked] = useState<boolean>(true);
@@ -88,7 +83,7 @@ export const App: React.FC = () => {
       setBundle(data);
       if (data.scorecard?.length > 0) {
         const sorted = [...data.scorecard].sort((a, b) => b.risk_score - a.risk_score);
-        setSelectedTicker((prev) =>
+        setLastTicker((prev) =>
           data.scorecard.some((r) => r.ticker === prev) ? prev : sorted[0].ticker
         );
       }
@@ -128,29 +123,10 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const handleNavigateFn = (fn: FunctionCode) => {
-    if (fn === 'SCR') {
-      setScorecardSectorFilter('ALL');
-    }
-    setDeskTicker(null);
-    setActiveFn(fn);
-  };
-
-  const handleOpenDesk = (ticker?: string) => {
-    setDeskTicker(ticker ?? null);
-    setActiveFn('DESK');
-  };
-
-  const handleSelectTicker = (ticker: string, subTab: SecuritySubTab = 'snapshot') => {
-    setSelectedTicker(ticker);
-    setSecSubTab(subTab);
-    setActiveFn('SEC');
-  };
-
-  const handleFilterSectorInScorecard = (sector: string) => {
-    setScorecardSectorFilter(sector);
-    setActiveFn('SCR');
-  };
+  const handleSelectTicker = useCallback((ticker: string, subTab: SecuritySubTab = 'snapshot') => navigate(tickerUrl(ticker, subTab)), []);
+  const handleNavigateFn = (fn: FunctionCode) => navigate(fn === 'SEC' ? tickerUrl(selectedTicker) : screenUrl(fn));
+  const handleOpenDesk = (ticker?: string) => navigate(screenUrl('DESK', ticker ? { ticker } : {}));
+  const handleFilterSectorInScorecard = (sector: string) => navigate(screenUrl('SCR', { sector }));
 
   const secTickers = useMemo(() => new Set((bundle?.scorecard ?? []).map((r) => r.ticker)), [bundle]);
 
@@ -162,16 +138,28 @@ export const App: React.FC = () => {
     if (isDeskView) markDeskOverviewDirty();
   }, [isDeskView]);
 
-  // Each screen starts at its top.
-  const mainRef = useRef<HTMLElement | null>(null);
+  // Each screen starts at its top; Back returns to where the page was left.
+  const shownFn = useRef<FunctionCode | null>(null);
   useEffect(() => {
-    if (!isDeskView) mainRef.current?.scrollTo(0, 0);
-  }, [activeFn, isDeskView]);
+    if (!bundle) return;
+    const back = takeReturnScroll();
+    if (!isDeskView && (back !== null || shownFn.current !== activeFn)) scrollPage(back ?? 0);
+    shownFn.current = activeFn;
+  }, [url, activeFn, isDeskView, bundle]);
+
+  useEffect(() => {
+    if (route.ticker && secTickers.has(route.ticker)) setLastTicker(route.ticker);
+  }, [route.ticker, secTickers]);
+
+  useEffect(() => {
+    if (!route.known) replaceUrl(screenUrl('RISK'));
+    document.title = `${route.ticker ?? SCREEN_TITLES[activeFn]} | VN Market Risk`;
+  }, [route, activeFn]);
 
   const handleSelectPreset = (preset: WorkspacePreset) => {
     setWorkspacePreset(preset);
     setRiskResetSignal((n) => n + 1);
-    setActiveFn('RISK');
+    navigate(screenUrl('RISK'));
   };
 
   const handleResetGrid = () => {
@@ -189,8 +177,8 @@ export const App: React.FC = () => {
   };
 
   const handleRunQuickStress = () => {
-    setStressPresetId(bundle?.stress_test.scenarios[0]?.id ?? null);
-    setActiveFn('STRS');
+    const scenario = bundle?.stress_test.scenarios[0]?.id;
+    navigate(screenUrl('STRS', scenario ? { scenario } : {}));
   };
 
   if (loading) {
@@ -250,7 +238,7 @@ export const App: React.FC = () => {
           role={deskRole}
         />
 
-        <main className="workspace-main" id="content" tabIndex={-1} ref={mainRef}>
+        <main className="workspace-main" id="content" tabIndex={-1}>
           {/* For screens without their own PageHeader; shell.css hides it as soon as one renders. */}
           <div className="shell-header">
             <PageHeader className="is-shell" title={SCREEN_TITLES[activeFn]} />
@@ -273,11 +261,7 @@ export const App: React.FC = () => {
           )}
 
           {activeFn === 'SCR' && (
-            <ScorecardView
-              bundle={bundle}
-              initialSectorFilter={scorecardSectorFilter}
-              onSelectTicker={handleSelectTicker}
-            />
+            <ScorecardView bundle={bundle} onSelectTicker={handleSelectTicker} />
           )}
 
           {activeFn === 'ALRT' && (
@@ -287,7 +271,7 @@ export const App: React.FC = () => {
           {activeFn === 'STRS' && (
             <StressTestView
               bundle={bundle}
-              presetScenarioId={stressPresetId}
+              presetScenarioId={route.query.get('scenario')}
               onSelectTicker={handleSelectTicker}
             />
           )}
@@ -304,7 +288,7 @@ export const App: React.FC = () => {
               onSelectTicker={handleSelectTicker}
               marginability={bundle?.marginability ?? null}
               secTickers={secTickers}
-              focusTicker={deskTicker}
+              focusTicker={activeFn === 'DESK' ? route.query.get('ticker') : null}
               onSessionPublished={publishDeskSession}
             />
           )}
@@ -313,20 +297,35 @@ export const App: React.FC = () => {
             <BriefView bundle={bundle} onSelectTicker={handleSelectTicker} />
           )}
 
-          {activeFn === 'VAL' && <ValidationView bundle={bundle} theme={theme} />}
+          {activeFn === 'VAL' && <ValidationView bundle={bundle} theme={theme} onNavigateFn={handleNavigateFn} />}
 
           {activeFn === 'PIPE' && <PipelineView bundle={bundle} />}
 
           {activeFn === 'AI' && <AiAnalystView bundle={bundle} onSelectTicker={handleSelectTicker} />}
 
-          {activeFn === 'SEC' && (
+          {activeFn === 'SEC' && !secTickers.has(selectedTicker) && (
+            <div className="screen">
+              <PageHeader title={selectedTicker} crumbs={[{ label: 'Scorecard', onClick: () => handleNavigateFn('SCR') }, { label: selectedTicker }]} />
+              <section className="panel">
+                <StateBlock
+                  kind="empty"
+                  title={`${selectedTicker} is not in ${bundle.meta.universe_name}`}
+                  action={<Button size="s" onClick={() => handleNavigateFn('SCR')}>Open Scorecard</Button>}
+                >
+                  Scores and charts cover the {bundle.meta.total_tickers} stocks in the Scorecard.
+                </StateBlock>
+              </section>
+            </div>
+          )}
+
+          {activeFn === 'SEC' && secTickers.has(selectedTicker) && (
             <SecurityView
               bundle={bundle}
               ticker={selectedTicker}
-              subTab={secSubTab}
+              subTab={route.tab}
               theme={theme}
               onSelectTicker={handleSelectTicker}
-              onChangeSubTab={setSecSubTab}
+              onChangeSubTab={(tab) => handleSelectTicker(selectedTicker, tab)}
               onOpenScorecard={() => handleNavigateFn('SCR')}
             />
           )}

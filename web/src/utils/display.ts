@@ -18,19 +18,11 @@ export function minus(text: string): string {
   return text.replace(/-(?=\d)/g, '\u2212');
 }
 
-export function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+/** Generated text for reading: ISO dates in words, true minus signs. */
+export function readable(text: string): string {
+  return minus(text.replace(/\b\d{4}-\d{2}-\d{2}\b/g, (d) => fmtDate(d)));
 }
 
-/** Weekday sessions after `from` up to and including `to` (exchange holidays are not known here). */
-export function weekdaysBetween(from: string, to: string): number {
-  const d = new Date(`${from.slice(0, 10)}T00:00:00Z`);
-  const end = new Date(`${to.slice(0, 10)}T00:00:00Z`);
-  if (Number.isNaN(d.getTime()) || Number.isNaN(end.getTime())) return 0;
-  let n = 0;
-  while (d < end) {
-    d.setUTCDate(d.getUTCDate() + 1);
-    if (d.getUTCDay() % 6 !== 0) n += 1;
-  }
-  return n;
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 }

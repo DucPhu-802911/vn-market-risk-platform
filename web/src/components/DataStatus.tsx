@@ -42,8 +42,8 @@ export function useFreshness(meta: BundleMeta): { stale: boolean; expected: stri
     return () => window.clearInterval(id);
   }, []);
   return {
-    stale: isAsOfStale(meta.as_of_date, now, meta.market_close_cutoff, meta.market_timezone),
-    expected: lastCompletedSessionDate(now, meta.market_close_cutoff, meta.market_timezone),
+    stale: isAsOfStale(meta.as_of_date, now, meta.market_close_cutoff, meta.market_timezone, meta.exchange_holidays),
+    expected: lastCompletedSessionDate(now, meta.market_close_cutoff, meta.market_timezone, meta.exchange_holidays),
   };
 }
 

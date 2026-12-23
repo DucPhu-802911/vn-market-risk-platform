@@ -192,7 +192,7 @@ export const TodayRiskView: React.FC<TodayRiskViewProps> = ({
     );
     switch (id) {
       case 'cuts':
-        return <CutsPanel desk={desk} marketDate={bundle.meta.as_of_date} phone={phone} maximized={maximized} onOpenDesk={onOpenDesk} frame={frame} />;
+        return <CutsPanel desk={desk} marketDate={bundle.meta.as_of_date} holidays={bundle.meta.exchange_holidays} phone={phone} maximized={maximized} onOpenDesk={onOpenDesk} frame={frame} />;
       case 'market':
         return (
           <div className="market-slot">

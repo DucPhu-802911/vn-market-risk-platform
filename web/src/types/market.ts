@@ -47,6 +47,8 @@ export interface BundleMeta {
   last_completed_session?: string;
   market_timezone?: string;
   market_close_cutoff?: string;
+  /** Weekday closures (ISO dates) from config/trading_holidays.yml. Absent in older bundles. */
+  exchange_holidays?: string[];
   generated_at: string;
   build_run_id?: string;
   universe_name: string;
@@ -166,6 +168,8 @@ export interface ScorecardRow {
   suggested_margin_ratio: number;
   /** On an exchange's official non-marginable list: the ratio is 0% whatever the score. Absent in older bundles. */
   regulatory_ineligible?: boolean;
+  /** The list entry behind `regulatory_ineligible`. */
+  regulatory?: { exchange: string; announce_date: string; reason_text?: string; source_url?: string } | null;
   reasons: string[];
   pct_ranks: PctRanks;
 }
@@ -417,6 +421,8 @@ export interface QuarantineRecord {
   check_name: string;
   observed_value: string;
   run_date: string;
+  /** Replaced with the second source's figures. */
+  repaired_from_fallback?: boolean;
 }
 
 export interface BandAnomalies {
@@ -719,6 +725,8 @@ export interface DashboardBundle {
   factor_heatmap: FactorHeatmap;
   scorecard: ScorecardRow[];
   alerts: RiskAlert[];
+  /** Alerts found before `max_alerts` cut the list. Absent in older bundles. */
+  alerts_total?: number;
   /** ohlcv_live: index series only (tickers are lazy, see meta.ticker_data). Legacy: every series inline. */
   price_series: Record<string, PricePoint[]>;
   /** Legacy close-only bundles only; ohlcv_live bundles serve this per ticker. */

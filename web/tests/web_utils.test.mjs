@@ -10,6 +10,7 @@ import {
   verifyNumericGrounding,
 } from '../src/utils/numericGuard.ts';
 import { filterSeriesByTimeframe, normalizeSeriesToPct } from '../src/utils/format.ts';
+import { isAsOfStale, lastCompletedSessionDate, sessionsBetween } from '../src/utils/freshness.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -125,4 +126,17 @@ test('YTD starts from the last close of the prior year', () => {
     const chart = normalizeSeriesToPct(filterSeriesByTimeframe(series, 'YTD')).at(-1).value;
     assert.ok(Math.abs(chart - idx.change_ytd_pct) < 0.02, `${idx.code}: chart ${chart}, table ${idx.change_ytd_pct}`);
   }
+});
+
+test('Exchange holidays are not sessions', () => {
+  const holidays = ['2026-09-01', '2026-09-02'];
+  // Wednesday 2 Sep 2026, 17:00 ICT. The last session is Monday 31 Aug.
+  const now = new Date('2026-09-02T10:00:00Z');
+  assert.equal(lastCompletedSessionDate(now, '15:30', undefined, holidays), '2026-08-31');
+  assert.equal(isAsOfStale('2026-08-31', now, '15:30', undefined, holidays), false);
+  assert.equal(isAsOfStale('2026-08-28', now, '15:30', undefined, holidays), true);
+  // An older bundle without the list still skips weekends.
+  assert.equal(isAsOfStale('2026-08-31', now), true);
+  assert.equal(sessionsBetween('2026-08-28', '2026-09-04', holidays), 3);
+  assert.equal(sessionsBetween('2026-08-28', '2026-09-04'), 5);
 });
