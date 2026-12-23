@@ -107,8 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     if model_note:
         notes.append(model_note + " Withheld sessions build proposals without model scores, never with a model "
                      "that saw later labels.")
-    notes.append("The synthetic book is stressed: most accounts are in warning on every evaluated day, so the call "
-                 "figures test grounding, not realism.")
+    notes.append("The loan book is synthetic: the call figures test grounding, not a real broker's exposure.")
     report["note"] = " ".join(notes)
     summary = {k: v for k, v in report.items() if k != "per_day"}
     print(json.dumps(summary, ensure_ascii=False, indent=2))
