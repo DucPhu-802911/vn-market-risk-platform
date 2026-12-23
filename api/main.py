@@ -24,11 +24,12 @@ import threading
 import time
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import MutableHeaders
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -82,6 +83,24 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+class NoSniffMiddleware:
+    """`X-Content-Type-Options: nosniff` on every response (the static site gets it from render.yaml)."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        async def send_with_header(message: Any) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["X-Content-Type-Options"] = "nosniff"
+            await send(message)
+
+        await self.app(scope, receive, send_with_header if scope["type"] == "http" else send)
+
+
+app.add_middleware(NoSniffMiddleware)
 
 
 @app.exception_handler(RequestValidationError)
@@ -154,6 +173,7 @@ def _evaluate_freshness(as_of_date: Optional[str]) -> tuple[bool, str]:
     return stale, expected.isoformat()
 
 
+@app.head("/api/health", include_in_schema=False)
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
     """Service liveness and data freshness probe (always HTTP 200 so Render keeps the instance up)."""
@@ -670,7 +690,7 @@ async def ai_committee(req: CommitteeRequest) -> Dict[str, Any]:
 
 
 @app.get("/api/rag/search")
-def rag_search(q: str, k: int = 5, mode: str = "hybrid") -> Dict[str, Any]:
+def rag_search(q: str, k: int = Query(5, ge=1, le=10), mode: str = "hybrid") -> Dict[str, Any]:
     """Inspect retrieval directly (BM25, vector or hybrid) with citations; used by evaluation and the UI."""
     from rag.retriever import MODES
 
@@ -681,7 +701,7 @@ def rag_search(q: str, k: int = 5, mode: str = "hybrid") -> Dict[str, Any]:
     if not _chat_limiter.allow():
         raise HTTPException(status_code=429, detail="AI rate limit reached; retry in a minute.")
     t0 = time.perf_counter()
-    res = _rag_retriever().search(q, k=max(1, min(k, 10)), mode=mode)
+    res = _rag_retriever().search(q, k=k, mode=mode)
     return {"query": q, "mode": mode, "mode_used": res["mode_used"],
             "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
             "hits": [{**h.to_citation(), "text": h.chunk["text"]} for h in res["hits"]]}
@@ -703,9 +723,21 @@ def api_runtime_manifest() -> JSONResponse:
 app.include_router(desk_router)
 
 
+@lru_cache(maxsize=1)
+def _api_methods() -> List[tuple]:
+    """(method, path pattern) of every documented API route."""
+    return [(method.upper(), re.compile(re.sub(r"\{[^/}]+\}", "[^/]+", path)))
+            for path, ops in app.openapi()["paths"].items() for method in ops]
+
+
 @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
 def api_not_found(rest: str) -> JSONResponse:
-    """Unknown API paths return JSON 404 instead of falling through to the SPA's index.html."""
+    """Unknown API paths return JSON 404 instead of the SPA's index.html; a known path with the wrong method, 405."""
+    path = f"/api/{rest}"
+    allowed = sorted(m for m, ops in _api_methods() if ops.fullmatch(path))
+    if allowed:
+        return JSONResponse(status_code=405, content={"detail": "Method Not Allowed"},
+                            headers={"Allow": ", ".join(dict.fromkeys(allowed))})
     return JSONResponse(status_code=404, content={"detail": f"Unknown API route: /api/{rest}"})
 
 

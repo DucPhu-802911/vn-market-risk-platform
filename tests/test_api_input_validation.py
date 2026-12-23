@@ -53,3 +53,26 @@ def test_agent_stress_tool_names_the_valid_sectors() -> None:
     assert "unknown sector" in out["error"] and "Financials" in out["valid_sectors"]
 
 
+# ------------------------------------------------------------------------------------------ L3, L5, L7
+@pytest.mark.parametrize(("method", "path", "allow"), [
+    ("GET", "/api/stress-test", "POST"), ("GET", "/api/ai/committee", "POST"), ("POST", "/api/bundle", "GET"),
+    ("DELETE", "/api/desk/workspaces/8a4fd2c6-0000-4000-8000-000000000000/calls", "GET"),
+])
+def test_wrong_method_is_405_with_allow(method: str, path: str, allow: str) -> None:
+    r = client.request(method, path)
+    assert r.status_code == 405 and r.headers["allow"] == allow
+
+
+def test_unknown_api_path_is_still_404_and_health_answers_head() -> None:
+    assert client.get("/api/nope").status_code == 404
+    assert client.head("/api/health").status_code == 200
+
+
+@pytest.mark.parametrize("k", [0, -5, 11, 99999])
+def test_rag_search_rejects_k_out_of_range(k: int) -> None:
+    assert client.get("/api/rag/search", params={"q": "ký quỹ", "k": k}).status_code == 422
+
+
+@pytest.mark.parametrize("path", ["/api/health", "/api/nope", "/api-runtime.json", "/api/desk/workspaces/x/calls"])
+def test_responses_are_nosniff(path: str) -> None:
+    assert client.get(path).headers["x-content-type-options"] == "nosniff"
