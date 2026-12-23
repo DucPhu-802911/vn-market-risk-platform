@@ -25,10 +25,11 @@ import time
 from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:  # `uvicorn api.main:app` from any CWD
@@ -83,7 +84,17 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(RequestValidationError)
+async def _validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """422 without echoing the input: a NaN or Infinity in the body cannot be written back as JSON."""
+    return JSONResponse(status_code=422, content={"detail": [
+        {"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in exc.errors()
+    ]})
+
+
 class StressTestRequest(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
     shock_pct: float = Field(-15.0, ge=-80.0, le=0.0, description="Equity collateral shock in percent (negative).")
     floor_lock_days: int = Field(0, ge=0, le=10, description="Consecutive floor-lock sessions.")
     target_sector: str = Field("ALL", description="'ALL' or comma-separated ICB sectors.")
