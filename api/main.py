@@ -15,6 +15,7 @@ from email.parser import BytesParser
 from email.policy import default as email_default_policy
 from functools import lru_cache
 import importlib.util
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -397,24 +398,56 @@ class ChatRequest(BaseModel):
 
 
 class _RateLimiter:
-    """Tiny in-process sliding-window limiter so a public deploy can't drain the Gemini quota."""
+    """In-process sliding window: a ceiling for everyone (Gemini quota) and a smaller limit per client, so one
+    visitor cannot use up the ceiling. Refused calls cost nothing, so memory stays bounded by `max_calls`."""
 
-    def __init__(self, max_calls: int, window_s: float = 60.0) -> None:
-        self.max_calls, self.window_s = max_calls, window_s
-        self._calls: List[float] = []
+    def __init__(self, max_calls: int, window_s: float = 60.0, per_client: Optional[int] = None) -> None:
+        self.max_calls, self.window_s, self.per_client = max_calls, window_s, per_client
+        self._calls: List[tuple] = []  # (time, client)
         self._lock = threading.Lock()
 
-    def allow(self) -> bool:
+    def allow(self, client: str = "") -> bool:
         now = time.monotonic()
         with self._lock:
-            self._calls = [t for t in self._calls if now - t < self.window_s]
+            self._calls = [c for c in self._calls if now - c[0] < self.window_s]
             if len(self._calls) >= self.max_calls:
                 return False
-            self._calls.append(now)
+            if self.per_client is not None and sum(c[1] == client for c in self._calls) >= self.per_client:
+                return False
+            self._calls.append((now, client))
             return True
 
 
-_chat_limiter = _RateLimiter(max(1, int(os.getenv("AI_CHAT_MAX_PER_MIN", "20") or 20)))
+_chat_limiter = _RateLimiter(
+    max(1, int(os.getenv("AI_CHAT_MAX_PER_MIN", "20") or 20)),
+    per_client=max(1, int(os.getenv("AI_CLIENT_MAX_PER_MIN", "6") or 6)),
+)
+
+
+def _client_key(request: Request) -> str:
+    """Rate-limit bucket of the caller.
+
+    On Render every public request passes Cloudflare, which sets `CF-Connecting-IP` itself and refuses requests
+    that bring their own; `X-Forwarded-For` starts with whatever the caller sent. Elsewhere nothing vouches for
+    either header, so only the socket peer counts. Without a usable address all such callers share one bucket.
+    """
+    if os.getenv("RENDER"):
+        values = request.headers.getlist("cf-connecting-ip")
+        raw = values[0] if len(values) == 1 else ""
+    else:
+        raw = request.client.host if request.client else ""
+    try:
+        ip = ipaddress.ip_address(raw.strip())
+    except ValueError:
+        return "unknown"
+    if ip.version == 6:  # one subscriber usually holds a whole /64
+        return str(ip.ipv4_mapped or ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
+
+
+def _enforce_ai_limit(request: Request) -> None:
+    if not _chat_limiter.allow(_client_key(request)):
+        raise HTTPException(status_code=429, detail="AI rate limit reached; retry in a minute.", headers={"Retry-After": "60"})
 
 
 def _pick(row: Dict[str, Any], fields: tuple) -> Dict[str, Any]:
@@ -515,7 +548,7 @@ def _grounded_fallback_answer(ctx: Dict[str, Any]) -> str:
 
 
 @app.post("/api/ai/chat")
-def ai_chat(req: ChatRequest) -> Dict[str, Any]:
+def ai_chat(req: ChatRequest, request: Request) -> Dict[str, Any]:
     """Data-grounded Gemini Q&A. The key stays server-side; every number in the answer is guard-checked."""
     api_key = get_gemini_api_key()
     if not api_key:
@@ -527,8 +560,7 @@ def ai_chat(req: ChatRequest) -> Dict[str, Any]:
 
     scorecard_by_ticker = {str(r.get("ticker", "")).upper(): r for r in bundle.get("scorecard", [])}
     ticker = _resolve_ticker(req, scorecard_by_ticker)
-    if not _chat_limiter.allow():
-        raise HTTPException(status_code=429, detail="AI chat rate limit reached; retry in a minute.")
+    _enforce_ai_limit(request)
 
     ctx = build_chat_context(bundle, ticker)
     facts_json = json.dumps(ctx, ensure_ascii=False, separators=(",", ":"), default=str)
@@ -620,7 +652,7 @@ class CommitteeRequest(BaseModel):
 
 
 @app.post("/api/ai/agent")
-def ai_agent(req: AgentRequest) -> Dict[str, Any]:
+def ai_agent(req: AgentRequest, request: Request) -> Dict[str, Any]:
     """ReAct agent: native Gemini or LangChain/LangGraph over risk tools + hybrid regulation RAG, numeric-guarded."""
     from rag.agent import run_agent
     from rag.llm import GeminiChatModel, LLMError
@@ -628,8 +660,7 @@ def ai_agent(req: AgentRequest) -> Dict[str, Any]:
     api_key = get_gemini_api_key()
     if not api_key:
         raise HTTPException(status_code=503, detail="AI agent unavailable: GEMINI_API_KEY is not configured on the server.")
-    if not _chat_limiter.allow():
-        raise HTTPException(status_code=429, detail="AI rate limit reached; retry in a minute.")
+    _enforce_ai_limit(request)
     try:
         if req.engine == "langchain":
             from rag.langchain_agent import run_langchain_agent
@@ -654,7 +685,7 @@ def ai_agent(req: AgentRequest) -> Dict[str, Any]:
 
 
 @app.post("/api/ai/committee")
-async def ai_committee(req: CommitteeRequest) -> Dict[str, Any]:
+async def ai_committee(req: CommitteeRequest, request: Request) -> Dict[str, Any]:
     """AutoGen 3-agent Margin Risk Committee (Quant -> Compliance -> Chair), numeric-guarded."""
     from rag.autogen_committee import TOTAL_BUDGET_S, bounded, run_autogen_committee
     from rag.llm import LLMError
@@ -665,8 +696,7 @@ async def ai_committee(req: CommitteeRequest) -> Dict[str, Any]:
             status_code=503,
             detail="AI committee unavailable: GEMINI_API_KEY is not configured on the server.",
         )
-    if not _chat_limiter.allow():
-        raise HTTPException(status_code=429, detail="AI rate limit reached; retry in a minute.")
+    _enforce_ai_limit(request)
     try:
         t0 = time.perf_counter()
         # The first call loads the regulation index: off the event loop, and inside the same time budget.
@@ -690,7 +720,7 @@ async def ai_committee(req: CommitteeRequest) -> Dict[str, Any]:
 
 
 @app.get("/api/rag/search")
-def rag_search(q: str, k: int = Query(5, ge=1, le=10), mode: str = "hybrid") -> Dict[str, Any]:
+def rag_search(request: Request, q: str, k: int = Query(5, ge=1, le=10), mode: str = "hybrid") -> Dict[str, Any]:
     """Inspect retrieval directly (BM25, vector or hybrid) with citations; used by evaluation and the UI."""
     from rag.retriever import MODES
 
@@ -698,8 +728,7 @@ def rag_search(q: str, k: int = Query(5, ge=1, le=10), mode: str = "hybrid") -> 
         raise HTTPException(status_code=422, detail="q must be 2-300 characters")
     if mode not in MODES:
         raise HTTPException(status_code=422, detail=f"mode must be one of {MODES}")
-    if not _chat_limiter.allow():
-        raise HTTPException(status_code=429, detail="AI rate limit reached; retry in a minute.")
+    _enforce_ai_limit(request)
     t0 = time.perf_counter()
     res = _rag_retriever().search(q, k=k, mode=mode)
     return {"query": q, "mode": mode, "mode_used": res["mode_used"],
