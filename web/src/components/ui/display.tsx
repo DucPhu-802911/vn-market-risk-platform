@@ -65,7 +65,7 @@ export const Bar: React.FC<{
   text?: string;
 }> = ({ value, max, label, tier, tone, text }) => {
   const pct = max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0;
-  const inside = pct >= 12;
+  const inside = pct >= 18; // narrower fills cannot hold the text on a phone
   return (
     <span className="bar" role="img" aria-label={label} data-tier={tier} data-tone={tone} data-labelled={text ? true : undefined}>
       <span style={{ width: `${pct}%` }}>{text && inside && <span className="bar-label">{text}</span>}</span>
