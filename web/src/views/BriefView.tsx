@@ -1,25 +1,55 @@
-import React, { useState } from 'react';
-import { CheckCircle2, Download, FileCode, FileText, ShieldAlert } from 'lucide-react';
-import { DashboardBundle } from '../types/market';
-import { SignedPct } from '../components/TickerBadges';
+import React from 'react';
+import { CircleCheck, Download, ShieldAlert } from 'lucide-react';
+import type { DashboardBundle, MorningBrief } from '../types/market';
+import { StaleNotice } from '../components/StaleNotice';
+import { Button, PageHeader, Panel, Segmented, Select, SplitBar, StatStrip, StateBlock, StatusLabel, Table, Term, rowAction } from '../components/ui';
+import { describeAlert } from '../utils/alertText';
+import { fmtDate, fmtDay, minus, plural, readable } from '../utils/display';
 import { fmtNum } from '../utils/format';
+import { useQueryParam } from '../utils/route';
+import { PHONE, useMediaQuery } from '../utils/useMediaQuery';
+import { Signed } from './security/Signed';
 
-interface BriefViewProps {
-  bundle: DashboardBundle;
-  onSelectTicker: (ticker: string) => void;
-}
+const SIGNALS: Record<string, string> = {
+  CEILING_LIMIT_HIT: 'Ceiling price',
+  FLOOR_LIMIT_HIT: 'Floor price',
+  VOLUME_SPIKE: 'Volume spike',
+  '52W_LOW': '52-week low',
+  '52W_HIGH': '52-week high',
+};
+const words = (code: string) => {
+  const s = code.replace(/_/g, ' ').toLowerCase();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
 
-export const BriefView: React.FC<BriefViewProps> = ({ bundle, onSelectTicker }) => {
-  const [selectedDate, setSelectedDate] = useState<string>(bundle.briefs[0]?.date || '');
-  const [tab, setTab] = useState<'structured' | 'email'>('structured');
+/**
+ * `VN-Index +0.06% | Breadth 44/38 | 5 Risk Alerts` -> `VN-Index +0.06%, breadth 44/38`. The alert count is left out
+ * because the brief counts only the alerts it lists; the panel says how many there were.
+ */
+const headline = (b: MorningBrief) =>
+  minus(b.headline.split('|').map((s) => s.trim()).filter((s) => !/risk alert/i.test(s)).join(', ').replace(', Breadth', ', breadth'));
 
-  const brief =
-    bundle.briefs.find((b) => b.date === selectedDate) || bundle.briefs[0] || null;
+const Status: React.FC<{ status: string }> = ({ status }) =>
+  status === 'FRESH' ? <StatusLabel tone="ok">Fresh</StatusLabel> : <StatusLabel tone="warn">{words(status)}</StatusLabel>;
 
-  const handleDownloadHtml = () => {
-    if (!brief) return;
-    const blob = new Blob([brief.html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
+export const BriefView: React.FC<{ bundle: DashboardBundle; onSelectTicker: (ticker: string) => void }> = ({ bundle, onSelectTicker }) => {
+  const phone = useMediaQuery(PHONE);
+  const { briefs } = bundle;
+  const [date, setDate] = useQueryParam<string>('date', briefs[0]?.date ?? '');
+  const [view, setView] = useQueryParam<'read' | 'email'>('view', 'read', ['read', 'email']);
+  const brief = briefs.find((b) => b.date === date) ?? briefs[0];
+
+  if (!brief) {
+    return (
+      <div className="screen">
+        <PageHeader title="Morning Brief" />
+        <section className="panel"><StateBlock kind="empty" title="No morning brief yet">The first one appears after the next 07:30 run.</StateBlock></section>
+      </div>
+    );
+  }
+
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([brief.html], { type: 'text/html;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
     a.download = `vn_morning_brief_${brief.date}.html`;
@@ -27,405 +57,176 @@ export const BriefView: React.FC<BriefViewProps> = ({ bundle, onSelectTicker }) 
     URL.revokeObjectURL(url);
   };
 
-  if (!brief) {
-    return (
-      <div className="view-container">
-        <div className="panel">
-          <div className="panel-body panel-body-pad">No Morning Market Briefs available.</div>
-        </div>
-      </div>
-    );
-  }
+  const { guarded_summary: summary, breadth } = brief;
+  const { guard_passed: ok, checked_numbers: checked, rejected_numbers: rejected } = summary;
+  const names = new Map(bundle.market_overview.indices.map((i) => [i.code, i.name]));
+  // The brief keeps a short list. The feed knows the full count, except for its oldest session, which may be cut.
+  const oldest = bundle.alerts.reduce((min, a) => (a.date < min ? a.date : min), brief.date);
+  const inFeed = brief.date > oldest ? bundle.alerts.filter((a) => a.date === brief.date).length : 0;
+  const listed = brief.risk_alerts.length;
+  const alertMeta = inFeed > listed ? `${listed} of ${inFeed} that day` : plural(listed, 'alert');
+
+  const box = (id: string, title: string, children: React.ReactNode, meta?: React.ReactNode) => (
+    <div data-panel-id={id}><Panel id={id} title={title} level="supporting" autoHeight={phone} maximizable={!phone} meta={meta}>{children}</Panel></div>
+  );
 
   return (
-    <div className="view-container" style={{ height: '100%' }}>
-      <div className="view-header-bar">
-        <div className="view-title-group">
-          <span className="view-title">Morning Market Brief Archive (07:30 ICT)</span>
-          <span className="view-code-badge">BRF</span>
-          <span className="view-subtitle">
-            Deterministic Gold-layer dispatch with numeric anti-hallucination guard
-          </span>
-        </div>
-        <div className="view-header-actions">
-          <div className="segmented">
-            <button
-              type="button"
-              className={tab === 'structured' ? 'active' : ''}
-              onClick={() => setTab('structured')}
-            >
-              <FileText size={11} style={{ marginRight: 4, verticalAlign: -1 }} />
-              Structured Brief
-            </button>
-            <button
-              type="button"
-              className={tab === 'email' ? 'active' : ''}
-              onClick={() => setTab('email')}
-            >
-              <FileCode size={11} style={{ marginRight: 4, verticalAlign: -1 }} />
-              HTML Email Preview
-            </button>
-          </div>
-          <button type="button" className="btn" onClick={handleDownloadHtml}>
-            <Download size={12} /> Download HTML
-          </button>
-        </div>
-      </div>
-
-      <div className="grid-sidebar-split">
-        {/* Left Date Archive List */}
-        <div className="panel">
-          <div className="panel-header">
-            <span className="panel-title">Dispatch Archive</span>
-            <span className="panel-meta">{bundle.briefs.length} issues</span>
-          </div>
-          <div className="panel-body">
-            {bundle.briefs.map((item) => {
-              const active = item.date === brief.date;
-              return (
-                <div
-                  key={item.date}
-                  onClick={() => setSelectedDate(item.date)}
-                  style={{
-                    padding: '8px 10px',
-                    borderBottom: '1px solid var(--panel-border-subtle)',
-                    cursor: 'pointer',
-                    background: active ? 'var(--row-selected)' : 'transparent',
-                    borderLeft: active ? '3px solid var(--info)' : '3px solid transparent',
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      marginBottom: 3,
-                    }}
-                  >
-                    <span className="mono" style={{ fontWeight: 700, fontSize: 12 }}>
-                      {item.date}
-                    </span>
-                    <span className={`tag-pill ${item.status === 'FRESH' ? 'pass' : 'fail'}`}>
-                      {item.status}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.35 }}>
-                    {item.headline}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Right Detail Reader */}
-        <div className="panel">
-          <div className="panel-header">
-            <div className="panel-header-left">
-              <span className="panel-title">{brief.date} · {brief.headline}</span>
-            </div>
-            <span
-              className={`tag-pill ${brief.guarded_summary.guard_passed ? 'pass' : 'fail'}`}
-            >
-              {brief.guarded_summary.guard_passed ? (
-                <CheckCircle2 size={10} />
-              ) : (
-                <ShieldAlert size={10} />
-              )}
-              Numeric Guard: {brief.guarded_summary.guard_passed ? 'PASS' : 'FAILED'}
-            </span>
-          </div>
-
-          {tab === 'email' ? (
-            <div className="panel-body" style={{ background: '#ffffff' }}>
-              <iframe
-                title={`Morning Brief Email ${brief.date}`}
-                srcDoc={brief.html}
-                sandbox="allow-same-origin"
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  minHeight: 560,
-                  border: 'none',
-                  display: 'block',
-                }}
-              />
-            </div>
+    <div className="screen brf">
+      <PageHeader
+        title="Morning Brief"
+        actions={
+          <>
+            <Segmented label="Show as" value={view} onChange={setView} options={[{ value: 'read', label: 'Brief' }, { value: 'email', label: 'E-mail' }]} />
+            <Button icon={<Download size={18} strokeWidth={1.8} />} onClick={download} aria-label="Download HTML">{phone ? 'HTML' : 'Download HTML'}</Button>
+          </>
+        }
+      />
+      <div className="screen-stack">
+        <StaleNotice meta={bundle.meta} what="The newest brief uses prices" />
+        <div className="brf-layout">
+          {phone ? (
+            <Select aria-label="Session" value={brief.date} onChange={(e) => setDate(e.target.value)}>
+              {briefs.map((b) => <option key={b.date} value={b.date}>Session of {fmtDate(b.date)}</option>)}
+            </Select>
           ) : (
-            <div
-              className="panel-body panel-body-pad"
-              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-            >
-              {/* Section 1: Guarded Executive Narrative */}
-              <div
-                style={{
-                  padding: '10px 12px',
-                  background: 'var(--panel-header-bg)',
-                  border: '1px solid var(--panel-border)',
-                  borderRadius: 3,
-                }}
-              >
-                <div
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 700,
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.05em',
-                    color: 'var(--text-muted)',
-                    marginBottom: 5,
-                  }}
-                >
-                  Executive Market Summary (Guard-Verified)
-                </div>
-                <p style={{ fontSize: 12, lineHeight: 1.55, color: 'var(--text-primary)' }}>
-                  {brief.guarded_summary.text}
-                </p>
+            <nav className="panel brf-archive" aria-label="Earlier briefs">
+              <h2>Sessions</h2>
+              <ul className="list">
+                {briefs.map((b) => (
+                  <li key={b.date}>
+                    <button type="button" aria-current={b.date === brief.date || undefined} onClick={() => setDate(b.date)}>
+                      <b>{fmtDate(b.date)}</b>
+                      {b.status !== 'FRESH' && <Status status={b.status} />}
+                      <span>{headline(b)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          )}
 
-                <div
-                  style={{
-                    marginTop: 8,
-                    paddingTop: 7,
-                    borderTop: '1px solid var(--panel-border-subtle)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                    gap: 6,
-                    fontSize: 12,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                    <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>
-                      Verified Numeric Tokens ({brief.guarded_summary.checked_numbers.length}):
-                    </span>
-                    {brief.guarded_summary.checked_numbers.slice(0, 12).map((n, i) => (
-                      <span key={`${n}-${i}`} className="tag-pill mono">
-                        {n}
-                      </span>
-                    ))}
-                  </div>
-                  <span className="mono" style={{ color: 'var(--text-muted)' }}>
-                    Rejected: {brief.guarded_summary.rejected_numbers.length}
-                  </span>
-                </div>
-              </div>
-
-              {/* Section 2 & 3: Indices & Breadth */}
-              <div className="grid-2">
-                <div className="panel">
-                  <div className="panel-header">
-                    <span className="panel-title">1. Market Indices Summary</span>
-                  </div>
-                  <table className="k-table">
-                    <thead>
-                      <tr>
-                        <th>Index</th>
-                        <th className="right">Close</th>
-                        <th className="right">1D %</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {brief.indices_summary.map((ix) => (
-                        <tr key={ix.code}>
-                          <td className="mono" style={{ fontWeight: 600 }}>{ix.code}</td>
-                          <td className="right mono">{fmtNum(ix.close, 2)}</td>
-                          <td className="right">
-                            <SignedPct value={ix.change_pct} />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                <div className="panel">
-                  <div className="panel-header">
-                    <span className="panel-title">2. Market Breadth &amp; Limit Hits</span>
-                  </div>
-                  <div
-                    className="panel-body-pad mono"
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(5, 1fr)',
-                      gap: 6,
-                      textAlign: 'center',
-                    }}
+          {view === 'email' ? (
+            <section className="panel brf-mail">
+              <iframe title={`Morning brief e-mail, session of ${brief.date}`} srcDoc={brief.html} sandbox="allow-same-origin" />
+            </section>
+          ) : (
+            <div className="screen-stack">
+              <section className="panel brf-lead" data-level="primary" aria-labelledby="brf-title">
+                <h2 id="brf-title">{headline(brief)}</h2>
+                <p>{readable(summary.text)}</p>
+                <div className="brf-guard">
+                  <span className="muted">Session of {fmtDate(brief.date)}</span>
+                  <Status status={brief.status} />
+                  <Term
+                    plain
+                    tip={
+                      <>
+                        <p>{ok ? 'Every figure in this text was found in the source data.' : 'Some figures in this text were not found in the source data.'}</p>
+                        <p>Checked: {minus(checked.join(', ')) || 'none'}.</p>
+                        {rejected.length > 0 && <p>Not found: {minus(rejected.join(', '))}.</p>}
+                      </>
+                    }
                   >
-                    <div>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>ADV</div>
-                      <div className="num-pos" style={{ fontSize: 16, fontWeight: 700 }}>
-                        {brief.breadth.advances}
-                      </div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>DEC</div>
-                      <div className="num-neg" style={{ fontSize: 16, fontWeight: 700 }}>
-                        {brief.breadth.declines}
-                      </div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>FLAT</div>
-                      <div style={{ fontSize: 16, fontWeight: 700 }}>
-                        {brief.breadth.unchanged}
-                      </div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>CEIL</div>
-                      <div className="num-pos" style={{ fontSize: 16, fontWeight: 700 }}>
-                        {brief.breadth.ceiling}
-                      </div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>FLOOR</div>
-                      <div className="num-neg" style={{ fontSize: 16, fontWeight: 700 }}>
-                        {brief.breadth.floor}
-                      </div>
-                    </div>
-                  </div>
+                    <StatusLabel tone={ok ? 'ok' : 'danger'} icon={ok ? <CircleCheck size={16} /> : <ShieldAlert size={16} />}>
+                      {ok ? `${plural(checked.length, 'figure')} checked` : `${rejected.length} of ${plural(checked.length, 'figure')} not verified`}
+                    </StatusLabel>
+                  </Term>
                 </div>
-              </div>
+              </section>
 
-              {/* Section 4 & 5: Top/Bottom Sectors & Top Turnover */}
-              <div className="grid-2">
-                <div className="panel">
-                  <div className="panel-header">
-                    <span className="panel-title">3. Leading &amp; Lagging ICB Sectors</span>
-                  </div>
-                  <table className="k-table">
-                    <thead>
-                      <tr>
-                        <th>Bucket</th>
-                        <th>Sector</th>
-                        <th className="right">1D %</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {brief.top_sectors.map((s) => (
-                        <tr key={`top-${s.sector}`}>
-                          <td className="mono num-pos" style={{ fontSize: 12 }}>TOP</td>
-                          <td style={{ fontWeight: 600 }}>{s.sector}</td>
-                          <td className="right">
-                            <SignedPct value={s.change_pct} />
-                          </td>
-                        </tr>
+              <StatStrip label="Market breadth">
+                <span className="brf-breadth">
+                  Breadth
+                  <SplitBar
+                    parts={[
+                      { value: breadth.advances, text: `${breadth.advances} up`, fill: 'up' },
+                      { value: breadth.unchanged, text: `${breadth.unchanged} flat`, fill: 'flat' },
+                      { value: breadth.declines, text: `${breadth.declines} down`, fill: 'down' },
+                    ]}
+                  />
+                </span>
+                <span>At ceiling <b>{breadth.ceiling}</b></span>
+                <span>At floor <b>{breadth.floor}</b></span>
+              </StatStrip>
+
+              <div className="screen-pair">
+                {box(
+                  'brief_alerts',
+                  'Risk alerts',
+                  listed === 0 ? <StateBlock kind="empty" title="No risk alerts that day" /> : (
+                    <ul className="list brf-list">
+                      {brief.risk_alerts.map((r, i) => {
+                        const v = describeAlert({ ticker: r.ticker, alert_type: r.alert_type, title: r.detail, severity: 'HIGH' });
+                        return (
+                          <li key={`${r.ticker}-${i}`}>
+                            <button type="button" onClick={() => onSelectTicker(r.ticker)}>
+                              <span className="ticker">{r.ticker}</span>
+                              <span>{v.text}</span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ),
+                  alertMeta
+                )}
+                {box(
+                  'brief_signals',
+                  'Unusual moves',
+                  brief.unusual_signals.length === 0 ? <StateBlock kind="empty" title="Nothing unusual that day" /> : (
+                    <ul className="list brf-list">
+                      {brief.unusual_signals.map((s, i) => (
+                        <li key={`${s.ticker}-${i}`}>
+                          <button type="button" onClick={() => onSelectTicker(s.ticker)}>
+                            <span className="ticker">{s.ticker}</span>
+                            <span>{SIGNALS[s.signal] ?? words(s.signal)}<small>{minus(s.detail)}</small></span>
+                          </button>
+                        </li>
                       ))}
-                      {brief.bottom_sectors.map((s) => (
-                        <tr key={`bot-${s.sector}`}>
-                          <td className="mono num-neg" style={{ fontSize: 12 }}>LAG</td>
-                          <td style={{ fontWeight: 600 }}>{s.sector}</td>
-                          <td className="right">
-                            <SignedPct value={s.change_pct} />
-                          </td>
-                        </tr>
+                    </ul>
+                  )
+                )}
+                {box(
+                  'brief_indices',
+                  'Indices',
+                  <Table>
+                    <thead><tr><th>Index</th><th className="num">Close</th><th className="num">1 day</th></tr></thead>
+                    <tbody>
+                      {brief.indices_summary.map((x) => (
+                        <tr key={x.code}><td title={x.code}>{names.get(x.code) ?? x.code}</td><td className="num">{fmtNum(x.close, 2)}</td><td className="num"><Signed value={x.change_pct} /></td></tr>
                       ))}
                     </tbody>
-                  </table>
-                </div>
-
-                <div className="panel">
-                  <div className="panel-header">
-                    <span className="panel-title">4. Top Liquidity / Turnover</span>
-                  </div>
-                  <table className="k-table">
+                  </Table>,
+                  fmtDay(brief.date)
+                )}
+                {box(
+                  'brief_sectors',
+                  'Best and weakest sectors',
+                  <Table>
+                    <thead><tr><th>Sector</th><th>Place</th><th className="num">1 day</th></tr></thead>
+                    <tbody>
+                      {[...brief.top_sectors.map((s) => ({ ...s, place: 'Best' })), ...brief.bottom_sectors.map((s) => ({ ...s, place: 'Weakest' }))].map((s) => (
+                        <tr key={`${s.place}-${s.sector}`}><td>{s.sector}</td><td>{s.place}</td><td className="num"><Signed value={s.change_pct} /></td></tr>
+                      ))}
+                    </tbody>
+                  </Table>
+                )}
+                {box(
+                  'brief_turnover',
+                  'Most traded',
+                  <Table>
                     <thead>
-                      <tr>
-                        <th>Ticker</th>
-                        <th className="right">{bundle.meta.data_mode === 'ohlcv_live' ? 'Traded Value (Bn)' : 'Est. Value (Bn)'}</th>
-                        <th className="right">1D %</th>
-                      </tr>
+                      <tr><th>Ticker</th><th className="num">{bundle.meta.data_mode === 'ohlcv_live' ? 'Value (bn VND)' : 'Estimated value (bn VND)'}</th><th className="num">1 day</th></tr>
                     </thead>
                     <tbody>
                       {brief.top_turnover.map((t) => (
-                        <tr
-                          key={t.ticker}
-                          className="clickable"
-                          onClick={() => onSelectTicker(t.ticker)}
-                        >
-                          <td className="ticker-sym">{t.ticker}</td>
-                          <td className="right mono">{fmtNum(t.value_bn_vnd, 1)}</td>
-                          <td className="right">
-                            <SignedPct value={t.change_pct} />
-                          </td>
+                        <tr key={t.ticker} {...rowAction(() => onSelectTicker(t.ticker), `Open ${t.ticker}`)}>
+                          <td className="ticker">{t.ticker}</td><td className="num">{fmtNum(t.value_bn_vnd, 1)}</td><td className="num"><Signed value={t.change_pct} /></td>
                         </tr>
                       ))}
                     </tbody>
-                  </table>
-                </div>
-              </div>
-
-              {/* Section 6 & 7: Unusual Signals & Risk Alerts */}
-              <div className="grid-2">
-                <div className="panel">
-                  <div className="panel-header">
-                    <span className="panel-title">5. Unusual Price &amp; Volatility Signals</span>
-                  </div>
-                  <table className="k-table">
-                    <thead>
-                      <tr>
-                        <th>Ticker</th>
-                        <th>Signal</th>
-                        <th>Detail</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {brief.unusual_signals.length === 0 ? (
-                        <tr>
-                          <td colSpan={3} style={{ color: 'var(--text-muted)' }}>
-                            No unusual signals triggered.
-                          </td>
-                        </tr>
-                      ) : (
-                        brief.unusual_signals.map((u, idx) => (
-                          <tr
-                            key={`${u.ticker}-${idx}`}
-                            className="clickable"
-                            onClick={() => onSelectTicker(u.ticker)}
-                          >
-                            <td className="ticker-sym">{u.ticker}</td>
-                            <td className="mono" style={{ fontSize: 12 }}>{u.signal}</td>
-                            <td style={{ whiteSpace: 'normal', fontSize: 12 }}>{u.detail}</td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-
-                <div className="panel">
-                  <div className="panel-header">
-                    <span className="panel-title">6. Margin Risk Alerts Triggered</span>
-                  </div>
-                  <table className="k-table">
-                    <thead>
-                      <tr>
-                        <th>Ticker</th>
-                        <th>Alert Type</th>
-                        <th>Detail</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {brief.risk_alerts.length === 0 ? (
-                        <tr>
-                          <td colSpan={3} style={{ color: 'var(--text-muted)' }}>
-                            No risk alerts in this issue.
-                          </td>
-                        </tr>
-                      ) : (
-                        brief.risk_alerts.map((r, idx) => (
-                          <tr
-                            key={`${r.ticker}-${idx}`}
-                            className="clickable"
-                            onClick={() => onSelectTicker(r.ticker)}
-                          >
-                            <td className="ticker-sym">{r.ticker}</td>
-                            <td className="mono" style={{ fontSize: 12 }}>{r.alert_type}</td>
-                            <td style={{ whiteSpace: 'normal', fontSize: 12 }}>{r.detail}</td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                  </Table>
+                )}
               </div>
             </div>
           )}
