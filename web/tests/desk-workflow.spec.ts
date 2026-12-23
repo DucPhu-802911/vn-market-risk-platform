@@ -2552,6 +2552,48 @@ test('memo_save_in_flight_at_sign_out_never_reaches_the_next_person', async ({ p
   await expect(memoPanel.getByTestId('memo-orphan-draft')).toHaveCount(0);
 });
 
+test('calls_on_market_ltv_show_the_approved_limit_as_its_own_figure', async ({ page }) => {
+  const state = createInitialState();
+  await installDeskMocks(page, state);
+  state.memos = [seedMemo(WS_GEN2_ID, 'dddddddd-dddd-4ddd-8ddd-0000000000c1', { as_of: '2026-12-11' })];
+  const row = {
+    market_ltv_now: null, market_ltv_stress: null, status_now: 'OK', status_stress: 'OK', shortfall_vnd: 0,
+    newly_crossing: false, zero_capacity: false, data_quality: 'OK', missing_tickers: [],
+    market_collateral_now_vnd: 1_000_000_000, approved_collateral_now_vnd: 400_000_000, approved_collateral_stress_vnd: 372_000_000,
+  };
+  await page.route(/\/api\/desk\/workspaces\/[^/]+\/calls(\?|$)/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        workspace_id: WS_GEN2_ID, status: 'ready', as_of: '2026-12-12', policy_id: 'p1', policy_version: 1, policy_source_kind: 'bootstrap',
+        snapshot_id: 's1', book_id: 'b1', run_id: 'r1', data_mode: 'full_market_live', ltv_basis: 'market_collateral', synthetic: true,
+        items: [
+          { ...row, account_id: 'ACC-OVER', loan_vnd: 650_000_000, ltv_now: 0.65, ltv_stress: 0.6989 },
+          { ...row, account_id: 'ACC-AT', loan_vnd: 400_000_000, ltv_now: 0.4, ltv_stress: 0.43 },
+        ],
+        next_cursor: null, limit: 100, total_rows: 2, job_id: null, job_status: null,
+      }),
+    }),
+  );
+  await page.setViewportSize({ width: 1586, height: 992 });
+  await page.goto('/');
+  await page.locator('.sidebar button[title="Call List [CALL]"]').click();
+  const calls = page.locator('[data-panel-id="calls"]');
+  await expect(calls).toContainText('loan ÷ market value');
+  await expect(calls.getByTestId('calls-over-limit')).toContainText('1 of 2 accounts');
+  // Over the limit is not a call: the status still comes from the server, and a loan equal to the limit is within it.
+  const over = calls.locator('tr', { hasText: 'ACC-OVER' });
+  await expect(over).toContainText('250,000,000');
+  await expect(over).toContainText('OK');
+  await expect(over).not.toContainText('Margin call');
+  await expect(calls.locator('tr', { hasText: 'ACC-AT' })).toContainText('Within limit');
+
+  // The memo is one day older than the call list and says so.
+  await page.locator('.sidebar button[title="Risk Memo [MEMO]"]').click();
+  await expect(page.locator('[data-panel-id="memo"]')).toContainText('The newest memo is for 11 Dec 2026, the call list is for 12 Dec 2026.');
+});
+
 test('mlst_keeps_valid_scores_when_only_the_evaluation_is_withheld', async ({ page }) => {
   const state = createInitialState();
   await installDeskMocks(page, state);

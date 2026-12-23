@@ -202,11 +202,13 @@ export const DeskWorkspaceView: React.FC<DeskWorkspaceViewProps> = ({
     policyId: string | null;
     policyVersion: number | null;
     status: 'ready' | 'recomputing';
+    asOf: string | null;
   }>({
     snapshotId: null,
     policyId: null,
     policyVersion: null,
     status: 'ready',
+    asOf: null,
   });
 
   useEffect(() => {
@@ -248,6 +250,7 @@ export const DeskWorkspaceView: React.FC<DeskWorkspaceViewProps> = ({
           policyId: next.currentPolicyId,
           policyVersion: null,
           status: 'ready',
+          asOf: null,
         });
         setRotationNotice(
           `The demo workspace rotated to generation ${next.generation ?? '?'}. Unsaved drafts and selections were cleared.`
@@ -277,6 +280,7 @@ export const DeskWorkspaceView: React.FC<DeskWorkspaceViewProps> = ({
         policyId: info.policyId ?? prev.policyId,
         policyVersion: info.policyVersion ?? prev.policyVersion,
         status: 'recomputing',
+        asOf: prev.asOf,
       }));
       // Immediately cancel any in-flight pre-approval /calls read before proposals reload completes.
       setCallRefreshToken((n) => n + 1);
@@ -320,6 +324,7 @@ export const DeskWorkspaceView: React.FC<DeskWorkspaceViewProps> = ({
           policyId: nextSession.currentPolicyId,
           policyVersion: null,
           status: 'ready',
+          asOf: null,
         });
         setRotationNotice(
           `The demo workspace rotated to generation ${nextSession.generation ?? '?'}. Unsaved drafts and selections were cleared.`
@@ -410,6 +415,7 @@ export const DeskWorkspaceView: React.FC<DeskWorkspaceViewProps> = ({
           session={session}
           refreshToken={refreshToken}
           proposalsAsOf={proposalsAsOf}
+          callsAsOf={callMeta.asOf}
           onDataChanged={handleDataChanged}
           onWorkspaceRetired={(activeId) => void handleWorkspaceRetired(activeId)}
         />

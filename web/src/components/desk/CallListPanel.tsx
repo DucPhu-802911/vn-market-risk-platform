@@ -29,6 +29,7 @@ export interface CallListPanelProps {
     policyId: string | null;
     policyVersion: number | null;
     status: 'ready' | 'recomputing';
+    asOf: string | null;
   }) => void;
   onExportRegistered?: (receipt: ExportReceipt) => void;
   onWorkspaceRetired?: (activeWorkspaceId: string | null) => void;
@@ -57,6 +58,10 @@ const BASIS: Record<string, { label: string; tip: string }> = {
 };
 
 const vnd = (n: number): string => Math.round(n).toLocaleString('en-US');
+
+/** Loan above the approved lending value. Separate from the call status, which follows the LTV. */
+const overLimit = (row: CallRow): number => Math.max(0, row.loan_vnd - row.approved_collateral_now_vnd);
+const OVER_TIP = 'Loan minus approved lending value (market value times the approved margin ratio of each holding, plus cash). It does not trigger a call by itself.';
 
 const Ltv: React.FC<{ value: number | null }> = ({ value }) => (
   <span title={value === null ? undefined : `Exact ratio ${formatLtvExact(value)}`}>
@@ -155,6 +160,7 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
           policyId: data.policy_id,
           policyVersion: data.policy_version,
           status: data.status,
+          asOf: data.as_of,
         });
       } catch (err) {
         if (
@@ -290,6 +296,8 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
   const isRecomputing = callPage?.status === 'recomputing';
   const basis = callPage?.ltv_basis ? BASIS[callPage.ltv_basis] ?? { label: words(callPage.ltv_basis).toLowerCase(), tip: 'As reported by the desk service.' } : null;
   const onMarket = callPage?.ltv_basis === 'market_collateral';
+  const overCount = pricedRows.filter((r) => overLimit(r) > 0).length;
+  const allLoaded = !callPage?.next_cursor;
   const loadMore = () => {
     if (shown + MORE_ROWS > pricedRows.length && callPage?.next_cursor) void loadCalls({ append: true, cursor: callPage.next_cursor });
     setShown((n) => n + MORE_ROWS);
@@ -303,6 +311,11 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
           <span data-testid="call-policy-version">{callPage?.policy_version ? `Policy v${callPage.policy_version}` : 'Approved policy'}</span>
           {callPage?.as_of && <span>Prices {fmtDate(callPage.as_of)}</span>}
           {basis && <span>LTV is <Term tip={basis.tip}>{basis.label}</Term></span>}
+          {!isRecomputing && pricedRows.length > 0 && (
+            <span data-testid="calls-over-limit">
+              <Term tip={OVER_TIP}>Over approved limit</Term>: <b>{overCount.toLocaleString('en-US')}</b> of {allLoaded ? '' : 'the first '}{plural(pricedRows.length, 'account')}
+            </span>
+          )}
           {callPage?.data_mode && <span className="muted">Data mode {callPage.data_mode}</span>}
         </div>
         <div className="desk-buttons">
@@ -373,6 +386,7 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
                   {!onMarket && <th className="mid-w">Market LTV</th>}
                   <th>Status now → stress</th>
                   <th className="num">Shortfall (VND)</th>
+                  {onMarket && <th className="num mid-w"><Term tip={OVER_TIP}>Over approved limit (VND)</Term></th>}
                 </tr>
               </thead>
               <tbody>
@@ -397,6 +411,7 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
                       <StatusLabel tone={CALL_STATUS[row.status_stress]?.tone ?? 'neutral'}>{CALL_STATUS[row.status_stress]?.label ?? row.status_stress}</StatusLabel>
                     </td>
                     <td className="num"><b>{vnd(row.shortfall_vnd)}</b></td>
+                    {onMarket && <td className="num mid-w">{overLimit(row) > 0 ? vnd(overLimit(row)) : <span className="muted">Within limit</span>}</td>}
                   </tr>
                 ))}
               </tbody>

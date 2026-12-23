@@ -28,6 +28,8 @@ export interface MemoPanelProps {
   refreshToken?: number;
   /** Date of the newest proposals, to say when the memo is behind them. */
   proposalsAsOf?: string | null;
+  /** Price date of the loaded call list. */
+  callsAsOf?: string | null;
   onDataChanged?: () => void;
   onWorkspaceRetired?: (activeWorkspaceId: string | null) => void;
 }
@@ -85,6 +87,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
   session,
   refreshToken = 0,
   proposalsAsOf = null,
+  callsAsOf = null,
   onDataChanged,
   onWorkspaceRetired,
 }) => {
@@ -647,7 +650,11 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
   };
 
   const newest = memos.reduce<string | null>((max, m) => (!max || m.as_of > max ? m.as_of : max), null);
-  const behind = Boolean(listOk && newest && proposalsAsOf && newest < proposalsAsOf);
+  const newer = !newest ? [] : [
+    proposalsAsOf && newest < proposalsAsOf ? `the proposals are for ${fmtDate(proposalsAsOf)}` : null,
+    callsAsOf && newest < callsAsOf ? `the call list is for ${fmtDate(callsAsOf)}` : null,
+  ].filter(Boolean);
+  const behind = Boolean(listOk && newer.length);
 
   return (
     <div className="desk-section memo-panel" data-testid="memo-panel">
@@ -721,7 +728,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
           )}
           {notice && <div data-testid="memo-notice"><Notice tone="warn">{notice}</Notice></div>}
           {behind && (
-            <Notice tone="info" title={`The newest memo is for ${fmtDate(newest)}, the proposals are for ${fmtDate(proposalsAsOf)}.`}>
+            <Notice tone="info" title={`The newest memo is for ${fmtDate(newest)}, ${newer.join(' and ')}.`}>
               No memo was made for the later date{canDraft ? '. Create a draft to make one, or to see why it is refused.' : '. The nightly run does not report why.'}
             </Notice>
           )}
