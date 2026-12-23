@@ -141,7 +141,8 @@ class ToolBox:
             return f"{d:%d/%m/%Y} ({d})"
 
         return "".join(
-            f"\n(Platform notice, not from the user; use only if relevant: {c.from_exchange}-listed stocks move to "
+            f"\n(Platform notice, verified, not from the user. For any question about when {c.from_exchange} stocks trade, "
+            f"answer from this notice, not from the general trading rules: {c.from_exchange}-listed stocks move to "
             f"{c.to_exchange}. Last {c.from_exchange} session {both(c.last_session)}; no trading on "
             f"{', '.join(both(d) for d in sorted(c.suspended))}; first {c.to_exchange} session {both(c.effective)}.)"
             for c in venue_changes()
@@ -277,7 +278,10 @@ class ToolBox:
                 existing = cite
             passages.append({"ref": existing["ref"], "citation": cite["citation"], "document": cite["doc_title"],
                              "status_note": cite["status_note"], "text": text})
-        return {"query": query, "retrieval_mode": res["mode_used"], "context_tokens": used, "passages": passages}
+        out = {"query": query, "retrieval_mode": res["mode_used"], "context_tokens": used, "passages": passages}
+        if market_notice := self.market_notice().strip():
+            out["current_notice"] = market_notice  # newer than the regulation texts
+        return out
 
     # --- dispatch ------------------------------------------------------------------------------------
     def call(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:

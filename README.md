@@ -43,7 +43,7 @@ This platform answers all three every trading day, at **$0/month** infrastructur
 - **Daily market data pipeline:** GitHub Actions incremental OHLCV refresh (CafeF primary, VNDirect cross-check and gap fill, overlap-verified splicing, corporate-action rescaling) feeding a Databricks Unity Catalog Bronze/Silver/Gold Medallion job with DQ quarantine and exchange price-band auditing, plus daily upsert to Supabase Postgres.
 - **Quantitative margin risk & stress engine:** 6-factor point-in-time risk scorecard (`A–E` tiers, 0–50% suggested margin ratios), real ADTV/Amihud liquidity metrics, exchange-aware floor-limit detection (`HOSE ±7%`, `HNX ±10%`), a 5,000-account synthetic loan-book stress test (including a 2022–2023 crash replay), and zero-look-ahead monthly walk-forward validation.
 - **Analytics workspace & reporting:** React/TypeScript workspace (margin cuts first, an explanation for every risk level, OHLC candles, movable panels, `/` command bar, dark theme, phone layout), a 7-section morning broker brief with GitHub Pages archive, and a Power BI kit (M queries + DAX).
-- **Regulation RAG & multi-framework AI agents:** Qdrant vector search over 597 chunks (574 from 10 regulation documents, 23 from internal methodology docs) of Vietnamese securities regulations (`gemini-embedding-001`, BM25 fallback), three agent runtimes sharing the same 5 tools (custom ReAct, LangChain/LangGraph ReAct, and an AutoGen 3-agent Margin Risk Committee), a value-level numeric anti-hallucination guard, and an MCP server (`mcp_server.py`).
+- **Regulation RAG & multi-framework AI agents:** Qdrant vector search over 622 chunks (574 from 10 regulation documents, 48 from internal methodology docs) of Vietnamese securities regulations (`gemini-embedding-001`, BM25 fallback), three agent runtimes sharing the same 5 tools (custom ReAct, LangChain/LangGraph ReAct, and an AutoGen 3-agent Margin Risk Committee), a value-level numeric anti-hallucination guard, and an MCP server (`mcp_server.py`).
 
 ---
 
@@ -145,7 +145,7 @@ Details: [`docs/architecture.md`](docs/architecture.md) · [`docs/data_contract.
 | **Medallion pipeline** | `databricks/`, `.github/workflows/` | `bronze.raw_ohlcv` → `silver.fact_ohlcv_daily` + `silver.dq_quarantine` (OHLC envelope, non-positive prices, band breaches flagged and kept) → `gold.margin_risk_daily`. The pandas core in `databricks/ohlcv_medallion.py` is shared by Spark, local runs and the tests, so Gold matches the web bundle exactly. |
 | **Risk workspace** | `web/` (React + Vite + TypeScript) | `react-grid-layout`, a `cmdk` `/` palette, `lightweight-charts` candlesticks and volume, and a `@tanstack/react-table` scorecard. Per-ticker history loads lazily from `data/tickers/{TICKER}.json`. The `AI` tab supports four modes: **ReAct**, **LangChain**, **AutoGen · Committee** (3-agent deliberation transcript), and **Q&A**, displaying tool traces, citations and the Guard Ledger. |
 | **Serving & deployment** | `scripts/build_dashboard_data.py`, `api/main.py`, `render.yaml` | Static `dashboard_bundle.json` (0.65 MiB, 0.09 MiB gzip, 2026-12-22 build) and 100 per-ticker files, served from a Render static site. FastAPI exposes `/api/bundle`, `/api/stress-test`, `/api/health`, `/api/ai/chat`, `/api/ai/agent` (`engine=custom\|langchain`), `/api/ai/committee` and `/api/rag/search`. A `Dockerfile` and `docker-compose.yml` (API + Qdrant) run the same service locally. |
-| **Regulation RAG + AI agents** | `rag/`, `scripts/build_rag_*.py`, `scripts/eval_*.py`, `mcp_server.py` | Legal-structure chunking (597 chunks), `gemini-embedding-001` vectors in Qdrant, BM25 fallback, token budgeting, three agent runtimes over 5 shared tools (`rag/agent.py` custom ReAct, `rag/langchain_agent.py` LangChain/LangGraph ReAct, `rag/autogen_committee.py` AutoGen 3-agent committee), numeric grounding guard, offline retrieval evaluation in CI and an MCP server. |
+| **Regulation RAG + AI agents** | `rag/`, `scripts/build_rag_*.py`, `scripts/eval_*.py`, `mcp_server.py` | Legal-structure chunking (622 chunks), `gemini-embedding-001` vectors in Qdrant, BM25 fallback, token budgeting, three agent runtimes over 5 shared tools (`rag/agent.py` custom ReAct, `rag/langchain_agent.py` LangChain/LangGraph ReAct, `rag/autogen_committee.py` AutoGen 3-agent committee), numeric grounding guard, offline retrieval evaluation in CI and an MCP server. |
 | **Supabase + Power BI kit** | `supabase/schema.sql`, `databricks/sync_to_supabase.py`, `powerbi/` | The last Databricks task upserts the daily Gold scorecard and alerts into Supabase Postgres. Row Level Security keeps the public key out, and the secret key is stored in a Databricks secret scope. Power BI M queries and point-in-time DAX measures read those tables. |
 
 ---
@@ -197,7 +197,7 @@ The marginability model forecasts `newly_added_next` — which currently-margina
 ### 4. Phase 4 — Grounded Daily Risk Memo & `MEMO` / `MLST` Panels (`risk/desk/memo.py`, `docs/rag_eval_report.md`, `web/src/components/desk/`)
 
 - **5-section Vietnamese memo:** covers `market_overview`, `proposals_and_decisions`, `early_warning_calls`, `disclosures_and_watch`, and `regulatory_basis` from causal session state (`<= as_of`). Early-warning inputs are strictly aggregated (account IDs are stripped and blocked from prompts and prose).
-- **Deterministic template by default & grounding guard:** `memo.llm_enabled: false` in `config/desk_workflow.yml`, so the desk runs deterministically with no `GEMINI_API_KEY` (BM25 retrieval fallback). Every figure passes `verify_numeric_grounding` (including directional sign), and regulatory statements must carry valid `[n]` citations to the regulation RAG corpus (expanded in Phase 4 to **597** chunks and **35** eval questions with `1205/QĐ-UBCK`, `96/2020/TT-BTC`, and `68/2024/TT-BTC`; `docs/rag_eval_report.md`).
+- **Deterministic template by default & grounding guard:** `memo.llm_enabled: false` in `config/desk_workflow.yml`, so the desk runs deterministically with no `GEMINI_API_KEY` (BM25 retrieval fallback). Every figure passes `verify_numeric_grounding` (including directional sign), and regulatory statements must carry valid `[n]` citations to the regulation RAG corpus (expanded in Phase 4 to **622** chunks and **35** eval questions with `1205/QĐ-UBCK`, `96/2020/TT-BTC`, and `68/2024/TT-BTC`; `docs/rag_eval_report.md`).
 - **Memo API (`api/desk_routes.py`):** `GET /api/desk/workspaces/{workspace_id}/memos` (cursor-paged list) and `GET .../memos/{memo_id}` (memo + revisions) for every role; `POST .../memos/draft` (maker or checker), `POST .../memos/{memo_id}/edit` and `.../submit` (maker), `POST .../memos/{memo_id}/review` (a checker who is not the memo's maker, its human revision-1 publisher or an editing maker). Every mutation needs a UUID `Idempotency-Key`; edit, submit and review also carry the expected revision.
 - **Maker edits & checker approval:** maker edits (`POST /api/desk/workspaces/{workspace_id}/memos/{memo_id}/edit`) are limited to verbatim generated items from revision 1 (which may be removed or reordered, never rewritten, split, or nested) plus top-level figure-free commentary notes (`Ghi chú: ...`) placed after generated items, re-validated for grounding, citations, and account-ID redaction. Revisions are stored in immutable `memo_revisions` + `audit_log` and approved or rejected by a different checker.
 - **New workspace panels (`web/src/components/CommandPalette.tsx`):** adds `DESK`, `CALL`, `AUDIT`, `MEMO`, and `MLST` (plus `BOOK`) to the `/` command bar alongside `RISK`, `SCR`, `ALRT`, `STRS`, `BRF`, `VAL`, `PIPE`, `SEC`, and `AI`. `MEMO` displays the 5-section Vietnamese draft, clickable `[n]` citation details, revision history, and maker/checker controls; `MLST` surfaces Phase 2 validation metrics vs baselines, HOSE/HNX breakdown, secondary `removed_next` results, and the top-50 watchlist.
@@ -242,13 +242,13 @@ flowchart TD
     ORCH --> T2["run_stress_test<br/>(5,000 accounts)"]
     ORCH --> T3["get_alerts"]
     ORCH --> T4["search_regulations"]
-    T4 --> R["Qdrant vectors (768d) + BM25<br/>597 chunks with Điều/khoản citations"]
+    T4 --> R["Qdrant vectors (768d) + BM25<br/>622 chunks with Điều/khoản citations"]
     T1 & T2 & T3 & R --> G{"Numeric guard<br/>numbers grounded in tool outputs"}
     G -->|pass| OUT["Answer + [n] citations + trace / turns"]
     G -->|fail| FIX["1 repair turn → deterministic summary"]
 ```
 
-**Corpus.** The search covers 10 regulation documents (574 chunks) plus snapshots of 4 internal methodology documents (23 chunks). Source URLs, access dates and status notes are in `data/rag/sources.json`, and the extracted text is in `data/rag/text/`. The regulations are:
+**Corpus.** The search covers 10 regulation documents (574 chunks) plus snapshots of 4 internal methodology documents (48 chunks). Source URLs, access dates and status notes are in `data/rag/sources.json`, and the extracted text is in `data/rag/text/`. The regulations are:
 - Luật Chứng khoán 54/2019/QH14
 - Thông tư 120/2020/TT-BTC and 121/2020/TT-BTC
 - Quy chế giao dịch ký quỹ 87/QĐ-UBCK and its amendment 1205/QĐ-UBCK
@@ -270,9 +270,9 @@ The texts are the original promulgated versions, not consolidated with later ame
 
 | Retriever | Hit@1 | Hit@3 | Hit@5 | MRR@10 |
 |---|---:|---:|---:|---:|
-| BM25 | 62.9% | 71.4% | 74.3% | 0.681 |
+| BM25 | 62.9% | 71.4% | 74.3% | 0.679 |
 | **Dense vector (Qdrant)** | **88.6%** | **100%** | **100%** | **0.938** |
-| Hybrid (equal-weight RRF) | 68.6% | 80.0% | 88.6% | 0.767 |
+| Hybrid (equal-weight RRF) | 68.6% | 80.0% | 91.4% | 0.771 |
 
 > **Honest finding.** On paraphrased and English questions, lexical matching misses ("tăng giảm tối đa" vs "biên độ", "short selling" vs "bán khống"). Equal-weight RRF lets that weak ranker pull the fused ranking down. The agent therefore uses dense retrieval, with BM25 as an automatic fallback when no embedding is available (no key, quota, network). The fusion weights were deliberately **not** tuned on this 35-question set, because that would overfit the evaluation.
 

@@ -669,6 +669,7 @@ def test_agent_knows_the_exchange_move_while_it_matters(retriever: HybridRetriev
 
     box = ToolBox(lambda: {"meta": {"as_of_date": as_of}, "scorecard": []}, lambda: [], {}, retriever)
     assert bool(box.market_notice()) is shown
+    assert ("current_notice" in box.search_regulations("giao dịch lại")) is shown
     if shown:
         for text in ("Cổ phiếu HNX giao dịch trên HOSE từ 28/12/2026.", "HNX stocks open on HOSE on 2026-12-28."):
             out = run_agent("Khi nào cổ phiếu HNX giao dịch lại?", box, ScriptedLLM([[{"text": text}]]))

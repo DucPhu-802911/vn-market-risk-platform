@@ -1,13 +1,13 @@
 # RAG Retrieval Evaluation
 
 Labelled set: **35** Vietnamese/English questions about margin trading, price bands, trading rules, the Securities Law and the platform's own methodology (`data/rag/eval/questions.jsonl`). Relevance is labelled at article/section level.
-Index: **597** chunks, `gemini-embedding-001` (768d), corpus hash `713ec1169a0f0165`.
+Index: **622** chunks, `gemini-embedding-001` (768d), corpus hash `cf58dc808c2e9edd`.
 
 | Retriever | Hit@1 | Hit@3 | Hit@5 | MRR@10 | p50 latency (ms) |
 |---|---:|---:|---:|---:|---:|
-| BM25 (syllable uni+bigrams, diacritic folding) | 62.9% | 71.4% | 74.3% | 0.681 | 2.2 |
-| Dense vector (Qdrant, cosine) | 88.6% | 100.0% | 100.0% | 0.938 | 6.1 |
-| Hybrid (Reciprocal Rank Fusion) | 68.6% | 80.0% | 88.6% | 0.767 | 6.3 |
+| BM25 (syllable uni+bigrams, diacritic folding) | 62.9% | 71.4% | 74.3% | 0.679 | 2.1 |
+| Dense vector (Qdrant, cosine) | 88.6% | 100.0% | 100.0% | 0.938 | 7.2 |
+| Hybrid (Reciprocal Rank Fusion) | 68.6% | 80.0% | 91.4% | 0.771 | 5.8 |
 
 Latency excludes the query-embedding API call (cached vectors); it measures local ranking only.
 
@@ -28,7 +28,7 @@ Latency excludes the query-embedding API call (cached vectors); it measures loca
 | q11 | margin | Ai lựa chọn và công bố danh sách cổ phiếu được phép giao dịch ký quỹ? | 1 | 1 | 1 |
 | q12 | margin | Công ty chứng khoán có nghĩa vụ báo cáo gì về hoạt động cho vay ký quỹ? | 1 | 1 | 1 |
 | q13 | price_band | Biên độ dao động giá cổ phiếu trong ngày trên sàn HOSE là bao nhiêu? | 1 | 2 | 2 |
-| q14 | price_band | Cổ phiếu niêm yết trên Sở giao dịch Hà Nội được phép tăng giảm tối đa bao nhiêu phần trăm mỗi phiên? | — | 1 | 8 |
+| q14 | price_band | Cổ phiếu niêm yết trên Sở giao dịch Hà Nội được phép tăng giảm tối đa bao nhiêu phần trăm mỗi phiên? | — | 1 | 9 |
 | q15 | price_band | bien do gia ngay giao dich dau tien cua co phieu moi niem yet tren HOSE | 1 | 1 | 1 |
 | q16 | price_band | Giá trần và giá sàn của một mã cổ phiếu được tính như thế nào? | 1 | 1 | 1 |
 | q17 | trading | Giá tham chiếu của cổ phiếu được xác định ra sao? | 1 | 1 | 1 |
@@ -36,16 +36,16 @@ Latency excludes the query-embedding API call (cached vectors); it measures loca
 | q19 | trading | Một lô chẵn cổ phiếu trên HOSE gồm bao nhiêu cổ phiếu và bước giá là bao nhiêu? | 2 | 1 | 1 |
 | q20 | trading | Trên HOSE có những loại lệnh nào như ATO, ATC, LO, MP? | 1 | 1 | 1 |
 | q21 | trading | Lệnh MTL, MOK, MAK được dùng trong phiên nào trên sàn HNX? | 1 | 1 | 1 |
-| q22 | trading | Chu kỳ thanh toán giao dịch chứng khoán trên HNX là bao lâu? | — | 1 | 4 |
+| q22 | trading | Chu kỳ thanh toán giao dịch chứng khoán trên HNX là bao lâu? | — | 1 | 5 |
 | q23 | trading | Giao dịch cổ phiếu lô lẻ tại HNX được quy định như thế nào? | 1 | 1 | 1 |
 | q24 | trading | Cơ chế ngắt mạch thị trường chứng khoán là gì? | 1 | 1 | 1 |
 | q25 | trading | Nhà đầu tư được mua và bán cùng một mã trong ngày (T+0) khi nào? | 5 | 2 | 4 |
 | q26 | trading | Short selling có bảo đảm được quy định ra sao ở Việt Nam? | — | 1 | 2 |
 | q27 | law | Luật Chứng khoán 2019 nghiêm cấm những hành vi nào trong hoạt động chứng khoán? | 2 | 1 | 1 |
 | q28 | internal | What bad-event label is used to validate the margin risk scorecard out of sample? | 1 | 1 | 1 |
-| q29 | internal | Sáu yếu tố rủi ro dùng để tính điểm rủi ro ký quỹ là những yếu tố nào? | — | 1 | — |
-| q30 | internal | ADTV 20 ngày được tính từ dữ liệu nào trong hệ thống? | 6 | 1 | 1 |
-| q31 | internal | Dòng dữ liệu OHLCV sai được đưa vào quarantine theo những quy tắc kiểm tra nào? | — | 1 | 6 |
+| q29 | internal | Sáu yếu tố rủi ro dùng để tính điểm rủi ro ký quỹ là những yếu tố nào? | — | 1 | 9 |
+| q30 | internal | ADTV 20 ngày được tính từ dữ liệu nào trong hệ thống? | 9 | 1 | 1 |
+| q31 | internal | Dòng dữ liệu OHLCV sai được đưa vào quarantine theo những quy tắc kiểm tra nào? | — | 1 | 4 |
 | q32 | margin | Theo Quyết định 1205/QĐ-UBCK, khi nào công ty niêm yết vi phạm pháp luật về thuế hoặc bị khởi tố bị can thì chứng khoán không đủ điều kiện giao dịch ký quỹ? | 1 | 1 | 1 |
 | q33 | disclosure | Thời hạn công bố báo cáo tài chính năm đã kiểm toán và báo cáo tài chính bán niên đã soát xét của tổ chức niêm yết là bao lâu? | 1 | 1 | 1 |
 | q34 | disclosure | Tổ chức niêm yết phải công bố thông tin bất thường trong thời hạn 24 giờ khi xảy ra những sự kiện nào? | 1 | 1 | 1 |
