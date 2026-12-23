@@ -29,3 +29,27 @@ def test_non_finite_numbers_are_422(body: str) -> None:
     assert r.json()["detail"][0]["msg"] and "input" not in r.json()["detail"][0]
 
 
+# ------------------------------------------------------------------------------------------ M7
+@pytest.mark.parametrize("body", [
+    {"target_sector": "Nonsense"}, {"target_sector": "Financials,Nonsense"}, {"target_sector": ","},
+    {"target_sector": "x" * 100_000}, {"ticker_shocks_pct": {"HPG": -10, "ZZZ": -10}},
+])
+def test_unknown_sectors_and_tickers_are_422(body: dict) -> None:
+    r = client.post("/api/stress-test", json={"shock_pct": -40, **body})
+    assert r.status_code == 422 and len(r.text) < 1000
+
+
+def test_known_sectors_and_tickers_still_run() -> None:
+    for body in ({"target_sector": "real estate, Financials"}, {"target_sector": "all"}, {"ticker_shocks_pct": {"hpg": -10}}):
+        r = client.post("/api/stress-test", json={"shock_pct": -40, **body})
+        assert r.status_code == 200 and r.json()["accounts_called"] > 0
+
+
+def test_agent_stress_tool_names_the_valid_sectors() -> None:
+    from rag.tools import ToolBox
+
+    box = ToolBox(api_main._load_bundle, lambda: [], {}, None)
+    out = box.run_stress_test(-20, target_sector="Nonsense")
+    assert "unknown sector" in out["error"] and "Financials" in out["valid_sectors"]
+
+

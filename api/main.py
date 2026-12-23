@@ -49,7 +49,7 @@ from brief.llm_summary import (  # noqa: E402
 from ingestion.update_ohlcv_incremental import is_data_stale, last_completed_session_date  # noqa: E402
 from rag.fallback import is_english  # noqa: E402
 from rag.official_list import contradicts, flagged_tickers, notice, with_official_status  # noqa: E402
-from rag.tools import alert_counts_by_session  # noqa: E402
+from rag.tools import alert_counts_by_session, unknown_sectors  # noqa: E402
 from risk.book_analyzer import (  # noqa: E402
     MAX_BOOK_BYTES,
     BookValidationError,
@@ -97,7 +97,7 @@ class StressTestRequest(BaseModel):
 
     shock_pct: float = Field(-15.0, ge=-80.0, le=0.0, description="Equity collateral shock in percent (negative).")
     floor_lock_days: int = Field(0, ge=0, le=10, description="Consecutive floor-lock sessions.")
-    target_sector: str = Field("ALL", description="'ALL' or comma-separated ICB sectors.")
+    target_sector: str = Field("ALL", max_length=200, description="'ALL' or comma-separated ICB sectors.")
     call_ltv: float = Field(0.70, gt=0.10, lt=1.0, description="Margin call LTV threshold (0.0-1.0).")
     force_sell_ltv: float = Field(0.85, gt=0.20, le=1.0, description="Force-sell LTV threshold (0.0-1.0).")
     ticker_shocks_pct: Optional[Dict[str, float]] = Field(
@@ -113,6 +113,7 @@ class StressTestRequest(BaseModel):
             return v
         if len(v) > 500:
             raise ValueError("ticker_shocks_pct supports at most 500 tickers.")
+        v = {tk.strip().upper(): shock for tk, shock in v.items()}
         for tk, shock in v.items():
             if not -80.0 <= float(shock) <= 0.0:
                 raise ValueError(f"ticker_shocks_pct[{tk}] must be within [-80, 0].")
@@ -211,8 +212,17 @@ def run_stress_test_endpoint(req: StressTestRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=422, detail="force_sell_ltv must be strictly greater than call_ltv.")
     try:
         accounts = _load_full_loan_book()
+        scorecard = _load_bundle()["scorecard"]
     except FileNotFoundError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    # Unknown names match no position: without this check the answer is "0 accounts called".
+    if unknown_sectors(req.target_sector, scorecard):
+        valid = ", ".join(sorted({str(r["sector"]) for r in scorecard}))
+        raise HTTPException(status_code=422, detail=f"Unknown target_sector. Use ALL or any of: {valid}.")
+    unknown = sorted(set(req.ticker_shocks_pct or {}) - {str(r["ticker"]) for r in scorecard})
+    if unknown:
+        shown = ", ".join(t[:10] for t in unknown[:10])
+        raise HTTPException(status_code=422, detail=f"ticker_shocks_pct has tickers outside {UNIVERSE_LABEL}: {shown}.")
 
     risk_cfg = load_risk_config()
     bands = {str(k): float(v) for k, v in risk_cfg.get("price_bands", {}).items()}

@@ -34,6 +34,15 @@ def _pick(row: Dict[str, Any], fields: tuple) -> Dict[str, Any]:
     return {f: row.get(f) for f in fields if f in row}
 
 
+def unknown_sectors(target_sector: str, scorecard: List[Dict[str, Any]]) -> List[str]:
+    """Requested sectors that no scorecard ticker belongs to; a stress test on them would report a false all-clear."""
+    if target_sector.strip().upper() in ("", "ALL"):
+        return []
+    known = {str(r.get("sector", "")).lower() for r in scorecard}
+    asked = [s.strip() for s in target_sector.split(",") if s.strip()]
+    return [s for s in asked if s.lower() not in known] if asked else [target_sector]
+
+
 def alert_counts_by_session(feed: List[Dict[str, Any]], as_of: Optional[str], max_alerts: Optional[int],
                             ticker: Optional[str] = None, severity: Optional[str] = None) -> Dict[str, int]:
     """Matching alerts per session, newest first; the latest session is always there, with 0 when it raised none.
@@ -194,6 +203,11 @@ class ToolBox:
             call, force = call / 100.0, force / 100.0
         if force <= call:
             return {"error": "force_sell_ltv must be greater than call_ltv"}
+        scorecard = self._bundle().get("scorecard", [])
+        unknown = unknown_sectors(str(target_sector or "ALL"), scorecard)
+        if unknown:
+            return {"error": f"unknown sector(s): {', '.join(unknown)[:100]}",
+                    "valid_sectors": sorted({str(r.get("sector")) for r in scorecard})}
         accounts = self._accounts()
         res = run_custom_stress_test(accounts=accounts, shock_pct=shock, floor_lock_days=days,
                                      target_sector=target_sector or "ALL", call_ltv=call, force_sell_ltv=force,
