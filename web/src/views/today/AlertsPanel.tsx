@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ArrowUpRight, ChevronRight } from 'lucide-react';
 import type { DashboardBundle } from '../../types/market';
 import { Button, Panel, Segmented, StateBlock } from '../../components/ui';
-import { describeAlert } from '../../utils/alertText';
+import { alertCount, describeAlert } from '../../utils/alertText';
 import { fmtDay, plural } from '../../utils/display';
 
 interface AlertsPanelProps {
@@ -35,7 +35,7 @@ export const AlertsPanel: React.FC<AlertsPanelProps> = ({ bundle, phone, rows, m
       title="Risk alerts"
       level="supporting"
       autoHeight={phone}
-      subtitle={phone ? undefined : `${all.length} in ${plural(sessions, 'session')}`}
+      subtitle={phone ? undefined : `${alertCount(bundle)} in ${plural(sessions, 'session')}`}
       actions={<Button variant="link" iconEnd={<ArrowUpRight size={17} />} onClick={onViewAll}>View all</Button>}
       maximizable={!phone}
       {...frame}
@@ -49,7 +49,7 @@ export const AlertsPanel: React.FC<AlertsPanelProps> = ({ bundle, phone, rows, m
             onChange={setScope}
             options={[
               { value: 'today', label: <>Today <b>{today.length}</b></> },
-              { value: 'all', label: <>{plural(sessions, 'session')} <b>{all.length}</b></> },
+              { value: 'all', label: <>{plural(sessions, 'session')} <b>{alertCount(bundle)}</b></> },
             ]}
           />
         </div>
