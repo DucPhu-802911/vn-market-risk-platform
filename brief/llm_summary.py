@@ -301,7 +301,7 @@ def _collect_allowed_numbers(brief_data: Dict[str, Any]) -> List[float | int]:
         nums.append(s["change_pct"])
     for t in brief_data.get("top_turnover", []):
         nums.extend([t["value_bn_vnd"], t["change_pct"]])
-    nums.append(len(brief_data.get("risk_alerts", [])))
+    nums.append(_alert_total(brief_data))
     # Include any numbers already present in structured alert/signal details
     for item in brief_data.get("risk_alerts", []) + brief_data.get("unusual_signals", []):
         for tok in extract_numeric_tokens(str(item.get("detail", ""))):
@@ -310,6 +310,11 @@ def _collect_allowed_numbers(brief_data: Dict[str, Any]) -> List[float | int]:
             except ValueError:
                 pass
     return nums
+
+
+def _alert_total(brief_data: Dict[str, Any]) -> int:
+    """All alerts of the session; `risk_alerts` holds only the ones listed in the brief."""
+    return int(brief_data.get("risk_alerts_total", len(brief_data.get("risk_alerts", []))))
 
 
 def _build_deterministic_summary(brief_data: Dict[str, Any]) -> str:
@@ -327,7 +332,7 @@ def _build_deterministic_summary(brief_data: Dict[str, Any]) -> str:
     top_sec = brief_data.get("top_sectors", [])
     bot_sec = brief_data.get("bottom_sectors", [])
     top_turn = brief_data.get("top_turnover", [])
-    alerts = brief_data.get("risk_alerts", [])
+    n_alerts = _alert_total(brief_data)
 
     universe = str(brief_data.get("universe_label") or "HNX30")
     s1 = (
@@ -347,10 +352,10 @@ def _build_deterministic_summary(brief_data: Dict[str, Any]) -> str:
         t0 = top_turn[0]
         s3 = (
             f"Turnover concentration was highest in {t0['ticker']} at {float(t0['value_bn_vnd']):.2f} bn VND "
-            f"({float(t0['change_pct']):+.2f}%), with {len(alerts)} active margin risk alerts logged."
+            f"({float(t0['change_pct']):+.2f}%), with {n_alerts} active margin risk alerts logged."
         )
     else:
-        s3 = f"Risk monitoring logged {len(alerts)} active margin alerts for the session."
+        s3 = f"Risk monitoring logged {n_alerts} active margin alerts for the session."
 
     return f"{s1} {s2} {s3}"
 
@@ -384,7 +389,7 @@ def generate_guarded_summary(
             f"DATA\nIndices: {brief_data.get('indices_summary')}\nBreadth: {brief_data.get('breadth')}\n"
             f"Top sectors: {brief_data.get('top_sectors')}\nBottom sectors: {brief_data.get('bottom_sectors')}\n"
             f"Top turnover: {brief_data.get('top_turnover')}\n"
-            f"Alert count: {len(brief_data.get('risk_alerts', []))}"
+            f"Alert count: {_alert_total(brief_data)}"
         )
         res = gemini_generate(prompt, system_instruction=system, api_key=api_key, max_output_tokens=400)
         llm_meta["model"] = res.get("model")

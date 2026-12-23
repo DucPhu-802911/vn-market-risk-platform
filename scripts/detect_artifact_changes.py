@@ -41,12 +41,13 @@ DEFAULT_ARTIFACTS = [
     "output_reports/briefs/latest_brief.html",
 ]
 VOLATILE_META_KEYS = {"generated_at", "build_run_id", "is_stale", "last_completed_session"}
-VOLATILE_BRIEF_KEYS = {"is_stale", "status"}
+VOLATILE_BRIEF_KEYS = {"is_stale", "status", "generated_at"}
 # Crawl audit wall-clock fields (top level and inside nested audit sections).
 VOLATILE_AUDIT_KEYS = {"generated_at_utc", "crawl_seconds", "ran_at_utc", "seconds"}
 BINARY_EXTENSIONS = (".gz", ".parquet")
 _STALE_BANNER_RE = re.compile(r'[ \t]*<div class="stale-banner">.*?</div>[ \t]*\n?', re.DOTALL)
 _BRIEF_STATUS_RE = re.compile(r"Status:\s*(?:FRESH|STALE)\b")
+_BRIEF_BUILT_RE = re.compile(r"Built:\s*[0-9T:+-]+")
 _MULTI_BLANK_RE = re.compile(r"\n(?:[ \t]*\n)+")
 
 
@@ -54,6 +55,7 @@ def normalize_brief_html(html: str) -> str:
     """Ignore wall-clock FRESH/STALE status & stale-banner diffs in rendered morning brief HTML."""
     text = html.replace("\r\n", "\n")
     text = _BRIEF_STATUS_RE.sub("Status: <STATUS>", text)
+    text = _BRIEF_BUILT_RE.sub("Built: <TIME>", text)
     text = _STALE_BANNER_RE.sub("", text)
     text = _MULTI_BLANK_RE.sub("\n\n", text)
     return text

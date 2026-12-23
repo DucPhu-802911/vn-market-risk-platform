@@ -35,7 +35,7 @@
   <div class="container">
     <div class="header">
       <h1>VN MARKET RISK PLATFORM — MORNING BRIEF ({{ date }})</h1>
-      <div class="meta">Generated: {{ generated_at }} &nbsp;|&nbsp; Status: {{ status }} &nbsp;|&nbsp; {{ headline }}</div>
+      <div class="meta">Session: {{ date }} close &nbsp;|&nbsp; Built: {{ generated_at }} &nbsp;|&nbsp; Status: {{ status }} &nbsp;|&nbsp; {{ headline }}</div>
     </div>
 
     {% if is_stale %}
@@ -137,6 +137,9 @@
           {% endfor %}
         </tbody>
       </table>
+      {% if (risk_alerts_total or 0) > risk_alerts|length %}
+      <p style="font-size:12px;color:#8b949e;margin:8px 0 0;">Showing {{ risk_alerts|length }} of {{ risk_alerts_total }} alerts, highest severity first.</p>
+      {% endif %}
       {% else %}
       <p style="font-size:12px;color:#8b949e;margin:0;">No new margin risk alerts triggered for {{ date }}.</p>
       {% endif %}

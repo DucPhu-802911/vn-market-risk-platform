@@ -1,11 +1,10 @@
 # Risk Alert Rule Thresholds
-max_alerts: 40
+# A downgrade, score jump or high-risk entry is raised once, on the session where it happens.
 
 alerts:
   tier_downgrade:
     enabled: true
     severity: HIGH
-    lookback_days: 5
   floor_streak:
     enabled: true
     min_days: 2
