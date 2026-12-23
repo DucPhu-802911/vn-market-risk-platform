@@ -59,6 +59,7 @@ from risk.desk.contracts import (
     today_vn,
 )
 from risk.trading_calendar import previous_trading_day
+from risk.venues import venue_on
 from risk.desk.proposals import (
     _official_list_coverage_at,
     load_desk_workflow_config,
@@ -1377,7 +1378,11 @@ def _summarize_official_lists(
 
     # Strict point-in-time effective membership at as_of and at the previous trading session.
     cur_details = official_ineligibility_details_at(official_lists, as_of)
-    prev_details = official_ineligibility_details_at(official_lists, prev_day or _previous_weekday(as_of))
+    # Both sessions use the venues of as_of: a name that moved with its exchange was not added or removed.
+    prev_details = {
+        (venue_on(ex, as_of), tk): info
+        for (ex, tk), info in official_ineligibility_details_at(official_lists, prev_day or _previous_weekday(as_of)).items()
+    }
 
     cur_tickers = {tk for _, tk in cur_details}
     prev_tickers = {tk for _, tk in prev_details}
@@ -1422,6 +1427,9 @@ def _summarize_official_lists(
     # first session with a full list must not report its whole list as "newly added".
     prev_covered = {_norm_exchange(x) for x in _official_list_coverage_at(official_lists, prev_d)}
     prev_covered -= _unsourced_effective_exchanges(official_lists, prev_d)
+    prev_covered = {
+        venue_on(ex, as_of) for ex in prev_covered
+    } - {venue_on(ex, as_of) for ex in {_norm_exchange(x) for x in ("HOSE", "HNX")} - prev_covered}
     comparable = covered & prev_covered
     cur_pairs = {(_norm_exchange(ex), str(tk)) for ex, tk in cur_details}
     prev_pairs = {(_norm_exchange(ex), str(tk)) for ex, tk in prev_details}
@@ -1893,7 +1901,7 @@ def build_memo_context(
         prev_session_date=_to_date(prev_session_date) if prev_session_date is not None else None,
         prev_proposals_as_of=_to_date(prev_proposals_as_of) if prev_proposals_as_of is not None else None,
     )
-    required_exchanges = {"HOSE", "HNX"} | {
+    required_exchanges = {venue_on(ex, as_of_d) for ex in ("HOSE", "HNX")} | {
         ex for ex in proposals_summary.get("by_exchange", {}) if ex in _VALID_EXCHANGES
     }
     official_summary, list_triggers = _summarize_official_lists(

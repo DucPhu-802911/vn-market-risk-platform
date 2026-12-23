@@ -64,6 +64,7 @@ from risk.marginability.labels import (  # noqa: E402
 )
 from risk.metrics import INDEX_TICKERS, compute_ohlcv_live_metrics  # noqa: E402
 from risk.scoring import compute_risk_scores  # noqa: E402
+from risk.venues import UNIVERSE_SOURCE, active_venue_changes, is_suspended, listed_since, rows_on_old_venue  # noqa: E402
 
 DEFAULT_FEATURES_PATH = _REPO_ROOT / "data" / "marginability_features.parquet"
 
@@ -364,6 +365,26 @@ def _times_on_list_counts(
     return {str(k): int(v) for k, v in sub["_tk"].value_counts().items()}
 
 
+def _moved_list_counts(
+    lists: pd.DataFrame | None, as_of: date, exchange: str, moved: set[str], last_n_quarters: int
+) -> dict[str, int]:
+    """`_times_on_list_counts` for stocks moved to `exchange` with their whole exchange: full lists of the old
+    venue up to the move, then those of the new one."""
+    if lists is None or lists.empty or not moved:
+        return {}
+    ex_col = lists["exchange"].astype(str).str.strip().str.upper()
+    ann = pd.to_datetime(lists["announce_date"], errors="coerce").dt.date
+    for change in active_venue_changes(as_of):
+        if change.to_exchange != exchange:
+            continue
+        own = ((ex_col == change.from_exchange) & (ann < change.effective)) | (
+            (ex_col == exchange) & (ann >= change.effective)
+        )
+        counts = _times_on_list_counts(lists.loc[own].assign(exchange=exchange), as_of, exchange, last_n_quarters)
+        return {tk: counts.get(tk, 0) for tk in moved}
+    return {}
+
+
 def _build_valid_from_lookup(
     universe_history: pd.DataFrame | None,
 ) -> tuple[dict[tuple[str, str], list[date]], dict[str, list[date]]]:
@@ -372,6 +393,8 @@ def _build_valid_from_lookup(
     if universe_history is None or universe_history.empty:
         return by_ex_tk, by_tk
     for _, row in universe_history.iterrows():
+        if str(row.get("source", "")) == UNIVERSE_SOURCE:
+            continue  # moved with its whole exchange: the listing age goes on
         tk = str(row.get("ticker", "")).strip().upper()
         ex = str(row.get("exchange", "")).strip().upper()
         vf = _parse_optional_date(row.get("valid_from"))
@@ -472,6 +495,7 @@ def build_features(
 
     combined_ohlcv = _combine_ohlcv(ohlcv, delisted_ohlcv, benchmark_ohlcv)
     by_ex_tk_vf, by_tk_vf = _build_valid_from_lookup(universe_history)
+    moved_keys = set(listed_since(universe_history))
 
     # Pre-split index rows for fast per-date slicing
     index_set = set(INDEX_TICKERS)
@@ -540,7 +564,10 @@ def build_features(
         # Attach exchange from labels for the window so exchange transfers after as_of can never leak
         s_valid = s_win.loc[s_win["ticker"].isin(valid_price_tickers)].copy()
         ex_map_day = dict(zip(kept_day["ticker"], kept_day["exchange"]))
-        s_valid["exchange"] = s_valid["ticker"].map(ex_map_day)
+        # (a stock moved with its whole exchange keeps the old venue on its older rows: `config/venue_changes.yml`).
+        s_valid["exchange"] = rows_on_old_venue(
+            s_valid["ticker"].map(ex_map_day), s_valid["exchange"], s_valid["date"], as_of_d
+        )
 
         i_mask = (index_ohlcv["date"] >= win_start_ts) & (index_ohlcv["date"] <= as_of_ts)
         i_win = index_ohlcv.loc[i_mask]
@@ -548,7 +575,7 @@ def build_features(
 
         # Reuse risk/metrics.py directly (zero copy!)
         metrics_df, _ = compute_ohlcv_live_metrics(ohlcv_win, risk_cfg=r_cfg, universe_cfg=u_cfg)
-        metrics_df = metrics_df.sort_values(["ticker", "date"], kind="mergesort")
+        metrics_df = metrics_df.loc[~is_suspended(metrics_df)].sort_values(["ticker", "date"], kind="mergesort")
 
         # Tradability / free-float proxy: fraction of last N printed sessions with volume > 0
         nz_tail = metrics_df.groupby("ticker", sort=False).tail(nz_vol_window)
@@ -629,7 +656,12 @@ def build_features(
             for oe in other_exchanges:
                 other_set.update(ineligible_at(lists, as_of=as_of_d, exchange=oe))
             other_list_sets[ex_k] = other_set
-            times_on_list_by_ex[ex_k] = _times_on_list_counts(lists, as_of_d, ex_k, list_history_quarters)
+            times_on_list_by_ex[ex_k] = {
+                **_times_on_list_counts(lists, as_of_d, ex_k, list_history_quarters),
+                **_moved_list_counts(
+                    lists, as_of_d, ex_k, {tk for ex, tk in moved_keys if ex == ex_k}, list_history_quarters
+                ),
+            }
 
         meta_part = pd.DataFrame(
             {

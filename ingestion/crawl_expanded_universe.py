@@ -46,6 +46,7 @@ from ingestion.client import fill_gaps_from_fallback  # noqa: E402
 from ingestion.sources.cafef import CafeFSource  # noqa: E402
 from ingestion.sources.fallback_api import EntradeIndexSource, FallbackAPISource  # noqa: E402
 from risk.config import load_risk_config, load_universe_config  # noqa: E402
+from risk.venues import point_in_time_rows  # noqa: E402
 
 OUTPUT_COLUMNS = [
     "date", "ticker", "exchange", "open", "high", "low", "close", "adj_close", "volume", "value_vnd", "source",
@@ -441,6 +442,14 @@ def band_audit(df: pd.DataFrame, band: float) -> Dict[str, int]:
 
 
 # ------------------------------------------------------------------------------------------------ run
+def _only_sessions(sym: Symbol, raw: pd.DataFrame) -> pd.DataFrame:
+    """Raw pull without the placeholder quotes of days on which `sym` had no session (`config/venue_changes.yml`)."""
+    if raw.empty:
+        return raw
+    keep = point_in_time_rows(raw.assign(ticker=sym.ticker), exchange=sym.exchange).index
+    return raw.loc[keep]
+
+
 def process_symbol(
     sym: Symbol,
     p: pd.DataFrame,
@@ -455,6 +464,7 @@ def process_symbol(
     Returns (clean canonical rows, quarantined rows, stats). Shared by the full crawl and the
     incremental daily refresh (ingestion/update_ohlcv_incremental.py) so both apply identical rules.
     """
+    p, f = _only_sessions(sym, p), _only_sessions(sym, f)
     rejected_index = pd.DataFrame()
     if sym.is_index and not p.empty:
         p, f, rejected_index = reconcile_index_closes(
@@ -496,9 +506,10 @@ def process_symbol(
                 f"{'VNDirect used, confirmed by Entrade' if row.repaired_from_fallback else 'session left out'}",
                 flush=True,
             )
+    clean = point_in_time_rows(clean)
     stats.update(
         {
-            "exchange": sym.exchange,
+            "exchange": sym.exchange if clean.empty else str(clean.sort_values("date")["exchange"].iloc[-1]),
             "index_group": sym.index_group,
             "valid_sessions": int(len(clean)),
             "quarantined": qcounts,

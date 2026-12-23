@@ -36,7 +36,7 @@ from ingestion.full_market import (
     load_full_market,
     load_universe_history,
 )
-from ingestion.margin_lists.store import DEFAULT_LISTS_PATH, ineligible_at, load_lists
+from ingestion.margin_lists.store import DEFAULT_LISTS_PATH, carried_after_venue_change, ineligible_at, load_lists
 from risk.config import get_ticker_metadata_map, load_risk_config, load_universe_config
 from risk.desk.contracts import (
     ALLOWED_EXCHANGES,
@@ -58,6 +58,7 @@ from risk.marginability.labels import DEFAULT_DELISTED_PATH
 from risk.marginability.score import _build_active_common_universe
 from risk.metrics import DEFAULT_EXCHANGE_BENCHMARKS, INDEX_TICKERS, compute_point_in_time_metrics
 from risk.scoring import compute_risk_scores, map_risk_tier
+from risk.venues import SUSPENDED_TRANSFER, active_venue_changes, suspension, venue_on
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DESK_WORKFLOW_CONFIG_PATH = REPO_ROOT / "config" / "desk_workflow.yml"
@@ -188,8 +189,8 @@ def official_ineligibility_details_at(
     df["_ticker"] = df["ticker"].astype(str).str.strip().str.upper()
     df["_list_type"] = df["list_type"].astype(str).str.strip().str.lower()
 
-    if exchange is not None:
-        target_ex = exchange.strip().upper()
+    target_ex = exchange.strip().upper() if exchange is not None else None
+    if target_ex is not None and not active_venue_changes(as_of_d):
         df = df.loc[df["_exchange"] == target_ex]
         if df.empty:
             return {}
@@ -207,7 +208,7 @@ def official_ineligibility_details_at(
             "source_url": str(row.get("source_url", "") or "").strip(),
         }
 
-    details: dict[tuple[str, str], dict[str, Any]] = {}
+    by_exchange: dict[str, dict[str, dict[str, Any]]] = {}
     for ex_raw, grp in df.groupby("_exchange", sort=False):
         ex_u = str(ex_raw)
         grp_sorted = grp.sort_values(["_ann_date", "_orig_idx"], kind="mergesort")
@@ -236,6 +237,20 @@ def official_ineligibility_details_at(
             elif row["_list_type"] == "removal":
                 current.pop(tk, None)
 
+        by_exchange[ex_u] = current
+
+    # A name moved with its exchange stays barred on the new one, citing the list that bars it.
+    members = {ex_u: set(current) for ex_u, current in by_exchange.items()}
+    for (old, new), names in carried_after_venue_change(df, as_of_d, members).items():
+        old_citations = by_exchange.pop(old, {})
+        taken_over = by_exchange.setdefault(new, {})
+        for tk in names:
+            taken_over.setdefault(tk, old_citations[tk])
+
+    details: dict[tuple[str, str], dict[str, Any]] = {}
+    for ex_u, current in by_exchange.items():
+        if target_ex is not None and ex_u != target_ex:
+            continue
         # Guarantee strict parity with ingestion.margin_lists.store.ineligible_at
         expected_set = ineligible_at(lists, as_of=as_of_d, exchange=ex_u)
         if set(current.keys()) != expected_set:
@@ -283,7 +298,7 @@ def _official_list_coverage_at(lists: pd.DataFrame | None, as_of: date) -> set[s
         named = latest["ticker"].fillna("").astype(str).str.strip().ne("")
         if (cited & named).all():
             covered.add(exchange)
-    return covered
+    return covered - {change.from_exchange for change in active_venue_changes(as_of)}
 
 
 def _missing_official_list_reason(exchange: str) -> dict[str, Any]:
@@ -849,7 +864,7 @@ def build_proposals(
     # Join base: full active common-stock universe union currently approved policy tickers
     universe_map: dict[str, str] = {tk: ex for tk, (ex, _) in tiers_by_ticker.items()}
     for tk, p_item in policy_by_ticker.items():
-        universe_map.setdefault(tk, p_item.exchange)
+        universe_map.setdefault(tk, venue_on(p_item.exchange, as_of_d))
 
     # Index scores by (exchange, ticker) and ticker fallback; missing/NaN stays None (NEVER 0)
     scores_by_key: dict[tuple[str, str], dict[str, Any]] = {}
@@ -1054,6 +1069,23 @@ def build_proposals(
         # Attach strictly causal disclosures (event_date <= as_of)
         for disc_entry in disc_by_ticker.get(tk, ()):
             reasons.append(disc_entry)
+
+        # Stock between two venues: say that its evidence is from its last session
+        change = suspension(ex, as_of_d)
+        if change is not None:
+            reasons.append(
+                {
+                    "code": SUSPENDED_TRANSFER,
+                    "trading_status": SUSPENDED_TRANSFER,
+                    "last_trade_date": change.last_session.isoformat(),
+                    "resumes_on": change.effective.isoformat(),
+                    "exchange_to": change.to_exchange,
+                    "message": (
+                        f"Not traded: moving from {change.from_exchange} to {change.to_exchange}, first session "
+                        f"{change.effective.isoformat()}. Metrics are from {change.last_session.isoformat()}."
+                    ),
+                }
+            )
 
         ev_hash = _canonical_evidence_hash(
             ticker=tk,

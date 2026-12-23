@@ -36,6 +36,8 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from risk.venues import index_is_live  # noqa: E402
+
 SSI_ENDPOINTS: Dict[str, str] = {
     "VN30": "https://iboard-query.ssi.com.vn/stock/group/VN30",
     "HNX30": "https://iboard-query.ssi.com.vn/stock/group/HNX30",
@@ -139,8 +141,10 @@ def archive_constituents(
     date_str = snapshot_date or _vietnam_today_str()
     sess = session or requests.Session()
 
+    # An index that has ended has no members: the last snapshot with it stays as its history.
+    endpoints = {name: url for name, url in SSI_ENDPOINTS.items() if index_is_live(name, date_str)}
     constituents: Dict[str, List[str]] = {}
-    for i, (idx_name, url) in enumerate(SSI_ENDPOINTS.items()):
+    for i, (idx_name, url) in enumerate(endpoints.items()):
         if i > 0:
             sleep(1.0)  # polite <= 1 req/s
         constituents[idx_name] = fetch_ssi_group(
@@ -180,7 +184,7 @@ def archive_constituents(
     snapshot = {
         "snapshot_date": date_str,
         "source": "ssi_iboard",
-        "endpoints": dict(SSI_ENDPOINTS),
+        "endpoints": endpoints,
         "constituents": constituents,
         "counts": {k: len(v) for k, v in constituents.items()},
     }

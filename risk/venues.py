@@ -42,6 +42,11 @@ def venue_changes() -> Tuple[VenueChange, ...]:
     return tuple(sorted(out, key=lambda c: c.effective))
 
 
+def active_venue_changes(day: Any) -> Tuple[VenueChange, ...]:
+    """Changes already in effect on ``day``."""
+    return tuple(c for c in venue_changes() if _day(day) >= c.effective)
+
+
 def _day(value: Any) -> date:
     if isinstance(value, datetime):  # includes pd.Timestamp
         return value.date()
