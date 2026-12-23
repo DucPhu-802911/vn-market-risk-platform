@@ -64,8 +64,8 @@ def _stress(r: Dict[str, Any], en: bool) -> str:
 def _alerts(r: Dict[str, Any], en: bool) -> str:
     rows = "; ".join(f"{a.get('date')} {a.get('title')}" for a in r.get("alerts", [])[:5])
     if en:
-        return f"- Alerts matching: {r.get('total_matching')}. Latest: {rows or 'none'}."
-    return f"- Số cảnh báo khớp: {r.get('total_matching')}. Mới nhất: {rows or 'không có'}."
+        return f"- Alerts in session {r.get('latest_session')}: {r.get('latest_session_count')}. Most recent: {rows or 'none'}."
+    return f"- Số cảnh báo trong phiên {r.get('latest_session')}: {r.get('latest_session_count')}. Gần nhất: {rows or 'không có'}."
 
 
 _RENDER = {"get_scorecard": _scorecard, "top_risk": _top_risk, "run_stress_test": _stress, "get_alerts": _alerts}

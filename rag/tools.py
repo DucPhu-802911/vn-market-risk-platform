@@ -12,6 +12,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from rag.official_list import contradicts, flagged_tickers, notice, official_citation, with_official_status
 from rag.retriever import HybridRetriever
 from rag.tokens import estimate_tokens, pack_by_budget
+from risk.config import load_alerts_config
 
 SEARCH_TOKEN_BUDGET = 2500   # per search_regulations call: passages packed into this many tokens
 # Retrieval mode for the agent, chosen from docs/rag_eval_report.md: on the 31-question set dense vectors beat
@@ -31,6 +32,24 @@ _ALERT_FIELDS = ("date", "ticker", "alert_type", "severity", "title", "value", "
 
 def _pick(row: Dict[str, Any], fields: tuple) -> Dict[str, Any]:
     return {f: row.get(f) for f in fields if f in row}
+
+
+def alert_counts_by_session(feed: List[Dict[str, Any]], as_of: Optional[str], max_alerts: Optional[int],
+                            ticker: Optional[str] = None, severity: Optional[str] = None) -> Dict[str, int]:
+    """Matching alerts per session, newest first; the latest session is always there, with 0 when it raised none.
+
+    The bundle keeps the newest `max_alerts` alerts. When that feed is full its oldest session may be cut, so it
+    is left out rather than miscounted.
+    """
+    sessions = sorted({str(a.get("date")) for a in feed} | ({str(as_of)} if as_of else set()), reverse=True)
+    if max_alerts and len(feed) >= max_alerts and len(sessions) > 1:
+        sessions.pop()
+    counts = dict.fromkeys(sessions, 0)
+    for a in feed:
+        if str(a.get("date")) in counts and (not ticker or a.get("ticker") == ticker) \
+                and (not severity or a.get("severity") == severity):
+            counts[str(a.get("date"))] += 1
+    return counts
 
 
 TOOL_DECLARATIONS: List[Dict[str, Any]] = [
@@ -64,7 +83,9 @@ TOOL_DECLARATIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "get_alerts",
-        "description": "Active automated risk alerts (tier downgrades, score spikes, volume spikes, high-risk entries).",
+        "description": "Automated risk alerts of recent sessions, newest first (tier downgrades, score spikes, volume spikes, "
+                       "high-risk entries). For 'how many alerts today / in the latest session' use "
+                       "latest_session_count; total_matching covers several sessions.",
         "parameters": {"type": "object", "properties": {
             "ticker": {"type": "string", "description": "Optional ticker filter."},
             "severity": {"type": "string", "description": "Optional: CRITICAL, HIGH or MEDIUM."},
@@ -186,13 +207,19 @@ class ToolBox:
         return out
 
     def get_alerts(self, ticker: Optional[str] = None, severity: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
-        alerts = self._bundle().get("alerts", [])
+        alerts = feed = self._bundle().get("alerts", [])
+        counts = alert_counts_by_session(feed, self._as_of(), load_alerts_config().get("max_alerts"),
+                                         str(ticker).upper() if ticker else None,
+                                         str(severity).upper() if severity else None)
+        latest = next(iter(counts), None)
         if ticker:
             alerts = [a for a in alerts if a.get("ticker") == str(ticker).upper()]
         if severity:
             alerts = [a for a in alerts if a.get("severity") == str(severity).upper()]
-        limit = max(1, min(int(limit or 10), 20))
-        return {"total_matching": len(alerts), "alerts": [_pick(a, _ALERT_FIELDS) for a in alerts[:limit]]}
+        # Never cut the latest session: a partial list reads as the full one.
+        limit = max(1, min(int(limit or 10), 20), counts.get(str(latest), 0))
+        return {"latest_session": latest, "latest_session_count": counts.get(str(latest), 0),
+                "count_by_session": counts, "total_matching": len(alerts), "alerts": [_pick(a, _ALERT_FIELDS) for a in alerts[:limit]]}
 
     def search_regulations(self, query: str, k: int = 4) -> Dict[str, Any]:
         if self.retriever is None:

@@ -48,12 +48,13 @@ from brief.llm_summary import (  # noqa: E402
 from ingestion.update_ohlcv_incremental import is_data_stale, last_completed_session_date  # noqa: E402
 from rag.fallback import is_english  # noqa: E402
 from rag.official_list import contradicts, flagged_tickers, notice, with_official_status  # noqa: E402
+from rag.tools import alert_counts_by_session  # noqa: E402
 from risk.book_analyzer import (  # noqa: E402
     MAX_BOOK_BYTES,
     BookValidationError,
     analyze_loan_book_csv,
 )
-from risk.config import load_risk_config  # noqa: E402
+from risk.config import load_alerts_config, load_risk_config  # noqa: E402
 from risk.loan_book import generate_synthetic_loan_book  # noqa: E402
 from risk.stress_test import run_custom_stress_test  # noqa: E402
 
@@ -341,8 +342,9 @@ _CHAT_SYSTEM = (
     "(higher = riskier), tiers run A (safest) to E, suggested_margin_ratio is the lending ratio in percent. "
     "(4) Tickers with regulatory_ineligible=true or listed in officially_non_marginable are barred from margin trading "
     "by the exchange: say so first and give 0 percent as their margin ratio, whatever their tier. "
-    "(5) Answer in at most 6 concise sentences of plain prose or '-' bullets, no markdown headings. "
-    "(6) This is risk analytics, not investment advice."
+    "(5) 'Latest session' or 'today' means latest_session_alerts; its count is the number of alerts. "
+    "(6) Answer in at most 6 concise sentences of plain prose or '-' bullets, no markdown headings. "
+    "(7) This is risk analytics, not investment advice."
 )
 
 
@@ -427,9 +429,14 @@ def build_chat_context(bundle: Dict[str, Any], ticker: Optional[str]) -> Dict[st
     else:
         top = sorted(scorecard, key=lambda r: float(r.get("risk_score") or 0.0), reverse=True)[:5]
         ctx["top_risky_tickers"] = [_pick(r, _COMPACT_ROW_FIELDS) for r in top]
-        ranked = sorted(alerts, key=lambda a: _SEVERITY_RANK.get(str(a.get("severity", "")).upper(), 9))
-        ctx["top_alerts"] = [_pick(a, _ALERT_FIELDS) for a in ranked[:6]]
-        ctx["total_alerts"] = len(alerts)
+        counts = alert_counts_by_session(alerts, meta.get("as_of_date"), load_alerts_config().get("max_alerts"))
+        latest = next(iter(counts), None)
+        ranked = sorted((a for a in alerts if a.get("date") == latest),
+                        key=lambda a: _SEVERITY_RANK.get(str(a.get("severity", "")).upper(), 9))
+        ctx["latest_session_alerts"] = {
+            "session": latest, "count": len(ranked), "alerts": [_pick(a, _ALERT_FIELDS) for a in ranked],
+        }
+        ctx["alert_count_by_session"] = counts
         ctx["sectors"] = [
             _pick(s, ("sector", "ticker_count", "change_1d_pct", "avg_risk_score", "avg_margin_ratio",
                       "top_risk_ticker"))
