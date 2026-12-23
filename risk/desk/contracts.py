@@ -1118,6 +1118,10 @@ class CallPage(DeskModel):
     next_cursor: str | None = None
     limit: int = Field(default=100, ge=1, le=200)
     total_rows: int = Field(default=0, ge=0)
+    # Accounts of the whole snapshot by status, {"now": {...}, "stress": {...}}; None before migration 20261227.
+    status_counts: dict[Literal["now", "stress"], dict[str, int]] | None = None
+    call_ltv_pct: float | None = None
+    force_sell_ltv_pct: float | None = None
     job_id: UUID | None = None
     job_status: str | None = None
 

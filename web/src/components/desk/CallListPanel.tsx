@@ -57,6 +57,12 @@ const BASIS: Record<string, { label: string; tip: string }> = {
   },
 };
 
+const statusCounts = (c: Partial<Record<CallStatus, number>>): string =>
+  (['FORCE_SELL', 'MARGIN_CALL', 'DATA_MISSING', 'OK'] as const)
+    .filter((s) => s !== 'DATA_MISSING' || c[s])
+    .map((s) => `${(c[s] ?? 0).toLocaleString('en-US')} ${s === 'OK' ? 'OK' : CALL_STATUS[s].label.toLowerCase()}`)
+    .join(', ');
+
 const vnd = (n: number): string => Math.round(n).toLocaleString('en-US');
 
 /** Loan above the approved lending value. Separate from the call status, which follows the LTV. */
@@ -298,6 +304,10 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
   const onMarket = callPage?.ltv_basis === 'market_collateral';
   const overCount = pricedRows.filter((r) => overLimit(r) > 0).length;
   const allLoaded = !callPage?.next_cursor;
+  const counts = callPage?.status_counts;
+  const limits = callPage?.call_ltv_pct && callPage.force_sell_ltv_pct
+    ? ` Margin call from ${callPage.call_ltv_pct}%, force sell from ${callPage.force_sell_ltv_pct}%.`
+    : '';
   const loadMore = () => {
     if (shown + MORE_ROWS > pricedRows.length && callPage?.next_cursor) void loadCalls({ append: true, cursor: callPage.next_cursor });
     setShown((n) => n + MORE_ROWS);
@@ -310,7 +320,12 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
           <span>{callPage?.synthetic === false ? 'Loan book' : 'Synthetic book (simulated accounts)'}</span>
           <span data-testid="call-policy-version">{callPage?.policy_version ? `Policy v${callPage.policy_version}` : 'Approved policy'}</span>
           {callPage?.as_of && <span>Prices {fmtDate(callPage.as_of)}</span>}
-          {basis && <span>LTV is <Term tip={basis.tip}>{basis.label}</Term></span>}
+          {basis && <span>LTV is <Term tip={basis.tip + limits}>{basis.label}</Term></span>}
+          {!isRecomputing && (['now', 'stress'] as const).map((when) => counts?.[when] && (
+            <span key={when} data-testid={`calls-count-${when}`}>
+              {when === 'now' ? 'Now' : 'After the stress'}: {statusCounts(counts[when])}
+            </span>
+          ))}
           {!isRecomputing && pricedRows.length > 0 && (
             <span data-testid="calls-over-limit">
               <Term tip={OVER_TIP}>Over approved limit</Term>: <b>{overCount.toLocaleString('en-US')}</b> of {allLoaded ? '' : 'the first '}{plural(pricedRows.length, 'account')}

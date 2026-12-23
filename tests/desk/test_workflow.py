@@ -1403,14 +1403,21 @@ def test_call_read_rpc_is_bounded_and_pins_snapshot(desk_pg_db):
                         (workspace_id,id,as_of,policy_id,book_id,run_id,data_mode,rows,content_hash)
                         VALUES (%s,%s,'2026-12-10',%s,%s,%s,'eod_close_proxy',%s::jsonb,'calls')""",
                      (env["ws_id"], snapshot_id, env["pol_v1"], book_id, env["run_dec10"],
-                      json.dumps([{"account_id": str(i)} for i in range(3)])))
+                      json.dumps([
+                          {"account_id": "0", "status_now": "FORCE_SELL", "status_stress": "FORCE_SELL"},
+                          {"account_id": "1", "status_now": "OK", "status_stress": "MARGIN_CALL"},
+                          {"account_id": "2", "status_now": "OK", "status_stress": "OK"}])))
         with conn.transaction():
             conn.execute("SET LOCAL ROLE service_role")
             first = conn.execute("SELECT desk_read_calls(%s,NULL,NULL,2)", (env["ws_id"],)).fetchone()[0]
             assert len(first["items"]) == 2
             second = conn.execute("SELECT desk_read_calls(%s,NULL,%s::jsonb,2)",
                                   (env["ws_id"], json.dumps(first["next_cursor"]))).fetchone()[0]
-            assert second["items"] == [{"account_id": "2"}]
+            assert [r["account_id"] for r in second["items"]] == ["2"]
+            # Every page counts the whole snapshot.
+            for page in (first, second):
+                assert page["status_counts"] == {"now": {"FORCE_SELL": 1, "OK": 2},
+                                                 "stress": {"FORCE_SELL": 1, "MARGIN_CALL": 1, "OK": 1}}
             assert second["next_cursor"] is None
         with pytest.raises(psycopg.errors.ObjectNotInPrerequisiteState):
             conn.execute("SELECT desk_read_calls(%s,NULL,%s::jsonb,2)",

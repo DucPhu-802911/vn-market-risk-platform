@@ -77,15 +77,22 @@ const officialNotice = (r: ScorecardRow): string =>
   `${r.ticker} is on the official non-marginable list${r.regulatory ? ` of ${r.regulatory.exchange}, announced ${r.regulatory.announce_date}` : ''}. ` +
   'No margin may be lent against it, whatever its score.';
 
+/** The price fall and floor sessions named in a question ("giảm 15% với 3 phiên khóa sàn"), if any. */
+export function askedStress(question: string): { pct: number | null; floorSessions: number | null } {
+  const pct = question.match(/(\d+(?:[.,]\d+)?)\s*%/);
+  const days = /floor|sàn/i.test(question) ? question.match(/(\d+)\s*(?:-\s*)?(?:floor|phiên|sessions?|days?|ngày)/i) : null;
+  return { pct: pct ? Number(pct[1].replace(',', '.')) : null, floorSessions: days ? Number(days[1]) : null };
+}
+
 /** Answers about one stock on the official list start by saying so. */
-export function synthesize(bundle: DashboardBundle, intent: Intent, scopeTicker: string | null): Synthesis {
-  const result = write(bundle, intent, scopeTicker);
+export function synthesize(bundle: DashboardBundle, intent: Intent, scopeTicker: string | null, question = ''): Synthesis {
+  const result = write(bundle, intent, scopeTicker, question);
   const row = bundle.scorecard.find((r) => r.ticker === result.ticker);
   if (!row?.regulatory_ineligible) return result;
   return { ...result, answer: `${officialNotice(row)}\n${result.answer}`, facts: { ...result.facts, official_list: row.regulatory ?? null } };
 }
 
-function write(bundle: DashboardBundle, intent: Intent, scopeTicker: string | null): Synthesis {
+function write(bundle: DashboardBundle, intent: Intent, scopeTicker: string | null, question: string): Synthesis {
   const asOf = bundle.meta.as_of_date;
   const ranked = rankByRisk(bundle.scorecard);
   const allDowngrades = bundle.alerts.filter((a) => a.alert_type === 'TIER_DOWNGRADE');
@@ -184,14 +191,16 @@ function write(bundle: DashboardBundle, intent: Intent, scopeTicker: string | nu
   if (intent === 'shock') {
     const st = bundle.stress_test;
     const bs = st.book_summary;
-    const scen =
-      st.scenarios.find((s) => s.shock_pct === -10 && s.target_sector === 'ALL') ??
-      [...st.scenarios].sort((a, b) => Math.abs(a.shock_pct + 10) - Math.abs(b.shock_pct + 10))[0];
+    const asked = askedStress(question);
+    const far = (s: { shock_pct: number; target_sector: string }) =>
+      Math.abs(Math.abs(s.shock_pct) - (asked.pct ?? 10)) + (s.target_sector === 'ALL' ? 0 : 1000);
+    const scen = [...st.scenarios].sort((a, b) => far(a) - far(b))[0];
     const top = scen.top_impacted_tickers.slice(0, 3);
     const lb = scopeTicker ? st.loan_book_by_ticker.find((r) => r.ticker === scopeTicker) ?? null : null;
     const scopedHit = scopeTicker ? scen.top_impacted_tickers.find((t) => t.ticker === scopeTicker) ?? null : null;
     const facts = {
       as_of_date: asOf,
+      asked,
       scenario: {
         name: scen.name, shock_pct: scen.shock_pct, accounts_called: scen.accounts_called,
         accounts_force_sell: scen.accounts_force_sell, shortfall_bn_vnd: scen.shortfall_bn_vnd,
@@ -206,7 +215,16 @@ function write(bundle: DashboardBundle, intent: Intent, scopeTicker: string | nu
       scoped_loan_book: lb ? { ...lb, ltv_distribution: undefined } : null,
       scoped_hit: scopedHit,
     };
+    // Only published scenarios are available here, so say when the question asked for another one.
+    const other =
+      (asked.pct !== null && asked.pct !== Math.abs(scen.shock_pct)) ||
+      (asked.floorSessions !== null && asked.floorSessions !== (scen.floor_lock_days ?? 0));
+    const wanted = [
+      asked.pct !== null ? `${n(asked.pct)}% fall` : '',
+      asked.floorSessions !== null ? `${n(asked.floorSessions, 0)} floor sessions` : '',
+    ].filter(Boolean).join(' with ');
     const lines = [
+      ...(other ? [`This is not the case you asked about (${wanted}). It is the closest result already published; run yours on the Stress Test screen.`] : []),
       `"${scen.name}", a ${n(scen.shock_pct)}% move, on the simulated book of ${n(bs.total_accounts, 0)} accounts ` +
         `(seed ${bs.seed}) with data from ${asOf}:`,
       `- Margin calls, at a loan-to-value of ${n(bs.call_threshold_ltv_pct)}% or more: ${n(scen.accounts_called, 0)} accounts. ` +
@@ -228,7 +246,7 @@ function write(bundle: DashboardBundle, intent: Intent, scopeTicker: string | nu
             : '; not among the most affected stocks in this scenario.')
       );
     }
-    lines.push('Try other price falls on the Stress Test screen.');
+    if (!other) lines.push('Try other price falls on the Stress Test screen.');
     return { answer: lines.join('\n'), facts, ticker: scopeTicker };
   }
 
