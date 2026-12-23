@@ -42,6 +42,7 @@ from risk.desk.contracts import (
     TransitionCommand,
     TransitionKind,
     VISITOR_ACTOR_ID,
+    VN_TIMEZONE,
     validate_ratio_pct,
 )
 from risk.desk.export import (
@@ -703,6 +704,7 @@ def get_calls(
 
     Returns HTTP 202 with ``status="recomputing"`` until a ``call_snapshots`` row matching
     ``workspace.current_policy_id`` is available; never silently serves an older policy.
+    Returns HTTP 404 when ``as_of`` names a session no job will produce, so clients stop polling.
     """
     _reject_query_tokens(request)
     repo = get_desk_repository()
@@ -727,6 +729,13 @@ def get_calls(
         raise HTTPException(status_code=422, detail="Malformed pagination cursor.", headers=_NO_STORE_HEADERS) from exc
     except DeskRepositoryError as exc:
         _raise_http(map_repository_error(exc))
+    if page.get("status") == "recomputing" and as_of is not None and (
+        page.get("job_status") == DeskJobStatus.SUCCEEDED.value or as_of > _utc_now().astimezone(VN_TIMEZONE).date()
+    ):
+        raise HTTPException(
+            status_code=404, headers=_NO_STORE_HEADERS,
+            detail=f"No call list exists for session {as_of} under the current policy.",
+        )
     if page.get("next_cursor") is not None:
         page["next_cursor"] = encode_cursor(page["next_cursor"])
     payload = CallPage.model_validate(page).model_dump(mode="json")
