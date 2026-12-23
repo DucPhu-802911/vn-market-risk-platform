@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+import yaml
 
 from ingestion import update_ohlcv_incremental as inc
 from ingestion.corporate_actions import evaluate_adjustments
@@ -89,3 +90,17 @@ def test_stored_dataset_reflects_every_known_corporate_action():
         apply_corrections(prices, load_corrections())["adj_close"],
         prices.sort_values(["ticker", "date"]).reset_index(drop=True)["adj_close"],
     )
+
+
+def test_daily_workflow_refreshes_lists_and_events_before_prices_and_bundle():
+    steps = yaml.safe_load((ROOT / ".github/workflows/daily_ingest.yml").read_text(encoding="utf-8"))["jobs"]["eod-ingest"]["steps"]
+    runs = [s.get("run", "") for s in steps]
+
+    def at(command: str) -> int:
+        return next(i for i, r in enumerate(runs) if command in r)
+
+    prices = at("update_ohlcv_incremental.py")
+    for module in ("margin_lists.hnx", "margin_lists.hose", "ingestion.disclosures", "ingestion.corporate_actions"):
+        assert at(module) < prices < at("build_dashboard_data.py")
+        assert steps[at(module)]["continue-on-error"] is True
+    assert "date -u" not in runs[at("margin_lists.hnx")]  # daily, not only on Mondays (audit L15)
