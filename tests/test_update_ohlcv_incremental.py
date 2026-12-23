@@ -139,7 +139,7 @@ def test_run_incremental_clamps_end_to_completed_session_even_when_end_passed(
     fresh_df = _frame(fresh_dates, fresh_closes).assign(ticker="FPT")
     seen_end: list[datetime] = []
 
-    def fake_fetch(symbols, start, end, workers, max_rps):
+    def fake_fetch(symbols, start, end, workers, max_rps, *_):
         seen_end.append(end)
         return {"FPT": (fresh_df.copy(), pd.DataFrame(), {})}
 

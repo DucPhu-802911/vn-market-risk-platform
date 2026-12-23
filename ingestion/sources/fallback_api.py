@@ -79,3 +79,32 @@ class FallbackAPISource:
             }
         )
         return out.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+
+
+class EntradeIndexSource:
+    """Index closes from DNSE Entrade: the third opinion when CafeF and VNDirect disagree."""
+
+    BASE_URL = "https://services.entrade.com.vn/chart-api/v2/ohlcs/index"
+
+    def __init__(self, timeout_s: float = 20.0) -> None:
+        self.timeout_s = timeout_s
+        self.session = requests.Session()
+        self.session.headers.update({"User-Agent": "vn-market-risk-platform/1.0"})
+
+    def fetch_closes(self, symbol: str, start_date: datetime, end_date: datetime) -> pd.Series:
+        """Daily closes indexed by date; empty when the source is unreachable."""
+        params = {
+            "resolution": "1D",
+            "symbol": symbol.upper(),
+            "from": int(start_date.timestamp()),
+            "to": int(end_date.timestamp()) + 2 * 86400,
+        }
+        try:
+            resp = self.session.get(self.BASE_URL, params=params, timeout=self.timeout_s)
+            resp.raise_for_status()
+            payload = resp.json()
+            days = pd.to_datetime(pd.Series(payload["t"], dtype="int64"), unit="s").dt.normalize()
+            closes = pd.Series(pd.to_numeric(pd.Series(payload["c"]), errors="coerce").to_numpy(), index=days)
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            return pd.Series(dtype=float)
+        return closes[~closes.index.duplicated(keep="last")]

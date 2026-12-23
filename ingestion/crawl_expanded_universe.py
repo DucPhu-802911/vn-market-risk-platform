@@ -44,7 +44,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from ingestion.client import fill_gaps_from_fallback  # noqa: E402
 from ingestion.sources.cafef import CafeFSource  # noqa: E402
-from ingestion.sources.fallback_api import FallbackAPISource  # noqa: E402
+from ingestion.sources.fallback_api import EntradeIndexSource, FallbackAPISource  # noqa: E402
 from risk.config import load_risk_config, load_universe_config  # noqa: E402
 
 OUTPUT_COLUMNS = [
@@ -53,6 +53,8 @@ OUTPUT_COLUMNS = [
 BRONZE_CACHE_DIR = _REPO_ROOT / "data" / "bronze_ohlcv" / "expanded"
 RAW_TOL = 1e-6          # OHLC envelope tolerance (prices are 2-3 dp)
 BASIS_TOL = 0.005       # adj/raw factor agreement across a gap (rounding noise of 2dp quotes)
+INDEX_CLOSE_TOL = 0.0005  # two sources agree on an index close within 0.05% (rounding only)
+INDEX_MOVE_MARGIN = 0.01  # an index cannot move further than its exchange's price band; 1pp for rounding
 INDEX_VALUE_WINDOW = 20
 INDEX_VALUE_MIN_PRIOR = 5
 INDEX_VALUE_MAX_RATIO = 8.0
@@ -141,6 +143,13 @@ def fetch_symbol_raw(
     return primary.assign(ticker=sym.ticker), fallback.assign(ticker=sym.ticker)
 
 
+def fetch_index_referee(sym: Symbol, start: datetime, end: datetime) -> pd.Series:
+    """Entrade closes for an index; empty for a stock."""
+    if not sym.is_index:
+        return pd.Series(dtype=float)
+    return EntradeIndexSource().fetch_closes(sym.vndirect_symbol, start, end)
+
+
 def _cache_paths(ticker: str) -> Tuple[Path, Path]:
     return BRONZE_CACHE_DIR / f"{ticker}_cafef.csv", BRONZE_CACHE_DIR / f"{ticker}_vndirect.csv"
 
@@ -150,6 +159,81 @@ def _read_cache(path: Path) -> pd.DataFrame:
         return pd.DataFrame()
     df = pd.read_csv(path, parse_dates=["date"])
     return df
+
+
+# ------------------------------------------------------------------------------- index close cross-check
+def reconcile_index_closes(
+    primary: pd.DataFrame, fallback: pd.DataFrame, referee: pd.Series, max_move: float
+) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Keep only index closes that two sources agree on.
+
+    A self-consistent but wrong CafeF row passes every OHLC check (VN30 closed at "118.75" on 2025-12-18).
+    Each session needs two of CafeF (`primary`), VNDirect (`fallback`) and Entrade (`referee`) within
+    `INDEX_CLOSE_TOL`; rows on the losing side are dropped, so VNDirect fills a rejected CafeF session only
+    when Entrade confirms it. A close no other source reports stays unless it moves more than `max_move` from
+    the last accepted close. Without agreement the session is left out: nothing is guessed.
+    Returns `(primary, fallback, rejected primary rows with a reason)`.
+    """
+    def closes(df: pd.DataFrame) -> Dict[pd.Timestamp, float]:
+        if df.empty:
+            return {}
+        return dict(zip(pd.to_datetime(df["date"]).dt.normalize(), df["close"].astype(float)))
+
+    def agree(a: Optional[float], b: Optional[float]) -> bool:
+        return bool(a and b and a > 0 and b > 0 and abs(a / b - 1.0) <= INDEX_CLOSE_TOL)
+
+    p, v = closes(primary), closes(fallback)
+    e = {pd.Timestamp(d): float(x) for d, x in referee.dropna().items()}
+    bad_primary: Dict[pd.Timestamp, str] = {}
+    bad_fallback: set = set()
+    last: Optional[float] = None
+    for day in sorted(set(p) | set(v)):
+        pc, vc, ec = p.get(day), v.get(day), e.get(day)
+        accepted: Optional[float] = None
+        if agree(pc, vc) or agree(pc, ec):
+            accepted = pc
+        elif agree(vc, ec):
+            accepted = vc
+            if pc is not None:
+                bad_primary[day] = "index_close_source_mismatch"
+        else:
+            reported = [x for x in (pc, vc, ec) if x]
+            if len(reported) == 1 and ec is None and (last is None or abs(reported[0] / last - 1.0) <= max_move):
+                accepted = reported[0]
+            else:
+                if pc is not None:
+                    bad_primary[day] = (
+                        "index_move_implausible" if len(reported) == 1 else "index_close_source_mismatch"
+                    )
+                bad_fallback.add(day)
+        last = accepted or last
+
+    def split(df: pd.DataFrame, bad: Any) -> Tuple[pd.DataFrame, pd.DataFrame]:
+        if df.empty or not bad:
+            return df, df.iloc[0:0]
+        mask = pd.to_datetime(df["date"]).dt.normalize().isin(set(bad))
+        return df.loc[~mask], df.loc[mask]
+
+    kept_p, rejected = split(primary, bad_primary)
+    kept_v, _ = split(fallback, bad_fallback)
+    if not rejected.empty:
+        rejected = rejected.assign(reason=pd.to_datetime(rejected["date"]).dt.normalize().map(bad_primary))
+    return kept_p, kept_v, rejected
+
+
+def index_move_issues(ohlcv: pd.DataFrame, max_move_by_index: Dict[str, float]) -> List[str]:
+    """Data-quality check on a stored dataset: index sessions whose move no price band allows."""
+    issues: List[str] = []
+    for ticker, limit in max_move_by_index.items():
+        s = ohlcv.loc[ohlcv["ticker"] == ticker].sort_values("date").set_index("date")["close"].astype(float)
+        move = s.pct_change()
+        issues += [f"{ticker} {str(d)[:10]}: {m:+.1%}" for d, m in move[move.abs() > limit].items()]
+    return issues
+
+
+def index_move_limits(universe_cfg: Dict[str, Any], risk_cfg: Dict[str, Any]) -> Dict[str, float]:
+    bands = risk_cfg["price_bands"]
+    return {s.ticker: float(bands[s.exchange]) + INDEX_MOVE_MARGIN for s in build_symbol_list(universe_cfg) if s.is_index}
 
 
 # ------------------------------------------------------------------------------------------ normalize
@@ -224,7 +308,11 @@ def normalize_symbol(
     gap_rows = 0
     gap_skipped = 0
     if not fallback.empty:
-        filled = fill_gaps_from_fallback(primary, fallback)
+        if sym.is_index:  # index points have no adjustment basis: take the close as published
+            missing = fallback.loc[~fallback["date"].isin(set(primary["date"]))]
+            filled = missing.assign(source=missing["source"].astype(str) + "_gapfill")
+        else:
+            filled = fill_gaps_from_fallback(primary, fallback)
         new = filled.loc[filled["source"].astype(str).str.endswith("_gapfill")]
         new = new.loc[new["date"] >= canon["date"].min()]
         if not new.empty:
@@ -354,13 +442,24 @@ def band_audit(df: pd.DataFrame, band: float) -> Dict[str, int]:
 
 # ------------------------------------------------------------------------------------------------ run
 def process_symbol(
-    sym: Symbol, p: pd.DataFrame, f: pd.DataFrame, start: datetime, end: datetime
+    sym: Symbol,
+    p: pd.DataFrame,
+    f: pd.DataFrame,
+    start: datetime,
+    end: datetime,
+    index_referee: Optional[pd.Series] = None,
+    index_max_move: float = 0.08,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, Dict[str, Any]]:
     """Normalize + validate one symbol's raw pulls; re-source defective CafeF sessions from VNDirect.
 
     Returns (clean canonical rows, quarantined rows, stats). Shared by the full crawl and the
     incremental daily refresh (ingestion/update_ohlcv_incremental.py) so both apply identical rules.
     """
+    rejected_index = pd.DataFrame()
+    if sym.is_index and not p.empty:
+        p, f, rejected_index = reconcile_index_closes(
+            p, f, index_referee if index_referee is not None else pd.Series(dtype=float), index_max_move
+        )
     canon, stats = normalize_symbol(sym, p, f)
     clean, quar, qcounts = validate_rows(canon, start, end, is_index=sym.is_index)
     bad_primary = quar.loc[quar["source"] == "cafef", "date"] if not quar.empty else pd.Series(dtype="datetime64[ns]")
@@ -379,6 +478,24 @@ def process_symbol(
         quar["repaired_from_fallback"] = quar["date"].isin(set(clean2["date"]))
         qcounts = {"primary_rows_rejected": qcounts, "after_fallback_repair": qcounts2}
         stats["primary_rows_repaired_from_vndirect"] = repaired
+    if not rejected_index.empty:
+        bad_rows, _ = normalize_symbol(sym, rejected_index, pd.DataFrame())
+        bad_rows = bad_rows.assign(
+            reason=bad_rows["date"].map(
+                dict(zip(pd.to_datetime(rejected_index["date"]).dt.normalize(), rejected_index["reason"]))
+            ),
+            repaired_from_fallback=bad_rows["date"].isin(set(clean["date"])),
+        )
+        quar = pd.concat([quar, bad_rows], ignore_index=True) if not quar.empty else bad_rows
+        stats["index_rows_rejected"] = {
+            d.strftime("%Y-%m-%d"): r for d, r in zip(bad_rows["date"], bad_rows["reason"])
+        }
+        for row in bad_rows.itertuples():
+            print(
+                f"::warning::{sym.ticker} {row.date:%Y-%m-%d}: CafeF close {row.close} rejected ({row.reason}); "
+                f"{'VNDirect used, confirmed by Entrade' if row.repaired_from_fallback else 'session left out'}",
+                flush=True,
+            )
     stats.update(
         {
             "exchange": sym.exchange,
@@ -406,6 +523,7 @@ def run_crawl(
     min_sessions = int(exp.get("min_valid_sessions", 250))
 
     symbols = build_symbol_list(universe_cfg)
+    index_limits = index_move_limits(universe_cfg, risk_cfg)
     if only:
         wanted = {t.upper() for t in only}
         symbols = [s for s in symbols if s.ticker in wanted]
@@ -443,7 +561,10 @@ def run_crawl(
     dropped: Dict[str, str] = {}
     for sym in symbols:
         p, f = raw.get(sym.ticker, (pd.DataFrame(), pd.DataFrame()))
-        clean, quar, stats = process_symbol(sym, p, f, start, end)
+        clean, quar, stats = process_symbol(
+            sym, p, f, start, end, fetch_index_referee(sym, start, end),
+            index_limits.get(sym.ticker, 0.08),
+        )
         canon = clean if not clean.empty else quar
         if not quar.empty:
             quarantines.append(quar)

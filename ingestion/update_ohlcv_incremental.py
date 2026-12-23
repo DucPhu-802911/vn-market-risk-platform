@@ -44,10 +44,13 @@ from ingestion.crawl_expanded_universe import (  # noqa: E402
     RateLimiter,
     Symbol,
     build_symbol_list,
+    fetch_index_referee,
     fetch_symbol_raw,
+    index_move_issues,
+    index_move_limits,
     process_symbol,
 )
-from risk.config import load_universe_config  # noqa: E402
+from risk.config import load_risk_config, load_universe_config  # noqa: E402
 from risk.trading_calendar import trading_day_on_or_before  # noqa: E402
 
 RAW_CLOSE_TOL = 0.005   # raw traded close may differ by rounding only
@@ -216,7 +219,8 @@ def merge_ticker(
 
 
 def _fetch_window(
-    symbols: List[Symbol], start: datetime, end: datetime, workers: int, max_rps: float
+    symbols: List[Symbol], start: datetime, end: datetime, workers: int, max_rps: float,
+    index_limits: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Tuple[pd.DataFrame, pd.DataFrame, Dict[str, Any]]]:
     limiter = RateLimiter(max_rps)
     local = threading.local()
@@ -224,7 +228,9 @@ def _fetch_window(
 
     def task(sym: Symbol) -> Tuple[str, pd.DataFrame, pd.DataFrame, Dict[str, Any]]:
         p, f = fetch_symbol_raw(sym, start, end, limiter, local)
-        clean, quar, stats = process_symbol(sym, p, f, start, end)
+        clean, quar, stats = process_symbol(
+            sym, p, f, start, end, fetch_index_referee(sym, start, end), (index_limits or {}).get(sym.ticker, 0.08)
+        )
         return sym.ticker, clean, quar, stats
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -269,7 +275,8 @@ def run_incremental(
         wanted = {t.upper() for t in only}
         symbols = [s for s in symbols if s.ticker in wanted]
 
-    fresh = _fetch_window(symbols, start, effective_end, workers, max_rps)
+    index_limits = index_move_limits(universe_cfg, load_risk_config())
+    fresh = _fetch_window(symbols, start, effective_end, workers, max_rps, index_limits)
 
     frames: List[pd.DataFrame] = []
     per_ticker: Dict[str, Any] = {}
@@ -298,6 +305,10 @@ def run_incremental(
     out["value_vnd"] = out["value_vnd"].astype("int64")
     out = out.sort_values(["ticker", "date"]).reset_index(drop=True)
 
+    dq_issues = index_move_issues(out, index_limits)
+    for issue in dq_issues:
+        print(f"::error::Implausible index move in the stored dataset: {issue}", flush=True)
+
     statuses: Dict[str, int] = {}
     for rep in per_ticker.values():
         statuses[rep["status"]] = statuses.get(rep["status"], 0) + 1
@@ -317,6 +328,7 @@ def run_incremental(
         "status_counts": statuses,
         "rejected": {tk: r for tk, r in per_ticker.items() if r["status"].startswith("rejected")},
         "rescaled": {tk: r["basis_factor"] for tk, r in per_ticker.items() if "basis_factor" in r},
+        "dq_issues": dq_issues,
         "seconds": round(time.monotonic() - t0, 1),
     }
 
@@ -377,6 +389,8 @@ def main() -> None:
         dataset, end, args.lookback_days, args.workers, args.max_rps, args.only
     )
     print(json.dumps(summary, indent=2, ensure_ascii=False, default=str))
+    if summary["dq_issues"]:
+        raise SystemExit("Implausible index moves in the stored dataset (see dq_issues); nothing should be published.")
 
 
 if __name__ == "__main__":
