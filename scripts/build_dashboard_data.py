@@ -27,8 +27,10 @@ if str(PROJECT_ROOT) not in sys.path:
 from brief.build_brief import INDEX_DISPLAY_NAMES, build_morning_briefs
 from data_loader import validate_price_frame
 from ingestion.broker_margin_debt import load_broker_margin_summary
+from ingestion.margin_lists.store import load_lists
 from ingestion.update_ohlcv_incremental import is_data_stale, last_completed_session_date
 from risk.config import load_alerts_config, load_risk_config, load_universe_config
+from risk.desk.proposals import regulatory_by_ticker
 from risk.loan_book import generate_synthetic_loan_book
 from risk.marginability.score import build_marginability_bundle_payload
 from risk.marginability.train import (
@@ -46,6 +48,7 @@ from risk.metrics import (
 )
 from risk.scoring import build_scorecard_records, compute_risk_scores, generate_alerts
 from risk.stress_test import run_canonical_stress_tests
+from risk.trading_calendar import closed_weekdays
 from risk.validation import (
     build_clean_adj_levels,
     run_survivorship_study,
@@ -517,6 +520,14 @@ def _summarize_band_anomalies(metrics_df: pd.DataFrame, outlier_abs: float) -> D
     }
 
 
+def _official_ineligible(scored_df: pd.DataFrame, as_of: pd.Timestamp) -> Dict[str, Dict[str, Any]]:
+    """Scorecard tickers on the official non-marginable lists announced on or before `as_of`."""
+    day = scored_df.loc[scored_df["date"] == as_of]
+    return regulatory_by_ticker(
+        load_lists(), as_of.date(), dict(zip(day["ticker"].astype(str), day["exchange"].astype(str)))
+    )
+
+
 def _write_bundle(bundle: Dict[str, Any], bundle_output: Path | str) -> Path:
     out_file = Path(bundle_output)
     out_file.parent.mkdir(parents=True, exist_ok=True)
@@ -616,7 +627,9 @@ def build_live_dashboard_bundle(
     t_gold_start = time.perf_counter()
     metrics_df, data_mode = compute_point_in_time_metrics(ohlcv_long, risk_cfg=risk_cfg, universe_cfg=universe_cfg)
     scored_df = compute_risk_scores(metrics_df, risk_cfg=risk_cfg)
-    scorecard = build_scorecard_records(scored_df, as_of_date=as_of_ts, risk_cfg=risk_cfg)
+    scorecard = build_scorecard_records(
+        scored_df, as_of_date=as_of_ts, risk_cfg=risk_cfg, regulatory=_official_ineligible(scored_df, as_of_ts)
+    )
     alerts = generate_alerts(scored_df, as_of_date=as_of_ts, alerts_cfg=alerts_cfg, risk_cfg=risk_cfg)
     t_gold_dur = round(time.perf_counter() - t_gold_start, 3)
     exchange_by_ticker = {str(r["ticker"]): str(r["exchange"]) for r in scorecard}
@@ -815,6 +828,7 @@ def build_live_dashboard_bundle(
             "project_name": "VN Market Risk Platform",
             "as_of_date": as_of_str,
             "last_completed_session": expected_session.isoformat(),
+            "exchange_holidays": closed_weekdays(),
             "market_timezone": str(exp_cfg.get("market_timezone", "Asia/Ho_Chi_Minh")),
             "market_close_cutoff": str(exp_cfg.get("market_close_cutoff", "15:30")),
             "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -940,7 +954,9 @@ def build_legacy_dashboard_bundle(
         benchmark_col=benchmark_col,
     )
     scored_df = compute_risk_scores(metrics_df, risk_cfg=risk_cfg)
-    scorecard = build_scorecard_records(scored_df, as_of_date=as_of_ts, risk_cfg=risk_cfg)
+    scorecard = build_scorecard_records(
+        scored_df, as_of_date=as_of_ts, risk_cfg=risk_cfg, regulatory=_official_ineligible(scored_df, as_of_ts)
+    )
     alerts = generate_alerts(scored_df, as_of_date=as_of_ts, alerts_cfg=alerts_cfg, risk_cfg=risk_cfg)
     t_gold_dur = round(time.perf_counter() - t_gold_start, 3)
 
@@ -1125,6 +1141,7 @@ def build_legacy_dashboard_bundle(
             "project_name": "VN Market Risk Platform",
             "as_of_date": as_of_str,
             "last_completed_session": expected_session.isoformat(),
+            "exchange_holidays": closed_weekdays(),
             "market_timezone": str(exp_cfg.get("market_timezone", "Asia/Ho_Chi_Minh")),
             "market_close_cutoff": str(exp_cfg.get("market_close_cutoff", "15:30")),
             "generated_at": generated_at,

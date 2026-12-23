@@ -309,7 +309,7 @@ def test_daily_ingest_and_heavy_workflow_wiring() -> None:
     idx_dbx = _find_idx("ingestion/trigger_databricks_job.py")
     assert idx_inc < idx_con < idx_bld < idx_pub < idx_dbx
 
-    # New Phase 1 daily steps must be non-fatal, warn on failure, and run before publish
+    # New Phase 1 daily steps must be non-fatal, warn on failure, and run before the prices and bundle that use them
     for needle in (
         "ingestion.margin_lists.hnx",
         "ingestion.margin_lists.hose --daily",
@@ -318,7 +318,7 @@ def test_daily_ingest_and_heavy_workflow_wiring() -> None:
     ):
         idx = _find_idx(needle)
         step = steps[idx]
-        assert idx_bld < idx < idx_pub, f"{needle} must run after build and before publish"
+        assert idx < idx_inc, f"{needle} must run before the price refresh and the bundle build"
         assert step.get("continue-on-error") is True, f"{needle} must be non-fatal"
         assert "::warning::" in (step.get("run") or ""), f"{needle} must emit ::warning:: on failure"
 

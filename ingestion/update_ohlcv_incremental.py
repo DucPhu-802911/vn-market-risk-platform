@@ -12,7 +12,9 @@ market close we only need the last few sessions, so this script:
      A factor other than 1.0 means a dividend / bonus issue / split re-adjusted the source history,
      so the stored adj_close history is rescaled by that factor (returns stay exact). Inconsistent
      factors reject the window for that ticker.
-3. Rejected tickers keep their stored history (they are simply not advanced that day) and are
+3. Applies `data/ohlcv_corrections.csv` to the stored rows and to the fresh window, and adds to it any new
+   corporate action that CafeF left unadjusted, once two other sources confirm it (`ohlcv_corrections`).
+4. Rejected tickers keep their stored history (they are simply not advanced that day) and are
    reported; nothing is ever fabricated.
 
 Usage:
@@ -44,10 +46,15 @@ from ingestion.crawl_expanded_universe import (  # noqa: E402
     RateLimiter,
     Symbol,
     build_symbol_list,
+    fetch_index_referee,
     fetch_symbol_raw,
+    index_move_issues,
+    index_move_limits,
     process_symbol,
 )
-from risk.config import load_universe_config  # noqa: E402
+from ingestion.ohlcv_corrections import apply_corrections, find_new_corrections, load_corrections  # noqa: E402
+from risk.config import load_risk_config, load_universe_config  # noqa: E402
+from risk.trading_calendar import trading_day_on_or_before  # noqa: E402
 
 RAW_CLOSE_TOL = 0.005   # raw traded close may differ by rounding only
 BASIS_TOL = 0.005       # adj/raw factors must agree within 0.5% across the overlap
@@ -77,7 +84,8 @@ def last_completed_session_date(
     """Return the last COMPLETED Vietnam session date, independent of machine local timezone.
 
     Today's date is eligible only once local time in `market_timezone` (config/universe.yml) is
-    >= `market_close_cutoff` (e.g. 15:30 ICT); otherwise yesterday. Weekend dates step back to Friday.
+    >= `market_close_cutoff` (e.g. 15:30 ICT); otherwise yesterday. Weekends and exchange holidays
+    (config/trading_holidays.yml) step back to the session before.
     """
     exp = (universe_cfg if universe_cfg is not None else load_universe_config()).get("expanded_universe", {})
     tz_str = tz_name or str(exp.get("market_timezone", "Asia/Ho_Chi_Minh"))
@@ -90,9 +98,7 @@ def last_completed_session_date(
         now = now.replace(tzinfo=timezone.utc)
     local_now = now.astimezone(tz)
     d = local_now.date() if (local_now.hour, local_now.minute) >= (cut_h, cut_m) else local_now.date() - timedelta(days=1)
-    while d.weekday() >= 5:
-        d -= timedelta(days=1)
-    return d
+    return trading_day_on_or_before(d)
 
 
 def is_data_stale(
@@ -216,7 +222,8 @@ def merge_ticker(
 
 
 def _fetch_window(
-    symbols: List[Symbol], start: datetime, end: datetime, workers: int, max_rps: float
+    symbols: List[Symbol], start: datetime, end: datetime, workers: int, max_rps: float,
+    index_limits: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Tuple[pd.DataFrame, pd.DataFrame, Dict[str, Any]]]:
     limiter = RateLimiter(max_rps)
     local = threading.local()
@@ -224,7 +231,9 @@ def _fetch_window(
 
     def task(sym: Symbol) -> Tuple[str, pd.DataFrame, pd.DataFrame, Dict[str, Any]]:
         p, f = fetch_symbol_raw(sym, start, end, limiter, local)
-        clean, quar, stats = process_symbol(sym, p, f, start, end)
+        clean, quar, stats = process_symbol(
+            sym, p, f, start, end, fetch_index_referee(sym, start, end), (index_limits or {}).get(sym.ticker, 0.08)
+        )
         return sym.ticker, clean, quar, stats
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -261,6 +270,8 @@ def run_incremental(
         effective_end = min(req_end, cutoff_dt)
 
     stored = pd.read_csv(dataset_path, parse_dates=["date"])
+    corrections = load_corrections(dataset_path.with_name("ohlcv_corrections.csv"))
+    stored = apply_corrections(stored, corrections)
     stored_last = stored["date"].max()
     start = min((stored_last - timedelta(days=lookback_days)).to_pydatetime(), effective_end)
 
@@ -269,7 +280,8 @@ def run_incremental(
         wanted = {t.upper() for t in only}
         symbols = [s for s in symbols if s.ticker in wanted]
 
-    fresh = _fetch_window(symbols, start, effective_end, workers, max_rps)
+    index_limits = index_move_limits(universe_cfg, load_risk_config())
+    fresh = _fetch_window(symbols, start, effective_end, workers, max_rps, index_limits)
 
     frames: List[pd.DataFrame] = []
     per_ticker: Dict[str, Any] = {}
@@ -288,15 +300,23 @@ def run_incremental(
         if not clean.empty:
             clean["date"] = pd.to_datetime(clean["date"])
             # Defense in depth: never accept fresh rows dated after the completed-session cutoff.
-            clean = clean.loc[clean["date"] <= cutoff_ts]
+            clean = apply_corrections(clean.loc[clean["date"] <= cutoff_ts], corrections)
         merged, rep = merge_ticker(old.reset_index(drop=True), clean)
         per_ticker[tk] = rep
         frames.append(merged)
 
     out = pd.concat(frames, ignore_index=True)[OUTPUT_COLUMNS]
+    recent = out.loc[out["date"] >= pd.Timestamp(start)]
+    known = len(corrections)
+    corrections, unadjusted = find_new_corrections(recent, dataset_path.parent)
+    out = apply_corrections(out, corrections)
     out["volume"] = out["volume"].astype("int64")
     out["value_vnd"] = out["value_vnd"].astype("int64")
     out = out.sort_values(["ticker", "date"]).reset_index(drop=True)
+
+    dq_issues = index_move_issues(out, index_limits)
+    for issue in dq_issues:
+        print(f"::error::Implausible index move in the stored dataset: {issue}", flush=True)
 
     statuses: Dict[str, int] = {}
     for rep in per_ticker.values():
@@ -317,6 +337,9 @@ def run_incremental(
         "status_counts": statuses,
         "rejected": {tk: r for tk, r in per_ticker.items() if r["status"].startswith("rejected")},
         "rescaled": {tk: r["basis_factor"] for tk, r in per_ticker.items() if "basis_factor" in r},
+        "dq_issues": dq_issues,
+        "corrections_added": len(corrections) - known,
+        "unconfirmed_adjustments": unadjusted,
         "seconds": round(time.monotonic() - t0, 1),
     }
 
@@ -324,6 +347,7 @@ def run_incremental(
         statuses.get("appended", 0)
         + statuses.get("rescaled_and_appended", 0)
         + statuses.get("corrected_last_session", 0)
+        + len(corrections) - known
         > 0
     )
     if changed:
@@ -377,6 +401,8 @@ def main() -> None:
         dataset, end, args.lookback_days, args.workers, args.max_rps, args.only
     )
     print(json.dumps(summary, indent=2, ensure_ascii=False, default=str))
+    if summary["dq_issues"]:
+        raise SystemExit("Implausible index moves in the stored dataset (see dq_issues); nothing should be published.")
 
 
 if __name__ == "__main__":

@@ -5,20 +5,20 @@
   "violations_since": "2026-12-08",
   "until": "2026-12-22",
   "min_year": 2018,
-  "disclosure_events_total": 4305,
+  "disclosure_events_total": 4070,
   "disclosure_events_unique_tickers": 607,
   "rows_by_event_type": {
     "audit_disclaimer": 1,
     "audit_qualified": 25,
-    "control": 116,
+    "control": 62,
     "late_filing": 745,
     "loss_after_tax": 2978,
-    "restriction": 68,
-    "suspension": 38,
-    "warning": 334
+    "restriction": 46,
+    "suspension": 20,
+    "warning": 193
   },
   "rows_by_source": {
-    "ssi_iboard": 320,
+    "ssi_iboard": 85,
     "hsx_violations": 4,
     "hsx_issuer_news": 954,
     "hsx_stock_status": 49,

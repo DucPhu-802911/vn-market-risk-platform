@@ -44,7 +44,7 @@ The platform also runs a daily **margin-list risk desk**. Under Vietnamese regul
 5. **Full-market data and official lists** (Phase 1):
    - Daily OHLCV for all listed HOSE + HNX common stocks: **711** tickers, **1,136,609** rows, **647** quarantined rows (`data/full_market_audit.json`). This is separate from the 100-ticker dashboard universe.
    - Official non-marginable lists parsed from exchange sources with a source URL per row: **4,643** rows announced 2018-01-05 → 2026-12-02 (HNX: 34 full-list dates; HOSE: 20 full-list dates plus addition and removal notices) (`data/margin_ineligible_lists.csv`).
-   - Corporate disclosure events: **4,144** events for **607** tickers (`data/disclosures_audit.json`).
+   - Corporate disclosure events: **4,070** events for **607** tickers (`data/disclosures_audit.json`).
 6. **Marginability forecast** (Phase 2):
    - Forecast which currently marginable stocks will be **newly added** to the next quarterly official list, with removals as a secondary task.
    - Walk-forward evaluation must enforce label maturity: a training row is usable at fold `t` only if `as_of < t` and its next list was announced by `t`.

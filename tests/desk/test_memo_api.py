@@ -520,13 +520,19 @@ def test_eod_memo_skips_policy_approved_after_session() -> None:
 
     repo = _InMemoryMemoRepo()
     snap = repo.call_snapshots[0]
-    res = publish_daily_memo(
+    late = dict(
         repo=repo, workspace_id=repo.demo_ws_id, as_of=date(2026, 12, 11), run_id=repo.run_id,
         policy_id=repo.pol_v1_id, proposals=repo.proposals, call_rows=snap["rows"], lists=None, events=None,
-        retriever=HybridRetriever(load_index(), embed_query=None),
+        retriever=HybridRetriever(load_index(), embed_query=None), expected_snapshot_id=snap["id"],
         policy_as_of=date(2026, 12, 11), policy_approved_at="2026-12-11T18:30:00+00:00",  # 01:30 ICT on the 12th
     )
-    assert res == {"status": "skipped", "skip_reason": "policy_after_as_of"} and repo.memos == []
+    skipped = {"status": "skipped", "skip_reason": "policy_after_as_of"}
+    assert publish_daily_memo(**late) == skipped and repo.memos == []
+    # A policy that takes effect after the session never feeds the memo, allowance or not.
+    assert publish_daily_memo(**{**late, "policy_as_of": date(2026, 12, 12)}, allow_post_session_approval=True) == skipped
+    # The live EOD run after midnight: the calls already use this policy, so the memo must not stay a day behind (M11).
+    assert publish_daily_memo(**late, allow_post_session_approval=True)["status"] == "published"
+    assert len(repo.memos) == 1
 
 
 def test_eod_memo_of_a_superseded_run_never_replaces_the_newer_runs_memo() -> None:

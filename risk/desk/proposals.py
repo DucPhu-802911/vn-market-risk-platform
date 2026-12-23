@@ -249,6 +249,21 @@ def official_ineligibility_details_at(
     return details
 
 
+def regulatory_by_ticker(
+    lists: pd.DataFrame | None, as_of: date, exchange_by_ticker: Mapping[str, str]
+) -> dict[str, dict[str, Any]]:
+    """Official citation per ticker known at ``as_of``, from its own exchange's list or, failing that, another
+    exchange's (a ticker that has just changed venue is still barred by the list it was put on)."""
+    details = official_ineligibility_details_at(lists, as_of)
+    out: dict[str, dict[str, Any]] = {}
+    for ticker, exchange in exchange_by_ticker.items():
+        own = details.get((_normalize_exchange(exchange).upper(), ticker))
+        hit = own or next((d for (_, tk), d in details.items() if tk == ticker), None)
+        if hit:
+            out[ticker] = hit
+    return out
+
+
 def _official_list_coverage_at(lists: pd.DataFrame | None, as_of: date) -> set[str]:
     """Require a cited full-list baseline visible at as_of, not merely isolated deltas."""
     required = {"announce_date", "exchange", "list_type", "source_url", "ticker"}

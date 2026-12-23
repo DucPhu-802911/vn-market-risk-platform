@@ -83,6 +83,12 @@ def _make_policy(
     return PolicySnapshot(version=version, items=policy_items)
 
 
+def _approved_basis_cfg() -> dict[str, Any]:
+    """The older basis (haircut collateral), still selectable: these tests pin its arithmetic."""
+    cfg = load_desk_workflow_config()
+    return {**cfg, "calls": {**cfg["calls"], "ltv_basis": "approved_collateral"}}
+
+
 def _prices_df(rows: list[dict[str, Any]]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
@@ -123,8 +129,9 @@ def test_market_value_positions_require_freezing_before_price_changes(
     assert later.approved_collateral_now_vnd == 250_000_000
     assert later.approved_collateral_stress_vnd == 225_000_000
     assert later.loan_vnd == base.loan_vnd == 340_000_000
-    assert later.status_now == later.status_stress == CallStatus.FORCE_SELL
-    assert later.shortfall_vnd == 182_500_000
+    assert later.status_now == CallStatus.OK  # 340 / 500
+    assert later.status_stress == CallStatus.MARGIN_CALL  # 340 / 450
+    assert later.shortfall_vnd == 25_000_000
     assert json.dumps(accounts, sort_keys=True) == before
     assert json.dumps(book.accounts, sort_keys=True) == frozen_before
 
@@ -183,8 +190,7 @@ def test_calls_use_approved_policy_and_exchange_band() -> None:
     """
     as_of = date(2026, 12, 11)
     risk_cfg = load_risk_config()
-    desk_cfg = load_desk_workflow_config()
-    assert desk_cfg["calls"]["ltv_basis"] == "approved_collateral"
+    desk_cfg = _approved_basis_cfg()
     assert desk_cfg["calls"]["stress_sessions"] == 1
 
     approved_v1 = _make_policy(
@@ -314,7 +320,7 @@ def test_call_boundaries_zero_capacity_and_units() -> None:
 
     as_of = date(2026, 12, 11)
     risk_cfg = load_risk_config()
-    desk_cfg = load_desk_workflow_config()
+    desk_cfg = _approved_basis_cfg()
 
     policy = _make_policy(
         [
@@ -427,7 +433,7 @@ def test_call_boundaries_zero_capacity_and_units() -> None:
 def test_book_is_stable_and_unpriced_holdings_are_flagged() -> None:
     """Seed 42 generates all 5,000 accounts; approvals never regenerate loans; missing prices -> DATA_MISSING."""
     risk_cfg = load_risk_config()
-    desk_cfg = load_desk_workflow_config()
+    desk_cfg = _approved_basis_cfg()
     base_as_of = date(2026, 12, 10)
     next_as_of = date(2026, 12, 11)
 
@@ -560,7 +566,7 @@ def test_sorting_tie_breakers_and_zero_lookahead_raw_close() -> None:
     """Warnings sort by shortfall desc, FORCE_SELL before MARGIN_CALL, account_id asc; raw close only."""
     as_of = date(2026, 12, 11)
     risk_cfg = load_risk_config()
-    desk_cfg = load_desk_workflow_config()
+    desk_cfg = _approved_basis_cfg()
 
     policy = _make_policy(
         [
@@ -708,7 +714,7 @@ def test_call_row_contract_rejects_unpriced_as_ok() -> None:
 def test_mixed_positions_cash_unshocked_and_config_validation() -> None:
     as_of = date(2026, 12, 11)
     risk_cfg = load_risk_config()
-    desk_cfg = load_desk_workflow_config()
+    desk_cfg = _approved_basis_cfg()
 
     # Note: UNLISTED is intentionally absent from policy.items -> must default to 0% approved ratio.
     policy = _make_policy(
@@ -1299,3 +1305,46 @@ def test_conflicting_data_mode_overrides_and_row_labels_are_rejected() -> None:
     )
     with pytest.raises(ValueError, match="data_mode"):
         build_call_list(as_of, shs_accounts, unlabelled_live_prices, policy, risk_cfg, desk_cfg, data_mode="   ")
+
+
+def test_status_uses_market_ltv_like_the_stress_engine() -> None:
+    """A Tier A client borrowing its full approved 50% has a market LTV of 50%: no call (audit H2).
+
+    The same accounts give the same call and force-sell counts as the STRS engine with a zero shock.
+    """
+    as_of = date(2026, 12, 11)
+    risk_cfg = load_risk_config()
+    desk_cfg = load_desk_workflow_config()
+    assert desk_cfg["calls"]["ltv_basis"] == "market_collateral"
+    policy = _make_policy([("HNX", "SHS", Decimal("50")), ("HOSE", "DGC", Decimal("0"))], as_of=as_of)
+    prices = _prices_df([
+        {"date": as_of, "ticker": "SHS", "exchange": "HNX", "close": 20.0},
+        {"date": as_of, "ticker": "DGC", "exchange": "HOSE", "close": 50.0},
+    ])
+    loans = {"AT-LIMIT": 500, "OVER-LIMIT": 613, "CALL": 700, "FORCE": 850}
+    accounts = [
+        {"account_id": k, "loan_vnd": v * 1_000_000, "positions": [{"ticker": "SHS", "exchange": "HNX", "quantity": 50_000}]}
+        for k, v in loans.items()
+    ] + [{"account_id": "BARRED", "loan_vnd": 400_000_000, "positions": [{"ticker": "DGC", "exchange": "HOSE", "quantity": 20_000}]}]
+    rows = {r.account_id: r for r in build_call_list(as_of, accounts, prices, policy, risk_cfg, desk_cfg).rows}
+
+    assert {k: r.status_now.value for k, r in rows.items()} == {
+        "AT-LIMIT": "OK", "OVER-LIMIT": "OK", "CALL": "MARGIN_CALL", "FORCE": "FORCE_SELL", "BARRED": "OK",
+    }
+    assert rows["OVER-LIMIT"].ltv_now == rows["OVER-LIMIT"].market_ltv_now == pytest.approx(0.613)
+    over_limit = {k for k, r in rows.items() if r.loan_vnd > r.approved_collateral_now_vnd}
+    assert over_limit == {"OVER-LIMIT", "CALL", "FORCE", "BARRED"}
+
+    engine = run_custom_stress_test(
+        [
+            {
+                "account_id": a["account_id"], "loan_mn_vnd": a["loan_vnd"] / 1e6, "collateral_mn_vnd": 1000.0,
+                "positions": [{"ticker": p["ticker"], "exchange": p["exchange"], "sector": "", "market_value_mn_vnd": 1000.0}
+                              for p in a["positions"]],
+            }
+            for a in accounts
+        ],
+        shock_pct=0.0, floor_lock_days=0, risk_cfg=risk_cfg,
+    )
+    assert engine["accounts_called"] == 2
+    assert engine["accounts_force_sell"] == 1

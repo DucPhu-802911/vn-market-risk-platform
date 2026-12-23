@@ -5,7 +5,7 @@ Zero look-ahead: cross-sectional percentile ranks at date `t` use strictly date 
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -162,8 +162,14 @@ def build_scorecard_records(
     scored_df: pd.DataFrame,
     as_of_date: pd.Timestamp,
     risk_cfg: Optional[Dict[str, Any]] = None,
+    regulatory: Optional[Mapping[str, Mapping[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Format the latest trading date's scored table into `dashboard_bundle.json` scorecard rows."""
+    """Format the latest trading date's scored table into `dashboard_bundle.json` scorecard rows.
+
+    `regulatory` maps a ticker to its citation on the official non-marginable list known at `as_of_date`
+    (`regulatory_by_ticker`). Those rows get `regulatory_ineligible: true`, the citation, and a margin ratio of
+    0%; `risk_score` / `risk_tier` stay what the model says and `model_margin_ratio` keeps the tier's ratio.
+    """
     risk_cfg = risk_cfg or load_risk_config()
     weights = {k: float(v) for k, v in risk_cfg["weights"].items()}
     day_df = scored_df.loc[scored_df["date"] == pd.Timestamp(as_of_date)].sort_values(
@@ -172,6 +178,11 @@ def build_scorecard_records(
 
     records: List[Dict[str, Any]] = []
     for _, row in day_df.iterrows():
+        reg = (regulatory or {}).get(str(row["ticker"]))
+        tier_ratio = int(row["suggested_margin_ratio"])
+        reasons = _build_top_reasons(row, weights)
+        if reg:
+            reasons.insert(0, f"Officially non-marginable on {reg['exchange']} (announced {reg['announce_date']})")
         records.append(
             {
                 "ticker": str(row["ticker"]),
@@ -203,8 +214,13 @@ def build_scorecard_records(
                 "score_change_5d": round(float(row["score_change_5d"]), 2),
                 "risk_tier": str(row["risk_tier"]),
                 "prev_tier_5d": str(row["prev_tier_5d"]),
-                "suggested_margin_ratio": int(row["suggested_margin_ratio"]),
-                "reasons": _build_top_reasons(row, weights),
+                "suggested_margin_ratio": 0 if reg else tier_ratio,
+                "model_margin_ratio": tier_ratio,
+                "regulatory_ineligible": bool(reg),
+                "regulatory": {
+                    k: str(reg.get(k, "")) for k in ("exchange", "announce_date", "reason_code", "reason_text", "source_url")
+                } if reg else None,
+                "reasons": reasons,
                 "pct_ranks": {
                     "vol_20d": round(float(row["pct_vol_20d"]), 1),
                     "adtv_20d_inv": round(float(row["pct_adtv_20d_inv"]), 1),
@@ -225,7 +241,11 @@ def generate_alerts(
     risk_cfg: Optional[Dict[str, Any]] = None,
     lookback_sessions: int = 10,
 ) -> List[Dict[str, Any]]:
-    """Generate structured risk alerts from recent sessions strictly using `config/alerts.yml`."""
+    """Every risk alert of the recent sessions, strictly using `config/alerts.yml` (never truncated).
+
+    A downgrade, score jump or high-risk entry is raised once, on the session where it happens: the row is
+    compared with the ticker's previous session, so a condition that persists is not repeated every day.
+    """
     alerts_cfg = alerts_cfg or load_alerts_config()
     risk_cfg = risk_cfg or load_risk_config()
     rules = alerts_cfg.get("alerts", {})
@@ -234,9 +254,13 @@ def generate_alerts(
     all_dates = sorted(scored_df["date"].unique())
     target_ts = pd.Timestamp(as_of_date)
     eligible_dates = [d for d in all_dates if pd.Timestamp(d) <= target_ts][-lookback_sessions:]
-    recent_df = scored_df.loc[scored_df["date"].isin(eligible_dates)].sort_values(
+    history = scored_df.loc[scored_df["date"] <= target_ts].sort_values(["ticker", "date"])
+    before = history.groupby("ticker")[["risk_tier", "risk_score", "score_change_5d"]].shift(1).add_prefix("prev_")
+    recent_df = history.join(before)
+    recent_df = recent_df.loc[recent_df["date"].isin(eligible_dates)].sort_values(
         ["date", "risk_score"], ascending=[False, False]
     )
+    min_adtv = float(risk_cfg["min_adtv_eligible_bn_vnd"])
 
     alerts: List[Dict[str, Any]] = []
     seen_keys: set[Tuple[str, str, str]] = set()
@@ -286,7 +310,9 @@ def generate_alerts(
         sector = str(row["sector"])
         score = float(row["risk_score"])
         curr_tier = str(row["risk_tier"])
-        prev_tier = str(row["prev_tier_5d"])
+        first_session = pd.isna(row["prev_risk_score"])
+        prev_tier = curr_tier if first_session else str(row["prev_risk_tier"])
+        prev_score = score if first_session else float(row["prev_risk_score"])
         score_chg = float(row["score_change_5d"])
         floor_streak = int(row["floor_streak"])
         vol_ratio = float(row["volume_spike_ratio"]) if pd.notna(row["volume_spike_ratio"]) else 1.0
@@ -296,16 +322,19 @@ def generate_alerts(
         if r_td.get("enabled", True) and TIER_ORDER.get(curr_tier, 0) > TIER_ORDER.get(prev_tier, 0):
             old_m = int(tiers_cfg[prev_tier]["margin_ratio"])
             new_m = int(tiers_cfg[curr_tier]["margin_ratio"])
+            title = f"{ticker} downgraded {prev_tier} -> {curr_tier} (Margin cut {old_m}% -> {new_m}%)"
+            adtv = float(row["adtv_20d_bn_vnd"])
+            by_liquidity = adtv < min_adtv
             _add_alert(
                 dt_str,
                 ticker,
                 sector,
                 "TIER_DOWNGRADE",
                 str(r_td.get("severity", "HIGH")),
-                f"{ticker} downgraded {prev_tier} -> {curr_tier} (Margin cut {old_m}% -> {new_m}%)",
-                score,
-                float(tiers_cfg[prev_tier]["max_score"]),
-                "Risk Score",
+                f"{title}: ADTV below the {min_adtv:g} bn VND minimum" if by_liquidity else title,
+                adtv if by_liquidity else score,
+                min_adtv if by_liquidity else float(tiers_cfg[prev_tier]["max_score"]),
+                "ADTV 20D (bn VND)" if by_liquidity else "Risk Score",
             )
 
         # 2. FLOOR_STREAK
@@ -327,7 +356,8 @@ def generate_alerts(
         # 3. SCORE_SPIKE_5D
         r_ss = rules.get("score_spike_5d", {})
         min_delta = float(r_ss.get("min_delta", 10.0))
-        if r_ss.get("enabled", True) and score_chg >= min_delta:
+        already_up = pd.notna(row["prev_score_change_5d"]) and float(row["prev_score_change_5d"]) >= min_delta
+        if r_ss.get("enabled", True) and score_chg >= min_delta and not already_up:
             _add_alert(
                 dt_str,
                 ticker,
@@ -359,7 +389,7 @@ def generate_alerts(
         # 5. HIGH_RISK_ENTRY
         r_hr = rules.get("high_risk_entry", {})
         min_score = float(r_hr.get("min_score", 75.0))
-        if r_hr.get("enabled", True) and score >= min_score and float(row["prev_risk_score_5d"]) < min_score:
+        if r_hr.get("enabled", True) and score >= min_score and prev_score < min_score:
             _add_alert(
                 dt_str,
                 ticker,
@@ -374,5 +404,4 @@ def generate_alerts(
 
     severity_rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
     alerts.sort(key=lambda a: (a["date"], -severity_rank.get(a["severity"], 9)), reverse=True)
-    max_alerts = int(alerts_cfg.get("max_alerts", 40))
-    return alerts[:max_alerts]
+    return alerts

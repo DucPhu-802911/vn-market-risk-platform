@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 import json
 import os
@@ -38,6 +38,7 @@ def _render_brief_html(brief_dict: Dict[str, Any], is_stale: bool, data_mode: st
     )
 
 
+ICT = timezone(timedelta(hours=7))
 ARCHIVE_MANIFEST = "archive_manifest.json"
 _DATED_PAGE = re.compile(r"^\d{4}-\d{2}-\d{2}\.html$")
 _ARCHIVE_NAV = (
@@ -58,7 +59,7 @@ def _archive_entry(brief: Dict[str, Any]) -> Dict[str, Any]:
         "index_change_pct": float(idx[0].get("change_pct") or 0.0),
         "advances": int(breadth.get("advances", 0)),
         "declines": int(breadth.get("declines", 0)),
-        "alerts": len(brief.get("risk_alerts") or []),
+        "alerts": int(brief.get("risk_alerts_total", 0)),
     }
 
 
@@ -227,6 +228,7 @@ def build_morning_briefs(
     ew_code: str = "HNX30_EW",
     universe_label: str = "HNX30",
     max_signals: int = 6,
+    built_at: Optional[datetime] = None,
 ) -> List[Dict[str, Any]]:
     """Build structured morning briefs + rendered HTML for the latest `num_days` trading dates.
 
@@ -236,6 +238,7 @@ def build_morning_briefs(
     Section 1 shows every listed index plus an equal-weight index (`ew_code`) built from the scored rows'
     clean daily returns (unadjusted corporate-action sessions are already excluded there).
     """
+    built_at_str = (built_at or datetime.now(ICT)).astimezone(ICT).isoformat(timespec="minutes")
     prices = price_df.sort_index()
     if index_cols is None:
         idx_codes = [benchmark_col] if benchmark_col in prices.columns else []
@@ -258,7 +261,6 @@ def build_morning_briefs(
     briefs: List[Dict[str, Any]] = []
     for dt in target_dates:
         dt_str = dt.strftime("%Y-%m-%d")
-        gen_dt = (dt + timedelta(days=1)).strftime("%Y-%m-%dT07:30:00+07:00")
         day_df = scored_df.loc[scored_df["date"] == dt].copy()
 
         # 1. Indices summary (every real index printed on `dt`, then the equal-weight universe index)
@@ -352,12 +354,12 @@ def build_morning_briefs(
         main_name = INDEX_DISPLAY_NAMES.get(indices_summary[0]["code"], indices_summary[0]["code"]) if indices_summary else "Index"
         headline = (
             f"{main_name} {main_chg:+.2f}% | Breadth {advances}/{declines} | "
-            f"{len(risk_alerts)} Risk Alert{'s' if len(risk_alerts) != 1 else ''}"
+            f"{len(day_alerts)} Risk Alert{'s' if len(day_alerts) != 1 else ''}"
         )
 
         brief_entry: Dict[str, Any] = {
             "date": dt_str,
-            "generated_at": gen_dt,
+            "generated_at": built_at_str,
             "status": "STALE" if is_stale else "FRESH",
             "universe_label": universe_label,
             "headline": headline,
@@ -368,6 +370,7 @@ def build_morning_briefs(
             "top_turnover": top_turnover,
             "unusual_signals": unusual_signals,
             "risk_alerts": risk_alerts,
+            "risk_alerts_total": len(day_alerts),
         }
         brief_entry["guarded_summary"] = generate_guarded_summary(brief_entry, use_llm=use_llm)
         brief_entry["html"] = _render_brief_html(brief_entry, is_stale=is_stale, data_mode=data_mode)
