@@ -218,7 +218,8 @@ class CallDataQuality(str, Enum):
 
 
 class LtvBasis(str, Enum):
-    APPROVED_COLLATERAL = "approved_collateral"
+    MARKET_COLLATERAL = "market_collateral"
+    APPROVED_COLLATERAL = "approved_collateral"  # snapshots stored before 2026-12-24
 
 
 class ExportPackageKind(str, Enum):

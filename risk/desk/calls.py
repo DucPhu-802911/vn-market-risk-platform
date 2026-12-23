@@ -1,13 +1,14 @@
 """Account early-warning call list computation under the approved margin policy (Phase 3 Task 3).
 
 Conventions & invariants:
-- Approved collateral = ``cash + sum(quantity * raw_price_vnd * approved_ratio_pct / 100)``.
-  Desk LTV uses approved collateral as its denominator (``ltv_basis: approved_collateral`` in
-  ``config/desk_workflow.yml``). Gross market LTV is computed and reported separately for
-  comparison with existing BOOK/STRS metrics.
+- Status, ``ltv_*`` and shortfall use collateral at market value (``ltv_basis: market_collateral`` in
+  ``config/desk_workflow.yml``), like the BOOK/STRS stress engine. Applying the 70/85% thresholds to
+  already haircut collateral would count the margin ratio twice.
+- Approved collateral = ``cash + sum(quantity * raw_price_vnd * approved_ratio_pct / 100)`` is the approved
+  lending value, reported separately: a loan above ``approved_collateral_now_vnd`` is over its approved limit.
 - Pending/draft ratios never enter call calculations; only the passed approved ``PolicySnapshot``
   determines margin ratios.
-- Shortfall = ``max(0, loan_vnd - call_ltv * approved_collateral_stress_vnd)`` (cash repayment
+- Shortfall = ``max(0, loan_vnd - call_ltv * stressed collateral on that basis)`` (cash repayment
   amount in exact integer VND, distinct from the stress engine's liquidation-loss estimate).
 - Daily stress applies ``stress_sessions`` (pinned to 1) exchange price-band drop(s) exactly once
   per holding via ``risk.stress_test.stress_account_positions``; cash is unshocked and 0% ratios
@@ -346,7 +347,7 @@ def verify_call_snapshot_content_hash(
 def _extract_calls_config(desk_cfg: Mapping[str, Any] | None) -> tuple[LtvBasis, int]:
     cfg = desk_cfg if desk_cfg is not None else load_desk_workflow_config()
     sub = cfg.get("calls") if isinstance(cfg.get("calls"), Mapping) else cfg
-    raw_basis = str(sub.get("ltv_basis", LtvBasis.APPROVED_COLLATERAL.value)).strip()
+    raw_basis = str(sub.get("ltv_basis", LtvBasis.MARKET_COLLATERAL.value)).strip()
     try:
         ltv_basis = LtvBasis(raw_basis)
     except ValueError as exc:
@@ -739,17 +740,17 @@ def _read_account_vnd(account: Mapping[str, Any], vnd_key: str, mn_key: str, *, 
 
 def _classify_status(
     loan_vnd: int,
-    approved_coll_vnd: int,
+    collateral_vnd: int,
     call_ltv: Decimal,
     force_sell_ltv: Decimal,
 ) -> CallStatus:
     """Exact Decimal threshold classification (inclusive >= at call_ltv and force_sell_ltv)."""
     if loan_vnd == 0:
         return CallStatus.OK
-    if approved_coll_vnd <= 0:
+    if collateral_vnd <= 0:
         return CallStatus.FORCE_SELL
     loan_dec = Decimal(loan_vnd)
-    coll_dec = Decimal(approved_coll_vnd)
+    coll_dec = Decimal(collateral_vnd)
     if loan_dec >= force_sell_ltv * coll_dec:
         return CallStatus.FORCE_SELL
     if loan_dec >= call_ltv * coll_dec:
@@ -993,15 +994,20 @@ def build_call_list(
         approved_coll_now_vnd = _round_vnd(cash_dec + approved_equity_now)
         approved_coll_stress_vnd = _round_vnd(cash_dec + approved_equity_stress)
 
-        status_now = _classify_status(loan_vnd, approved_coll_now_vnd, call_ltv, force_sell_ltv)
-        status_stress = _classify_status(loan_vnd, approved_coll_stress_vnd, call_ltv, force_sell_ltv)
+        coll_now_vnd, coll_stress_vnd = (
+            (market_coll_now_vnd, market_coll_stress_vnd)
+            if ltv_basis == LtvBasis.MARKET_COLLATERAL
+            else (approved_coll_now_vnd, approved_coll_stress_vnd)
+        )
+        status_now = _classify_status(loan_vnd, coll_now_vnd, call_ltv, force_sell_ltv)
+        status_stress = _classify_status(loan_vnd, coll_stress_vnd, call_ltv, force_sell_ltv)
 
-        ltv_now = _compute_ltv(loan_vnd, approved_coll_now_vnd)
-        ltv_stress = _compute_ltv(loan_vnd, approved_coll_stress_vnd)
+        ltv_now = _compute_ltv(loan_vnd, coll_now_vnd)
+        ltv_stress = _compute_ltv(loan_vnd, coll_stress_vnd)
         market_ltv_now = _compute_ltv(loan_vnd, market_coll_now_vnd)
         market_ltv_stress = _compute_ltv(loan_vnd, market_coll_stress_vnd)
 
-        shortfall_raw = Decimal(loan_vnd) - call_ltv * Decimal(approved_coll_stress_vnd)
+        shortfall_raw = Decimal(loan_vnd) - call_ltv * Decimal(coll_stress_vnd)
         shortfall_vnd = _round_vnd(shortfall_raw) if shortfall_raw > _DEC_0 else 0
         zero_capacity = approved_coll_now_vnd == 0 or approved_coll_stress_vnd == 0
         newly_crossing = status_now == CallStatus.OK and status_stress in {

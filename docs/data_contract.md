@@ -525,7 +525,7 @@ All Phase 1 datasets enforce strict provenance (`source_url` / `source` non-null
 | `loan_vnd` | `integer` | Exact integer VND |
 | `approved_collateral_now_vnd` | `integer` | Exact integer VND under approved ratios |
 | `approved_collateral_stress_vnd` | `integer` | Exact integer VND after 1-session exchange-band stress |
-| `ltv_now` | `number \| ""` | Finite desk LTV (`approved_collateral` basis) or empty when null |
+| `ltv_now` | `number \| ""` | Finite LTV on the snapshot's `ltv_basis` (`market_collateral`; `approved_collateral` before 2026-12-24) or empty when null |
 | `ltv_stress` | `number \| ""` | Finite stressed desk LTV or empty when null |
 | `status_now` | `string` | `OK \| MARGIN_CALL \| FORCE_SELL \| DATA_MISSING` |
 | `status_stress` | `string` | `OK \| MARGIN_CALL \| FORCE_SELL \| DATA_MISSING` |

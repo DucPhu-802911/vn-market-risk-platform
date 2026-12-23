@@ -967,7 +967,8 @@ def build_desk_state(
         # newer snapshot meanwhile makes this (now stale) memo publish fail instead of replacing it.
         snap_id = published.get("call_snapshot_id") if isinstance(published, dict) else None
         summary["memo"] = publish_daily_memo(
-            repo=active_repo, dry_run=False, expected_snapshot_id=snap_id, **memo_kwargs
+            repo=active_repo, dry_run=False, expected_snapshot_id=snap_id,
+            ltv_basis=call_snapshot.ltv_basis.value, **memo_kwargs
         )
     return summary
 
@@ -1078,9 +1079,9 @@ def _prev_session_proposals_for_memo(
 
 
 def _read_prev_call_rows(
-    repo: Any, workspace_id: UUID, as_of: date, policy_id: Any,
+    repo: Any, workspace_id: UUID, as_of: date, policy_id: Any, ltv_basis: str,
 ) -> tuple[list[dict[str, Any]] | None, date | None]:
-    """The previous weekday's call snapshot under the same policy, when exactly one exists."""
+    """The previous session's call snapshot under the same policy and LTV basis, when exactly one exists."""
     from risk.desk.memo import _previous_weekday
 
     if repo is None or policy_id is None:
@@ -1096,6 +1097,9 @@ def _read_prev_call_rows(
         return None, None
     snap = items[0]
     rows = snap.get("rows")
+    # Statuses on another LTV basis are not comparable.
+    if str(snap.get("ltv_basis") or ltv_basis) != ltv_basis:
+        return None, None
     if str(snap.get("as_of") or "")[:10] != prev_date.isoformat() or not isinstance(rows, list) \
             or not all(isinstance(r, Mapping) for r in rows):
         return None, None
@@ -1173,6 +1177,7 @@ def publish_daily_memo(
     expected_snapshot_id: Any = None,
     prev_proposals: Any = None,
     prev_proposals_as_of: date | None = None,
+    ltv_basis: str = "market_collateral",
 ) -> dict[str, Any]:
     """Build the day's memo from the run's own inputs and publish it via ``desk_publish_memo_checked``.
 
@@ -1208,7 +1213,9 @@ def publish_daily_memo(
         state = _read_session_memo_state(repo, workspace_id, as_of, run_id, len(memo_proposals))
         if state is not None:
             memo_proposals, decisions = state
-        prev_call_rows, prev_call_rows_as_of = _read_prev_call_rows(repo, workspace_id, as_of, policy_id)
+        prev_call_rows, prev_call_rows_as_of = _read_prev_call_rows(
+            repo, workspace_id, as_of, policy_id, ltv_basis
+        )
 
     prev_inputs: dict[str, Any] = {
         "prev_proposals": list(prev_proposals) if prev_proposals is not None else None,
