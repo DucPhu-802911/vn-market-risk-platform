@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Command, defaultFilter } from 'cmdk';
 import {
+  ChartCandlestick,
   Flame,
   Layers,
   Moon,
@@ -13,7 +14,10 @@ import {
   FunctionCode,
   ThemeMode,
 } from '../types/market';
-import { SignedPct, TierBadge } from './TickerBadges';
+import { plural } from '../utils/display';
+import { Signed } from '../views/security/Signed';
+import { NAV_GROUPS, SCREEN_TITLES } from './nav';
+import { TierBadge } from './ui';
 
 interface CommandPaletteProps {
   open: boolean;
@@ -28,23 +32,29 @@ interface CommandPaletteProps {
   onRunQuickStress: () => void;
 }
 
-const FUNCTIONS: { code: FunctionCode; title: string; desc: string }[] = [
-  { code: 'RISK', title: "Today's Risk", desc: 'Margin cuts to review, alerts and market context' },
-  { code: 'SCR', title: 'Risk Scorecard', desc: 'Sortable and groupable table of all tickers' },
-  { code: 'ALRT', title: 'Risk Alerts Center', desc: 'Tier downgrades, floor streaks, score spikes' },
-  { code: 'STRS', title: 'Margin Stress Test', desc: 'Interactive 5,000-account margin shock simulator (HOSE ±7% / HNX ±10% bands)' },
-  { code: 'BOOK', title: 'Loan Book Upload', desc: 'In-memory CSV margin book analyzer, LTV, concentration & 3-scenario stress test' },
-  { code: 'DESK', title: 'Risk Desk Proposals', desc: 'Full-market ticker proposals, maker/checker decisions & batch approvals' },
-  { code: 'CALL', title: 'Account Call List', desc: 'Approved-policy early-warning margin call & force-sell accounts' },
-  { code: 'AUDIT', title: 'Desk Audit & History', desc: 'Immutable audit trail, versioned policy diffs & SHA-256 exports' },
-  { code: 'MEMO', title: 'Daily Risk Memo', desc: 'Grounded Vietnamese daily memo with cited regulations, maker edit & checker approval' },
-  { code: 'MLST', title: 'Marginability Model', desc: 'Phase 2 ineligibility model vs baselines, HOSE/HNX breakdown & top-50 watchlist' },
-  { code: 'BRF', title: 'Morning Market Brief', desc: '7:30 AM daily brief archive & HTML email preview' },
-  { code: 'VAL', title: 'Walk-Forward Validation', desc: 'Out-of-sample Precision@K, Lift & baseline comparison' },
-  { code: 'PIPE', title: 'Pipeline Health & DQ', desc: 'Medallion runs & data quality quarantine log' },
-  { code: 'SEC', title: 'Security Analysis', desc: 'OHLC candles + volume, 6-factor breakdown, drawdown & peer metrics' },
-  { code: 'AI', title: 'AI Risk Analyst', desc: 'Grounded Gemini risk Q&A with numeric guard (offline synthesis on static hosts)' },
-];
+const DESCRIPTIONS: Record<FunctionCode, string> = {
+  RISK: 'Margin cuts to review, riskiest stocks and the market',
+  SCR: 'Every stock with its score, tier and margin',
+  ALRT: 'Downgrades, floor closes and volume spikes',
+  MLST: 'Stocks an exchange may stop allowing on margin',
+  STRS: 'What a market fall does to the loan book',
+  BOOK: 'Check your own loan book from a CSV file',
+  DESK: 'Propose and approve margin changes',
+  CALL: 'Accounts close to a margin call',
+  MEMO: 'The daily risk memo, from draft to approval',
+  AUDIT: 'Who decided what, and when',
+  BRF: 'The market before 07:30, day by day',
+  VAL: 'How well the score found bad events',
+  PIPE: 'Where the data comes from and what failed',
+  AI: 'Ask about scores, alerts and regulations',
+  SEC: 'Price, score and peers of one stock',
+};
+
+/** Same names, order and icons as the sidebar, plus the ticker page. */
+const FUNCTIONS: { code: FunctionCode; title: string; desc: string; icon: React.ReactNode }[] = [
+  ...NAV_GROUPS.flatMap((g) => g.items),
+  { code: 'SEC' as FunctionCode, icon: <ChartCandlestick size={20} strokeWidth={1.8} /> },
+].map(({ code, icon }) => ({ code, icon, title: SCREEN_TITLES[code], desc: DESCRIPTIONS[code] }));
 
 const FN_CODES = new Set<string>(FUNCTIONS.map((f) => f.code));
 
@@ -117,7 +127,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     bundle.scorecard.some((r) => r.ticker.startsWith(q));
 
   const securities = (
-    <Command.Group key="securities" value="securities" heading={`Tickers (${bundle.scorecard.length}, ${bundle.meta.universe_name})`}>
+    <Command.Group key="securities" value="securities" heading={`Tickers in ${bundle.meta.universe_name}`}>
       {bundle.scorecard.map((row) => (
         <Command.Item
           key={row.ticker}
@@ -134,7 +144,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           </div>
           <div className="cmdk-row">
             <TierBadge tier={row.risk_tier} />
-            <SignedPct value={row.change_1d_pct} />
+            <Signed value={row.change_1d_pct} />
           </div>
         </Command.Item>
       ))}
@@ -152,9 +162,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             onClose();
           }}
         >
-          <div>
-            <div>{f.title}</div>
-            <div className="cmdk-sub">{f.desc}</div>
+          <div className="cmdk-row">
+            {f.icon}
+            <span className="cmdk-screen">{f.title}<span className="cmdk-sub">{f.desc}</span></span>
           </div>
           <span className="fn-code">{f.code}</span>
         </Command.Item>
@@ -203,10 +213,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     <Layers size={16} />
                     <span>{sec.sector}</span>
                     <span className="cmdk-sub">
-                      ({sec.ticker_count} tickers, top risk: {sec.top_risk_ticker})
+                      {plural(sec.ticker_count, 'stock')}, riskiest {sec.top_risk_ticker}
                     </span>
                   </div>
-                  <SignedPct value={sec.change_1d_pct} />
+                  <Signed value={sec.change_1d_pct} />
                 </Command.Item>
               ))}
             </Command.Group>
