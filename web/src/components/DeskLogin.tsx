@@ -1,22 +1,25 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import {
-  Clock,
-  Eye,
-  KeyRound,
-  LogIn,
-  LogOut,
-  RefreshCw,
-  ShieldCheck,
-  UserCheck,
-} from 'lucide-react';
+import { createPortal } from 'react-dom';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { LogIn, LogOut, RefreshCw } from 'lucide-react';
 import type { DemoLoginInfo, DeskSession, DeskSessionResponse } from '../types/desk';
+import { API_BASE_URL, wakeApi } from '../utils/apiEngine';
 import { DeskApiError, fetchDeskSession } from '../utils/deskApi';
+import { sharedAuthClient } from '../utils/supabaseAuth';
+import { Button, Input, Notice, StatusLabel } from './ui';
+
+/** `waking`: the API is on free hosting and may need up to a minute to start. */
+export type DeskPhase = 'loading' | 'waking' | 'ready' | 'offline';
 
 export interface DeskLoginProps {
   onSession: (session: DeskSession | null) => void;
   session?: DeskSession | null;
   retrySignal?: number;
+  onPhase?: (phase: DeskPhase, message?: string) => void;
+  /** Where the signed-in line goes. The sign-in card stays where this component is. */
+  accountSlot?: HTMLElement | null;
+  /** On screens that need no sign-in the card goes to that place too, below the content. */
+  signInLast?: boolean;
 }
 
 const DEFAULT_RESET_NOTICE =
@@ -62,6 +65,9 @@ export const DeskLogin: React.FC<DeskLoginProps> = ({
   onSession,
   session: externalSession,
   retrySignal = 0,
+  onPhase,
+  accountSlot = null,
+  signInLast = false,
 }) => {
   const [internalSession, setInternalSession] = useState<DeskSession | null>(
     externalSession ?? null
@@ -79,6 +85,8 @@ export const DeskLogin: React.FC<DeskLoginProps> = ({
   const authGenRef = useRef<number>(0);
   const onSessionRef = useRef(onSession);
   onSessionRef.current = onSession;
+  const onPhaseRef = useRef(onPhase);
+  onPhaseRef.current = onPhase;
 
   const session = externalSession ?? internalSession;
   const sessionRef = useRef<DeskSession | null>(session);
@@ -119,15 +127,7 @@ export const DeskLogin: React.FC<DeskLoginProps> = ({
       if (supabaseRef.current && supabaseKeyRef.current === cacheKey) {
         return supabaseRef.current;
       }
-      // Auth-only Supabase client using public anon/publishable key.
-      // Never calls .from(...) — all workflow reads/writes go through FastAPI /api/desk/*.
-      const client = createClient(url, anonKey, {
-        auth: {
-          persistSession: true,
-          autoRefreshToken: true,
-          detectSessionInUrl: false,
-        },
-      });
+      const client = sharedAuthClient(url, anonKey);
       authSubRef.current?.unsubscribe();
       const { data: listener } = client.auth.onAuthStateChange((event, authSession) => {
         if (event === 'SIGNED_OUT') {
@@ -178,9 +178,25 @@ export const DeskLogin: React.FC<DeskLoginProps> = ({
     const gen = ++authGenRef.current;
     setInitializing(true);
     setError(null);
+    if (!sessionRef.current) onPhaseRef.current?.('loading');
+    // A sleeping host can also hold the first request open instead of refusing it.
+    const slow = window.setTimeout(() => {
+      if (authGenRef.current === gen && !sessionRef.current) onPhaseRef.current?.('waking');
+    }, 5000);
     try {
-      const anonResp = await fetchDeskSession(null);
+      let anonResp: DeskSessionResponse;
+      try {
+        anonResp = await fetchDeskSession(null);
+      } catch (err) {
+        const asleep = API_BASE_URL && !sessionRef.current && err instanceof DeskApiError && err.isNetworkError;
+        if (!asleep || authGenRef.current !== gen) throw err;
+        onPhaseRef.current?.('waking');
+        if (!(await wakeApi())) throw err;
+        anonResp = await fetchDeskSession(null);
+      }
+      window.clearTimeout(slow);
       if (authGenRef.current !== gen) return;
+      onPhaseRef.current?.('ready');
       const client = getAuthClient(anonResp.demo_login);
       if (client) {
         const { data } = await client.auth.getSession();
@@ -209,6 +225,7 @@ export const DeskLogin: React.FC<DeskLoginProps> = ({
       if (authGenRef.current !== gen) return;
       publishSession(toDeskSession(anonResp));
     } catch (err) {
+      window.clearTimeout(slow);
       if (authGenRef.current !== gen) return;
       const msg =
         err instanceof DeskApiError
@@ -218,6 +235,7 @@ export const DeskLogin: React.FC<DeskLoginProps> = ({
       // Preserve last known read session when already loaded so panels can retain their stale snapshots.
       if (!sessionRef.current) {
         publishSession(null);
+        onPhaseRef.current?.('offline', msg);
       }
     } finally {
       if (authGenRef.current === gen) {
@@ -345,189 +363,101 @@ export const DeskLogin: React.FC<DeskLoginProps> = ({
   const demoLogin = session?.demoLogin;
   const resetNotice = demoLogin?.reset_schedule || DEFAULT_RESET_NOTICE;
   const isAuthed = Boolean(session?.actor.authenticated && session.accessToken);
+  const locked = busy || initializing;
+  const generation = session?.generation ?? null;
+  const workspaceNote = (
+    <span title={resetNotice}>
+      {generation !== null && <span data-testid="desk-generation-badge">Demo workspace, gen {generation}. </span>}
+      Resets: {resetNotice}
+    </span>
+  );
+
+  // No session at all: the desk shows the reason and the retry button itself.
+  if (!session) return null;
+
+  const card = (
+      <div className="desk-login" data-testid="desk-login-bar">
+        {error && (
+          <Notice tone="danger" action={<Button size="s" disabled={busy} onClick={() => void bootstrapSession()}>Retry</Button>}>
+            {error}
+          </Notice>
+        )}
+        {!isAuthed && (
+          <section className="panel desk-signin" aria-label="Demo sign-in">
+            <div className="desk-signin-main">
+              <p>
+                <strong data-testid="desk-role-badge">Visitor, read only.</strong> Sign in with a demo account to
+                decide as the maker or approve as the checker.
+              </p>
+              <div className="desk-buttons">
+                {demoLogin?.enabled && demoLogin.maker_email && demoLogin.maker_password && (
+                  <Button size="s" disabled={locked} onClick={() => void signInWithCredentials(demoLogin.maker_email!, demoLogin.maker_password!)}>
+                    Sign in as maker
+                  </Button>
+                )}
+                {demoLogin?.enabled && demoLogin.checker_email && demoLogin.checker_password && (
+                  <Button size="s" disabled={locked} onClick={() => void signInWithCredentials(demoLogin.checker_email!, demoLogin.checker_password!)}>
+                    Sign in as checker
+                  </Button>
+                )}
+                <Button variant="ghost" size="s" disabled={locked} aria-expanded={showCustomForm} onClick={() => setShowCustomForm((v) => !v)}>
+                  {showCustomForm ? 'Hide email login' : 'Email login'}
+                </Button>
+              </div>
+            </div>
+            {showCustomForm && (
+              <form
+                className="desk-signin-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void signInWithCredentials(email, password);
+                }}
+              >
+                <Input type="email" aria-label="Demo email" placeholder="Email address" value={email} onChange={(e) => setEmail(e.target.value)} disabled={busy} required />
+                <Input type="password" aria-label="Demo password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} disabled={busy} required />
+                <Button type="submit" icon={<LogIn size={16} />} busy={busy}>Sign in</Button>
+              </form>
+            )}
+            {demoLogin?.enabled && (
+              <div className="desk-creds" data-testid="desk-demo-credentials">
+                {demoLogin.maker_email && (
+                  <span>
+                    Maker: <b>{demoLogin.maker_email}</b>
+                    {demoLogin.maker_password && <> / <span data-secret>{demoLogin.maker_password}</span></>}
+                  </span>
+                )}
+                {demoLogin.checker_email && (
+                  <span>
+                    Checker: <b>{demoLogin.checker_email}</b>
+                    {demoLogin.checker_password && <> / <span data-secret>{demoLogin.checker_password}</span></>}
+                  </span>
+                )}
+                <span>Public demo accounts. They can only write to the demo workspace.</span>
+                {workspaceNote}
+              </div>
+            )}
+          </section>
+        )}
+      </div>
+  );
 
   return (
-    <div className="desk-auth-bar" data-testid="desk-login-bar">
-      <div className="desk-auth-row">
-        <div className="desk-auth-identity">
-          <span
-            className={`desk-role-pill role-${session?.role ?? 'visitor'}`}
-            data-testid="desk-role-badge"
-          >
-            {session?.role === 'maker' && <UserCheck size={11} />}
-            {session?.role === 'checker' && <ShieldCheck size={11} />}
-            {(!session || session.role === 'visitor') && <Eye size={11} />}
-            <span>
-              {session?.role === 'maker'
-                ? 'MAKER · ANALYST'
-                : session?.role === 'checker'
-                  ? 'CHECKER · HEAD OF RISK'
-                  : 'VISITOR · READ-ONLY'}
-            </span>
+    <>
+      {signInLast && !isAuthed && !error && accountSlot ? createPortal(card, accountSlot) : card}
+      {isAuthed && accountSlot && createPortal(
+        <div className="desk-account">
+          <span data-testid="desk-role-badge">
+            <StatusLabel tone="neutral">{session.role === 'maker' ? 'Maker, analyst' : session.role === 'checker' ? 'Checker, head of risk' : 'Visitor, read only'}</StatusLabel>
           </span>
-
-          {session?.actor.email && (
-            <span className="mono desk-auth-email">{session.actor.email}</span>
-          )}
-
-          {session?.generation !== null && session?.generation !== undefined && (
-            <span className="tag-pill mono" data-testid="desk-generation-badge">
-              Demo Gen {session.generation}
-            </span>
-          )}
-
-          <span className="desk-reset-notice" title={resetNotice}>
-            <Clock size={11} />
-            <span>{resetNotice}</span>
+          <span className="desk-account-who">{session.actor.email}</span>
+          <span className="desk-account-note">{workspaceNote}</span>
+          <span className="desk-buttons">
+            <Button variant="link" icon={<RefreshCw size={15} />} disabled={busy} onClick={() => void handleRefreshSession()}>Renew session</Button>
+            <Button variant="link" icon={<LogOut size={15} />} disabled={busy} onClick={() => void handleSignOut()}>Sign out</Button>
           </span>
-        </div>
-
-        <div className="desk-auth-actions">
-          {!isAuthed ? (
-            <>
-              {demoLogin?.enabled && demoLogin.maker_email && demoLogin.maker_password && (
-                <button
-                  type="button"
-                  className="btn btn-xs"
-                  disabled={busy || initializing}
-                  onClick={() =>
-                    void signInWithCredentials(
-                      demoLogin.maker_email!,
-                      demoLogin.maker_password!
-                    )
-                  }
-                >
-                  <LogIn size={11} /> Sign In as Maker
-                </button>
-              )}
-
-              {demoLogin?.enabled && demoLogin.checker_email && demoLogin.checker_password && (
-                <button
-                  type="button"
-                  className="btn btn-xs"
-                  disabled={busy || initializing}
-                  onClick={() =>
-                    void signInWithCredentials(
-                      demoLogin.checker_email!,
-                      demoLogin.checker_password!
-                    )
-                  }
-                >
-                  <ShieldCheck size={11} /> Sign In as Checker
-                </button>
-              )}
-
-              <button
-                type="button"
-                className={`btn btn-xs ${showCustomForm ? 'active' : ''}`}
-                disabled={busy || initializing}
-                onClick={() => setShowCustomForm((v) => !v)}
-              >
-                <KeyRound size={11} /> {showCustomForm ? 'Hide Login' : 'Email Login'}
-              </button>
-
-              <button
-                type="button"
-                className="btn btn-xs"
-                disabled={busy || initializing}
-                onClick={() => void bootstrapSession()}
-                title="Browse as read-only visitor"
-              >
-                <Eye size={11} /> Visitor
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="btn btn-xs"
-                disabled={busy}
-                onClick={() => void handleRefreshSession()}
-                title="Refresh authentication token"
-              >
-                <RefreshCw size={11} /> Refresh Session
-              </button>
-              <button
-                type="button"
-                className="btn btn-xs"
-                disabled={busy}
-                onClick={() => void handleSignOut()}
-              >
-                <LogOut size={11} /> Sign Out
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {!isAuthed && demoLogin?.enabled && (
-        <div className="desk-demo-creds" data-testid="desk-demo-credentials">
-          <span className="desk-demo-creds-label">Demo Accounts:</span>
-          {demoLogin.maker_email && (
-            <span className="mono">
-              Maker: <strong>{demoLogin.maker_email}</strong>
-              {demoLogin.maker_password ? ` / ${demoLogin.maker_password}` : ''}
-            </span>
-          )}
-          {demoLogin.checker_email && (
-            <span className="mono">
-              Checker: <strong>{demoLogin.checker_email}</strong>
-              {demoLogin.checker_password ? ` / ${demoLogin.checker_password}` : ''}
-            </span>
-          )}
-          <span className="desk-demo-creds-note">
-            Public demo sandbox writes only · System workspace is never browser-writable.
-          </span>
-        </div>
+        </div>,
+        accountSlot
       )}
-
-      {showCustomForm && !isAuthed && (
-        <form
-          className="desk-login-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void signInWithCredentials(email, password);
-          }}
-        >
-          <input
-            type="email"
-            className="k-input"
-            aria-label="Demo email"
-            placeholder="Email address"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            disabled={busy}
-            required
-          />
-          <input
-            type="password"
-            className="k-input"
-            aria-label="Demo password"
-            placeholder="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            disabled={busy}
-            required
-          />
-          <button type="submit" className="btn btn-xs active" disabled={busy}>
-            <LogIn size={11} /> {busy ? 'Signing In…' : 'Sign In'}
-          </button>
-        </form>
-      )}
-
-      {error && (
-        <div className="desk-alert-banner desk-alert-error" role="alert">
-          <span>{error}</span>
-          <button
-            type="button"
-            className="btn-link"
-            onClick={() => void bootstrapSession()}
-            disabled={busy}
-          >
-            Retry
-          </button>
-        </div>
-      )}
-    </div>
+    </>
   );
 };

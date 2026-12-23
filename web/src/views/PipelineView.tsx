@@ -1,368 +1,284 @@
-import React, { useMemo, useState } from 'react';
-import { AlertTriangle, ArrowRight, CheckCircle2, Database, GitBranch, Layers, Server } from 'lucide-react';
-import { DashboardBundle } from '../types/market';
+import React, { useEffect, useMemo, useState } from 'react';
+import { CircleCheck, Database, Layers, Server, Timer, TriangleAlert } from 'lucide-react';
+import type { DashboardBundle, PipelineRun } from '../types/market';
+import { useFreshness } from '../components/DataStatus';
+import { StaleNotice } from '../components/StaleNotice';
+import { PageHeader, Panel, Select, StatStrip, StateBlock, StatusLabel, Table, Term, Tone } from '../components/ui';
+import { ScheduleHealth, fetchScheduleHealth } from '../utils/apiEngine';
+import { fmtDate, minus, plural } from '../utils/display';
 import { fmtInt, fmtNum } from '../utils/format';
-import { isAsOfStale, lastCompletedSessionDate } from '../utils/freshness';
+import { useQueryParam } from '../utils/route';
+import { PHONE, useMediaQuery } from '../utils/useMediaQuery';
 
-interface PipelineViewProps {
-  bundle: DashboardBundle;
+const STEPS: Record<string, string> = {
+  bronze_ingest: 'Collect prices',
+  silver_transform: 'Check and repair',
+  gold_build: 'Score every stock',
+  stress_and_validation: 'Stress test and validation',
+  morning_brief: 'Write the morning brief',
+};
+const CHECKS: Record<string, string> = { ohlc_envelope_violation: 'Open, high, low and close do not fit together' };
+const spaced = (code: string) => {
+  const s = code.replace(/_/g, ' ');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
+const known = (v: number | null | undefined, digits = 0) => (v == null ? 'Unknown' : digits ? fmtNum(v, digits) : fmtInt(v));
+
+/** Row timestamps are UTC; the market and its readers are in Vietnam (UTC+7, no daylight saving). */
+function vnTime(iso: string | undefined): string | null {
+  const t = iso ? new Date(iso) : null;
+  if (!t || Number.isNaN(t.getTime())) return null;
+  const vn = new Date(t.getTime() + 7 * 3600_000).toISOString();
+  return `${fmtDate(vn)}, ${vn.slice(11, 16)} ICT`;
 }
 
-export const PipelineView: React.FC<PipelineViewProps> = ({ bundle }) => {
-  const { runs, quarantine_sample, summary, audit } = bundle.pipeline;
-  const bands = bundle.pipeline.band_anomalies;
+function runTone(status: string): { label: string; tone: Tone } {
+  switch (status.toUpperCase()) {
+    case 'SUCCESS': return { label: 'Succeeded', tone: 'ok' };
+    case 'FAILED': return { label: 'Failed', tone: 'danger' };
+    case 'DEGRADED': return { label: 'Degraded', tone: 'warn' };
+    case 'UNKNOWN': return { label: 'Unknown', tone: 'neutral' };
+    default: return { label: spaced(status.toLowerCase()), tone: 'warn' };
+  }
+}
+
+function overall(runs: PipelineRun[], rate: number | null, unknown: number, stale: boolean): { label: string; tone: Tone } {
+  const failed = runs.filter((r) => r.status === 'FAILED').length;
+  const degraded = runs.filter((r) => r.status === 'DEGRADED').length;
+  if (failed) return { label: `${plural(failed, 'step')} failed`, tone: 'danger' };
+  if (degraded) return { label: `${plural(degraded, 'step')} degraded`, tone: 'warn' };
+  if (stale) return { label: 'Behind schedule', tone: 'warn' };
+  if (rate == null) return { label: 'State unknown', tone: 'neutral' };
+  if (unknown) return { label: `${plural(unknown, 'step')} not verified`, tone: 'warn' };
+  if (rate < 100) return { label: `${rate.toFixed(1)}% of steps succeeded`, tone: 'warn' };
+  return { label: 'All steps succeeded', tone: 'ok' };
+}
+
+const JOBS: Record<string, string> = {
+  'daily_ingest.yml': 'Prices',
+  'morning_brief.yml': 'Morning brief',
+  'daily_phase1_heavy.yml': 'Full market',
+  'desk_refresh.yml': 'Risk Desk refresh',
+  'desk_sandbox_reset.yml': 'Demo reset',
+};
+
+/** Live check of the job starts. Nothing is shown until the API answers. */
+const Starts: React.FC = () => {
+  const [health, setHealth] = useState<ScheduleHealth | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetchScheduleHealth().then((h) => live && setHealth(h));
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!health || health.status === 'unknown') return <span className="muted">GitHub Actions, started by Supabase</span>;
+  const failed = health.workflows.filter((w) => w.ok !== true).length;
+  const [label, tone]: [string, Tone] =
+    health.status === 'ok' ? ['Last starts succeeded', 'ok'] : health.status === 'stale' ? ['Starts not checked recently', 'warn'] : [`${plural(failed, 'start')} failed`, 'danger'];
+  return (
+    <Term
+      plain
+      tip={
+        <>
+          {health.workflows.map((w) => <p key={w.workflow}>{JOBS[w.workflow] ?? w.workflow}: {w.ok === true ? 'started' : 'failed'} {vnTime(w.dispatched_at)}</p>)}
+          {health.failures_7d != null && <p>{plural(health.failures_7d, 'failed start')} in 7 days.</p>}
+        </>
+      }
+    >
+      <StatusLabel tone={tone}>{label}</StatusLabel>
+    </Term>
+  );
+};
+
+export const PipelineView: React.FC<{ bundle: DashboardBundle }> = ({ bundle }) => {
+  const phone = useMediaQuery(PHONE);
+  const { stale } = useFreshness(bundle.meta);
+  const { meta, pipeline } = bundle;
+  const { runs, quarantine_sample: sample, summary, audit, band_anomalies: bands } = pipeline;
   const bandPct = bundle.stress_test.book_summary.price_bands_pct;
-  const [checkFilter, setCheckFilter] = useState<string>('ALL');
+  const [check, setCheck] = useQueryParam<string>('check', 'ALL');
 
-  const now = new Date();
-  const expectedSession = lastCompletedSessionDate(
-    now,
-    bundle.meta.market_close_cutoff,
-    bundle.meta.market_timezone
-  );
-  const viewIsStale = isAsOfStale(
-    bundle.meta.as_of_date,
-    now,
-    bundle.meta.market_close_cutoff,
-    bundle.meta.market_timezone
-  );
+  const unknown = summary.unknown_steps ?? runs.filter((r) => r.status.toLowerCase() === 'unknown').length;
+  const state = overall(runs, summary.success_rate_pct, unknown, stale);
+  const checks = useMemo(() => [...new Set(sample.map((q) => q.check_name))].sort(), [sample]);
+  const rows = sample.filter((q) => check === 'ALL' || q.check_name === check);
+  const collected = vnTime(audit?.last_incremental_ran_at_utc);
+  const built = vnTime(meta.generated_at);
 
-  const unknownSteps =
-    summary.unknown_steps ?? runs.filter((r) => r.status.toLowerCase() === 'unknown').length;
-  const failedSteps = runs.filter((r) => r.status === 'FAILED').length;
-  const degradedSteps = runs.filter((r) => r.status === 'DEGRADED').length;
-  const allVerifiedOk =
-    failedSteps === 0 && degradedSteps === 0 && unknownSteps === 0 && summary.success_rate_pct === 100;
-
-  const statusPill = (() => {
-    if (failedSteps > 0) {
-      return { cls: 'fail', label: `Failed (${failedSteps} step${failedSteps > 1 ? 's' : ''})`, ok: false };
-    }
-    if (degradedSteps > 0) {
-      return { cls: 'fail', label: `Degraded (${degradedSteps} step${degradedSteps > 1 ? 's' : ''})`, ok: false };
-    }
-    if (viewIsStale) {
-      return { cls: 'fail', label: `Stale (as of ${bundle.meta.as_of_date}, expected ${expectedSession})`, ok: false };
-    }
-    if (unknownSteps > 0 || summary.success_rate_pct == null) {
-      return {
-        cls: 'fail',
-        label:
-          summary.success_rate_pct == null
-            ? 'Unknown'
-            : `Partial (${summary.success_rate_pct.toFixed(1)}% verified · ${unknownSteps} unknown)`,
-        ok: false,
-      };
-    }
-    return { cls: 'pass', label: `Healthy (${summary.success_rate_pct.toFixed(1)}%)`, ok: true };
-  })();
-
-  const checkTypes = useMemo(() => {
-    const s = new Set(quarantine_sample.map((q) => q.check_name));
-    return ['ALL', ...Array.from(s).sort()];
-  }, [quarantine_sample]);
-
-  const filteredQuarantine = useMemo(
-    () =>
-      quarantine_sample.filter(
-        (q) => checkFilter === 'ALL' || q.check_name === checkFilter
-      ),
-    [quarantine_sample, checkFilter]
-  );
+  const stages = [
+    {
+      icon: <Timer size={22} strokeWidth={1.7} />,
+      name: 'Start on time',
+      text: 'Monday to Friday: prices at 16:23 and 19:37 ICT, morning brief at 07:30 ICT.',
+      fact: <Starts />,
+    },
+    {
+      icon: <Server size={22} strokeWidth={1.7} />,
+      name: 'Collect',
+      text: meta.data_mode === 'ohlcv_live' ? 'Prices from CafeF, checked against VNDirect, which also fills gaps.' : 'Closing prices from CafeF or the saved history file.',
+      fact: `${fmtInt(meta.total_tickers)} stocks, ${fmtInt(meta.date_range.trading_days)} sessions`,
+    },
+    {
+      icon: <Layers size={22} strokeWidth={1.7} />,
+      name: 'Check and score',
+      text: 'Raw rows are kept, broken ones are set aside, then scores are computed.',
+      fact: `${fmtInt(summary.total_quarantined)} rows set aside`,
+    },
+    {
+      icon: <Database size={22} strokeWidth={1.7} />,
+      name: 'Publish',
+      text: 'A data file for this site and a Postgres copy for Power BI.',
+      fact: `As of ${fmtDate(meta.as_of_date)}${stale ? ', stale' : ''}`,
+    },
+  ];
 
   return (
-    <div className="view-container">
-      <div className="view-header-bar">
-        <div className="view-title-group">
-          <span className="view-title">Pipeline Health &amp; Data Quality Quarantine</span>
-          <span className="view-code-badge">PIPE</span>
-          <span className="view-subtitle">
-            Medallion Lakehouse observability · Zero-cost batch lineage
-          </span>
-        </div>
-      </div>
+    <div className="screen pipe">
+      <PageHeader title="Pipeline">
+        <StatusLabel tone={state.tone} icon={state.tone === 'ok' ? <CircleCheck size={17} /> : <TriangleAlert size={17} />}>{state.label}</StatusLabel>
+      </PageHeader>
+      <div className="screen-stack">
+        <StaleNotice meta={meta} what="The last published data is" />
 
-      {/* Medallion Lineage Strip */}
-      <div className="panel">
-        <div className="panel-header">
-          <span className="panel-title">End-to-End Medallion Data Architecture</span>
-          <span className={`tag-pill ${statusPill.cls}`}>
-            {statusPill.ok ? <CheckCircle2 size={10} /> : <AlertTriangle size={10} />} {statusPill.label}
-          </span>
-        </div>
-        <div className="lineage-strip">
-          <div className="lineage-node">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 11 }}>
-              <Server size={12} /> 1. Ingestion Source
-            </div>
-            <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
-              {bundle.meta.data_mode === 'ohlcv_live'
-                ? 'CafeF OHLCV (primary) · VNDirect cross-check & gap fill'
-                : 'CafeF EOD API / Historical CSV Fallback'}
-            </div>
-            <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-              {bundle.meta.total_tickers} tickers · {bundle.meta.date_range.trading_days}d
-            </div>
-          </div>
+        <section className="panel pipe-flow" aria-label="How the data gets here">
+          <ol>
+            {stages.map((s) => (
+              <li key={s.name}>
+                <h2>{s.icon} {s.name}</h2>
+                <p>{s.text}</p>
+                {typeof s.fact === 'string' ? <span className="muted">{s.fact}</span> : s.fact}
+              </li>
+            ))}
+          </ol>
+        </section>
 
-          <div className="lineage-arrow">
-            <ArrowRight size={15} />
-          </div>
+        <StatStrip label="Latest run">
+          <span>Steps succeeded <b>{summary.success_rate_pct == null ? 'Unknown' : `${summary.success_rate_pct.toFixed(1)}%`}</b></span>
+          <span>Rows processed <b>{fmtInt(summary.total_rows_processed)}</b></span>
+          <span>Set aside <b>{fmtInt(summary.total_quarantined)}</b>{!phone && summary.total_repaired != null && <span className="muted">{fmtInt(summary.total_repaired)} repaired</span>}</span>
+          <span>Average step <b>{summary.avg_duration_s == null ? 'Unknown' : `${summary.avg_duration_s.toFixed(2)} s`}</b></span>
+        </StatStrip>
 
-          <div className="lineage-node">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 11 }}>
-              <GitBranch size={12} /> 2. Orchestration
-            </div>
-            <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
-              GitHub Actions Cron (16:15 &amp; 07:30 ICT)
-            </div>
-            <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-              Idempotent MERGE / UPSERT
-            </div>
-          </div>
-
-          <div className="lineage-arrow">
-            <ArrowRight size={15} />
-          </div>
-
-          <div className="lineage-node">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 11 }}>
-              <Layers size={12} /> 3. Databricks Medallion
-            </div>
-            <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
-              Bronze Raw → Silver Validated → Gold Risk
-            </div>
-            <div className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-              DQ Quarantine: {fmtInt(summary.total_quarantined)} rows
-            </div>
-          </div>
-
-          <div className="lineage-arrow">
-            <ArrowRight size={15} />
-          </div>
-
-          <div className="lineage-node">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 700, fontSize: 11 }}>
-              <Database size={12} /> 4. Serving Layer
-            </div>
-            <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
-              Static JSON on Render · Supabase Postgres (Power BI)
-            </div>
-            <div className="mono" style={{ fontSize: 10, color: viewIsStale ? 'var(--warn)' : 'var(--text-muted)' }}>
-              As of {bundle.meta.as_of_date} · {viewIsStale ? `STALE (expected ${expectedSession})` : 'FRESH'}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* KPI Strip */}
-      <div className="kpi-strip">
-        <div className="kpi-card">
-          <span className="kpi-label">Verified Step Success Rate</span>
-          <span
-            className={`kpi-value ${
-              summary.success_rate_pct == null
-                ? ''
-                : allVerifiedOk
-                  ? 'num-pos'
-                  : 'num-neg'
-            }`}
+        <div data-panel-id="pipe_runs">
+          <Panel
+            id="pipe_runs"
+            title="Latest run, step by step"
+            level="supporting"
+            autoHeight
+            maximizable={!phone}
+            footer={
+              <p className="muted">
+                {collected && `Prices last collected ${collected}. `}
+                {built && `Data file built ${built}. `}
+                Build {audit?.build_run_id || meta.build_run_id || 'unknown'}. {audit?.available ? `Audit file: ${audit.source_file || 'audit.json'}.` : 'No audit file for this build.'}
+              </p>
+            }
           >
-            {summary.success_rate_pct == null ? 'unknown' : `${summary.success_rate_pct.toFixed(1)}%`}
-          </span>
-          <span className="kpi-sub">
-            {runs.length} steps{unknownSteps > 0 ? ` · ${unknownSteps} unknown` : ''} · build{' '}
-            {audit?.build_run_id || bundle.meta.build_run_id || 'unknown'}
-          </span>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">Avg Step Duration</span>
-          <span className="kpi-value">
-            {summary.avg_duration_s == null ? 'unknown' : `${summary.avg_duration_s.toFixed(2)}s`}
-          </span>
-          <span className="kpi-sub">Measured across steps with known runtime</span>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">Total Rows Processed</span>
-          <span className="kpi-value">{fmtInt(summary.total_rows_processed)}</span>
-          <span className="kpi-sub">
-            Audit: {audit?.available ? `${audit.source_file || 'audit.json'}` : 'unknown (no audit artifact)'}
-          </span>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">DQ Rows Quarantined</span>
-          <span className="kpi-value" style={{ color: summary.total_quarantined > 0 ? 'var(--warn)' : 'var(--pos)' }}>
-            {fmtInt(summary.total_quarantined)}
-          </span>
-          <span className="kpi-sub">
-            {summary.total_repaired != null
-              ? `${fmtInt(summary.total_repaired)} repaired from fallback`
-              : 'Isolated before Gold computation'}
-          </span>
-        </div>
-      </div>
-
-      {/* Pipeline Runs History */}
-      <div className="panel">
-        <div className="panel-header">
-          <span className="panel-title">Pipeline Execution History (pipeline_runs)</span>
-          <span className="panel-meta">{runs.length} steps</span>
-        </div>
-        <div className="panel-body">
-          <table className="k-table">
-            <thead>
-              <tr>
-                <th>Run ID</th>
-                <th>Date</th>
-                <th>Step</th>
-                <th className="right">Rows In</th>
-                <th className="right">Rows Out</th>
-                <th className="right">Quarantined</th>
-                <th className="right">Duration (s)</th>
-                <th className="center">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {runs.map((r) => {
-                const isUnknown = r.status.toLowerCase() === 'unknown';
-                const pillClass = r.status === 'SUCCESS' ? 'pass' : 'fail';
-                return (
-                  <tr key={`${r.run_id}-${r.step}`}>
-                    <td className="mono">{r.run_id || 'unknown'}</td>
-                    <td className="mono">{r.date || 'unknown'}</td>
-                    <td className="mono" style={{ fontWeight: 600 }}>{r.step}</td>
-                    <td className="right mono">{r.rows_in == null ? 'unknown' : fmtInt(r.rows_in)}</td>
-                    <td className="right mono">{r.rows_out == null ? 'unknown' : fmtInt(r.rows_out)}</td>
-                    <td
-                      className={`right mono ${
-                        r.rows_quarantined != null && r.rows_quarantined > 0 ? 'num-neg' : 'num-flat'
-                      }`}
-                    >
-                      {r.rows_quarantined == null ? 'unknown' : fmtInt(r.rows_quarantined)}
-                    </td>
-                    <td className="right mono">{r.duration_s == null ? 'unknown' : fmtNum(r.duration_s, 2)}</td>
-                    <td className="center">
-                      <span
-                        className={`tag-pill ${pillClass}`}
-                        style={
-                          isUnknown
-                            ? { background: 'rgba(148,163,184,0.16)', color: 'var(--text-secondary)', borderColor: 'var(--panel-border)' }
-                            : undefined
-                        }
-                      >
-                        {isUnknown ? 'unknown' : r.status}
-                      </span>
-                    </td>
+            {runs.length === 0 ? <StateBlock kind="empty" title="No steps recorded" /> : (
+              <Table>
+                <thead>
+                  <tr>
+                    <th>Step</th>{!phone && <><th>Session</th><th className="num">Rows in</th></>}<th className="num">Rows out</th>{!phone && <th className="num">Set aside</th>}{!phone && <th className="num">Seconds</th>}<th>Result</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                </thead>
+                <tbody>
+                  {runs.map((r) => {
+                    const t = runTone(r.status);
+                    return (
+                      <tr key={`${r.run_id}-${r.step}`} title={`Run ${r.run_id || 'unknown'}`}>
+                        <td>{STEPS[r.step] ?? spaced(r.step)}<span className="pipe-code">{r.step}</span></td>
+                        {!phone && <><td>{r.date ? fmtDate(r.date) : 'Unknown'}</td><td className="num">{known(r.rows_in)}</td></>}
+                        <td className="num">{known(r.rows_out)}</td>
+                        {!phone && <td className="num">{known(r.rows_quarantined)}</td>}
+                        {!phone && <td className="num">{known(r.duration_s, 2)}</td>}
+                        <td><StatusLabel tone={t.tone}>{t.label}</StatusLabel></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </Table>
+            )}
+          </Panel>
         </div>
-      </div>
 
-      {/* DQ Quarantine Inspector */}
-      <div className="panel">
-        <div className="panel-header">
-          <span className="panel-title">Data Quality Quarantine Inspector (dq_quarantine)</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <select
-              className="k-select"
-              style={{ height: 21, fontSize: 10.5 }}
-              value={checkFilter}
-              onChange={(e) => setCheckFilter(e.target.value)}
+        <div data-panel-id="pipe_quarantine">
+          <Panel
+            id="pipe_quarantine"
+            title="Rows set aside"
+            level="supporting"
+            autoHeight
+            maximizable={!phone}
+            subtitle={summary.total_quarantined > sample.length ? `${sample.length} of ${fmtInt(summary.total_quarantined)} shown` : undefined}
+            info="Prices that failed a check. They are kept apart from the scores. A repaired row was replaced with the second source’s figures."
+            actions={
+              checks.length > 1 ? (
+                <Select aria-label="Failed check" value={check} onChange={(e) => setCheck(e.target.value)}>
+                  <option value="ALL">All checks</option>
+                  {checks.map((c) => <option key={c} value={c}>{spaced(c)}</option>)}
+                </Select>
+              ) : undefined
+            }
+          >
+            {rows.length === 0 ? <StateBlock kind="empty" title="No rows set aside">Every row passed{check === 'ALL' ? ' the checks' : ' this check'}.</StateBlock> : phone ? (
+              <ul className="pipe-rows">
+                {rows.map((q, i) => {
+                  const [symbol, day] = q.key.split('|');
+                  return <li key={`${q.key}-${i}`}><b>{symbol}</b><span>{day ? fmtDate(day) : ''}</span><p>{CHECKS[q.check_name] ?? spaced(q.check_name)}</p><p className="muted">{minus(q.observed_value)}</p></li>;
+                })}
+              </ul>
+            ) : (
+              <div className="table-wrap pipe-scroll" tabIndex={0} role="region" aria-label="Rows set aside">
+                <table className="table">
+                  <thead><tr><th>Symbol</th><th>Session</th><th>Failed check</th><th>Value found</th><th>Outcome</th></tr></thead>
+                  <tbody>
+                    {rows.map((q, i) => {
+                      const [symbol, day] = q.key.split('|');
+                      return (
+                        <tr key={`${q.key}-${i}`} title={`${q.source_table}, found ${fmtDate(q.run_date)}`}>
+                          <td className="ticker">{symbol}</td>
+                          <td className="nowrap">{day ? fmtDate(day) : '—'}</td>
+                          <td title={q.check_name}>{CHECKS[q.check_name] ?? spaced(q.check_name)}</td>
+                          <td>{minus(q.observed_value)}</td>
+                          <td>{q.repaired_from_fallback === undefined ? '—' : q.repaired_from_fallback ? 'Repaired' : 'Left out'}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Panel>
+        </div>
+
+        {bands && (
+          <div data-panel-id="pipe_bands">
+            <Panel
+              id="pipe_bands"
+              title="Moves beyond the daily price limit"
+              level="supporting"
+              autoHeight
+              maximizable={false}
+              info="A stock cannot move more than its exchange’s limit in a day. A larger move needs an explanation before it may count in the scores."
+              meta={(bandPct ? Object.entries(bandPct) : [['HOSE', 7], ['HNX', 10]]).map(([ex, pct]) => `${ex} ±${pct}%`).join(', ')}
             >
-              {checkTypes.map((c) => (
-                <option key={c} value={c}>
-                  {c === 'ALL' ? 'All DQ Checks' : c}
-                </option>
-              ))}
-            </select>
+              <dl className="pipe-bands">
+                <div><dt>Sessions beyond the limit</dt><dd>{fmtInt(bands.band_breach_sessions)}</dd></div>
+                <div><dt>Dividends, splits and share issues</dt><dd>{fmtInt(bands.corporate_action)}</dd></div>
+                <div>
+                  <dt>
+                    {Object.keys(bands.transfer_tickers).length ? (
+                      <Term tip={Object.entries(bands.transfer_tickers).sort((a, b) => b[1] - a[1]).map(([t, n]) => `${t} ${n}`).join(', ')}>Listed on another exchange then</Term>
+                    ) : 'Listed on another exchange then'}
+                  </dt>
+                  <dd>{fmtInt(bands.venue_band_or_transfer)}</dd>
+                </div>
+                <div><dt>Not explained, capped at ±{fmtNum(bands.outlier_abs_pct, 1)}%</dt><dd>{fmtInt(bands.unadjusted_outlier)}</dd></div>
+              </dl>
+            </Panel>
           </div>
-        </div>
-        <div className="panel-body">
-          <table className="k-table">
-            <thead>
-              <tr>
-                <th>Source Table</th>
-                <th>Record Key</th>
-                <th>Failed Check Name</th>
-                <th className="right">Observed Value</th>
-                <th className="right">Run Date</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredQuarantine.length === 0 ? (
-                <tr>
-                  <td colSpan={5} style={{ textAlign: 'center', padding: 18, color: 'var(--text-muted)' }}>
-                    Zero quarantined records for this filter.
-                  </td>
-                </tr>
-              ) : (
-                filteredQuarantine.map((q, idx) => (
-                  <tr key={`${q.key}-${idx}`}>
-                    <td className="mono" style={{ color: 'var(--text-secondary)' }}>{q.source_table}</td>
-                    <td className="mono" style={{ fontWeight: 600 }}>{q.key}</td>
-                    <td>
-                      <span className="sev-badge sev-MEDIUM">{q.check_name}</span>
-                    </td>
-                    <td className="right mono num-neg">{q.observed_value}</td>
-                    <td className="right mono">{q.run_date}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+        )}
       </div>
-
-      {bands && (
-        <div className="panel">
-          <div className="panel-header">
-            <span className="panel-title">Exchange Price-Band Audit (Silver DQ)</span>
-            <span className="panel-meta">
-              {bandPct
-                ? Object.entries(bandPct)
-                    .map(([ex, pct]) => `${ex} ±${pct}%`)
-                    .join(' · ')
-                : 'HOSE ±7% · HNX ±10%'}
-            </span>
-          </div>
-          <div className="kpi-strip" style={{ padding: 8 }}>
-            <div className="kpi-card">
-              <span className="kpi-label">Band-Breach Sessions</span>
-              <span className="kpi-value">{fmtInt(bands.band_breach_sessions)}</span>
-              <span className="kpi-sub">|raw 1D move| above the exchange band</span>
-            </div>
-            <div className="kpi-card">
-              <span className="kpi-label">Corporate Actions</span>
-              <span className="kpi-value">{fmtInt(bands.corporate_action)}</span>
-              <span className="kpi-sub">Explained by adj_close vs close</span>
-            </div>
-            <div className="kpi-card">
-              <span className="kpi-label">Venue Band / Transfer</span>
-              <span className="kpi-value">{fmtInt(bands.venue_band_or_transfer)}</span>
-              <span className="kpi-sub">Listed on another exchange at the time</span>
-            </div>
-            <div className="kpi-card">
-              <span className="kpi-label">Unadjusted Outliers</span>
-              <span className="kpi-value" style={{ color: bands.unadjusted_outlier ? 'var(--warn)' : undefined }}>
-                {fmtInt(bands.unadjusted_outlier)}
-              </span>
-              <span className="kpi-sub">Clipped at ±{fmtNum(bands.outlier_abs_pct, 1)}% for returns</span>
-            </div>
-          </div>
-          {Object.keys(bands.transfer_tickers).length > 0 && (
-            <div className="honest-note" style={{ borderTop: '1px solid var(--panel-border-subtle)', borderBottom: 'none' }}>
-              <strong>Exchange-transfer tickers</strong> (sessions traded under another venue's band):{' '}
-              {Object.entries(bands.transfer_tickers)
-                .sort((x, y) => y[1] - x[1])
-                .map(([tk, n]) => `${tk} ${n}`)
-                .join(' · ')}
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 };

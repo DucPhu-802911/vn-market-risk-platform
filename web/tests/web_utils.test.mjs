@@ -9,6 +9,8 @@ import {
   extractNumericTokens,
   verifyNumericGrounding,
 } from '../src/utils/numericGuard.ts';
+import { filterSeriesByTimeframe, normalizeSeriesToPct } from '../src/utils/format.ts';
+import { isAsOfStale, lastCompletedSessionDate, sessionsBetween } from '../src/utils/freshness.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -99,4 +101,42 @@ test('Bug 4 (TS): analyzeLoanBook checks sameOriginApiAvailable and handles SPA 
     globalThis.window = prevWindow;
     globalThis.fetch = prevFetch;
   }
+});
+
+test('YTD starts from the last close of the prior year', () => {
+  const pts = [
+    { time: '2025-12-30', value: 90 },
+    { time: '2025-12-31', value: 100 },
+    { time: '2026-01-05', value: 110 },
+    { time: '2026-12-22', value: 121 },
+  ];
+  const ytd = filterSeriesByTimeframe(pts, 'YTD');
+  assert.equal(ytd[0].time, '2025-12-31');
+  assert.equal(normalizeSeriesToPct(ytd).at(-1).value, 21);
+  // Listed this year: no earlier close, so the first session is the base.
+  assert.equal(filterSeriesByTimeframe(pts.slice(2), 'YTD')[0].time, '2026-01-05');
+  // First session of a new year still has a base.
+  assert.deepEqual(filterSeriesByTimeframe(pts.slice(0, 3), 'YTD').map((p) => p.time), ['2025-12-31', '2026-01-05']);
+
+  // The published bundle: chart and table agree.
+  const bundle = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../public/data/dashboard_bundle.json'), 'utf8'));
+  for (const idx of bundle.market_overview.indices) {
+    const series = bundle.price_series[idx.code];
+    if (!series) continue;
+    const chart = normalizeSeriesToPct(filterSeriesByTimeframe(series, 'YTD')).at(-1).value;
+    assert.ok(Math.abs(chart - idx.change_ytd_pct) < 0.02, `${idx.code}: chart ${chart}, table ${idx.change_ytd_pct}`);
+  }
+});
+
+test('Exchange holidays are not sessions', () => {
+  const holidays = ['2026-09-01', '2026-09-02'];
+  // Wednesday 2 Sep 2026, 17:00 ICT. The last session is Monday 31 Aug.
+  const now = new Date('2026-09-02T10:00:00Z');
+  assert.equal(lastCompletedSessionDate(now, '15:30', undefined, holidays), '2026-08-31');
+  assert.equal(isAsOfStale('2026-08-31', now, '15:30', undefined, holidays), false);
+  assert.equal(isAsOfStale('2026-08-28', now, '15:30', undefined, holidays), true);
+  // An older bundle without the list still skips weekends.
+  assert.equal(isAsOfStale('2026-08-31', now), true);
+  assert.equal(sessionsBetween('2026-08-28', '2026-09-04', holidays), 3);
+  assert.equal(sessionsBetween('2026-08-28', '2026-09-04'), 5);
 });

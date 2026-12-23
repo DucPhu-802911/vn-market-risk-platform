@@ -52,8 +52,8 @@ export function fetchTickerData(bundle: DashboardBundle, ticker: string): Promis
     .then((res) => (res.ok ? (res.json() as Promise<TickerData>) : null))
     .catch(() => null)
     .then((data) => {
-      resolved.set(url, data);
-      if (!data) cache.delete(url); // allow a retry on the next request
+      if (data) resolved.set(url, data);
+      else cache.delete(url); // allow a retry on the next request
       return data;
     });
   cache.set(url, p);
@@ -70,7 +70,9 @@ function peekTickerData(bundle: DashboardBundle, ticker: string): TickerData | n
 /** Loads one ticker's data; `loading` stays true until the file arrives (or fails). */
 export function useTickerData(
   bundle: DashboardBundle,
-  ticker: string | null | undefined
+  ticker: string | null | undefined,
+  /** Raise to try again after a failed load. */
+  attempt = 0
 ): { data: TickerData | null; loading: boolean } {
   const [state, setState] = useState<{ key: string; data: TickerData | null; loading: boolean }>(() => {
     const peek = ticker ? peekTickerData(bundle, ticker) : null;
@@ -95,7 +97,7 @@ export function useTickerData(
     return () => {
       cancelled = true;
     };
-  }, [bundle, ticker]);
+  }, [bundle, ticker, attempt]);
 
   // Never hand back the previous ticker's data while the next one is loading.
   if (state.key !== (ticker ?? '')) return { data: null, loading: Boolean(ticker) };

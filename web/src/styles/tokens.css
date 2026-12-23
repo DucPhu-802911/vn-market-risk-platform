@@ -1,0 +1,236 @@
+/* The only file that holds colours, type sizes and spacing. Light is the default; dark overrides below. */
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --bg: #edf3f9;
+  --surface: #ffffff;
+  --surface-2: #e8edf3;      /* table head, quiet fills */
+  --surface-3: #f5f8fb;      /* control fill, zebra, totals */
+  --surface-hover: #f2f7fa;
+  --surface-selected: #d9efed;
+  --line: #ccd6e2;
+  --line-soft: #dde4ec;
+  --line-strong: #9fb0c3;    /* control borders */
+
+  /* Text */
+  --ink: #0f1624;
+  --ink-2: #333f50;
+  --ink-3: #536074;
+
+  /* Accent: actions, selection, focus. Never a verdict. */
+  --accent: #04595b;
+  --accent-hover: #03474a;
+  --on-accent: #ffffff;
+  --accent-bright: #08807d;  /* primary panel bar, slider and score-part fills */
+  --accent-text: #076a69;    /* links */
+  --focus: #076a69;
+
+  /* Navigation rail and mobile bar (dark in both themes) */
+  --nav-bg: #0e1a2e;
+  --nav-line: #3a4a60;
+  --nav-active: #31445d;
+  --nav-hover: #1c2b42;
+  --nav-ink: #ffffff;
+  --nav-ink-2: #c3cddb;
+  --nav-mark: #46f0b8;
+
+  /* Price direction. Numbers only. */
+  --up: #147a37;
+  --down: #c2352b;
+  --up-fill: #158042;
+  --flat-fill: #667080;
+  --down-fill: #bd4a37;
+  --on-fill: #ffffff;
+
+  /* A lowered ratio */
+  --change: #b83c05;
+
+  /* Risk tiers: always with the letter */
+  --tier-a: #2f6f9f;  --tier-a-ink: #ffffff;
+  --tier-b: #56708a;  --tier-b-ink: #ffffff;
+  --tier-c: #eda63a;  --tier-c-ink: #2b1a00;
+  --tier-d: #c2500c;  --tier-d-ink: #ffffff;
+  --tier-e: #c50a37;  --tier-e-ink: #ffffff;
+
+  /* Status labels and notices */
+  --ok-bg: #dcf4dd;       --ok-ink: #14602a;       --ok-line: #a9d8ae;
+  --warn-bg: #fcefd2;     --warn-ink: #7c3a03;     --warn-line: #e8c98a;
+  --danger-bg: #fde4e3;   --danger-ink: #a11226;   --danger-line: #efb4b3;
+  --info-bg: #ddeefa;     --info-ink: #14517d;     --info-line: #abcfe9;
+  --neutral-bg: #e6eaee;  --neutral-ink: #333f50;  --neutral-line: #c8d0d9;
+  --danger-icon: #cc1230;
+  --warn-icon: #cc6a00;
+  --live: #15803d;
+
+  /* Bars */
+  --track: #ccd4de;
+  --bar-warn: #f4af44;    --bar-warn-ink: #2b1a00;
+  --bar-danger: #f48578;  --bar-danger-ink: #33080a;
+
+  /* Charts (read at run time by utils/chartTheme.ts) */
+  --chart-grid: #dde3ea;
+  --chart-axis: #a9b4c2;
+  --chart-text: #465266;
+  --chart-crosshair: #8593a6;
+  --chart-label: #0e1a2e;
+  --candle-up: #12806c;
+  --candle-down: #dd4b37;
+  --series-1: #3a32b8;  --series-1-bg: #dcdaf7;
+  --series-2: #0f8a7a;  --series-2-bg: #d5f0ec;
+  --series-3: #e96c0a;  --series-3-bg: #fde6d3;
+  --series-4: #b0246d;  --series-4-bg: #f8dcea;
+  --series-5: #1f78b4;  --series-5-bg: #d9ebf7;
+  --series-6: #6d7480;  --series-6-bg: #e6e9ed;
+
+  /* Overlays */
+  --tip-bg: #1f2d42;  --tip-ink: #ffffff;  --tip-line: #1f2d42;
+  --scrim: rgb(8 16 32 / 0.5);
+  --shadow-pop: 0 10px 28px rgb(15 28 48 / 0.18);
+  --shadow-drawer: -6px 0 22px rgb(15 28 48 / 0.12);
+
+  /* Type */
+  --font: 'Reddit Sans', 'Segoe UI', system-ui, sans-serif;
+  --fs-page: 33px;
+  --fs-lead: 26px;     /* primary panel title, headline figures */
+  --fs-title: 22px;    /* panel title */
+  --fs-strong: 18px;   /* tickers, key figures in rows */
+  --fs-nav: 17px;
+  --fs-data: 16.5px;   /* rows, labels */
+  --fs-small: 15px;    /* secondary */
+  --fs-note: 13px;     /* notes, exchange */
+  --fs-min: 12px;
+
+  /* Space and shape */
+  --s1: 4px;  --s2: 8px;  --s3: 12px;  --s4: 16px;  --s5: 24px;  --s6: 32px;
+  --gutter: 14px;
+  --radius: 6px;
+  --radius-s: 4px;
+  --control-h: 38px;
+  --row-h: 39px;
+  --sidebar-w: 238px;
+  --rail-w: 64px;
+  --topbar-h: 59px;
+  --bottombar-h: 0px;
+
+  /* Names used by screens that are not rebuilt yet (styles/koyfin.css and inline styles). */
+  --canvas-bg: var(--bg);
+  --panel-bg: var(--surface);
+  --panel-header-bg: var(--surface-3);
+  --panel-border: var(--line);
+  --panel-border-subtle: var(--line-soft);
+  --row-hover: var(--surface-hover);
+  --row-selected: var(--surface-selected);
+  --row-group-bg: var(--surface-2);
+  --text-primary: var(--ink);
+  --text-secondary: var(--ink-2);
+  --text-muted: var(--ink-3);
+  --text-faint: var(--ink-3);
+  --ctrl-bg: var(--surface);
+  --ctrl-border: var(--line-strong);
+  --ctrl-hover: var(--surface-hover);
+  --ctrl-active-bg: var(--accent);
+  --ctrl-active-text: var(--on-accent);
+  --pos: var(--up);
+  --pos-bg: var(--ok-bg);
+  --neg: var(--down);
+  --neg-bg: var(--danger-bg);
+  --warn: var(--warn-ink);
+  --info: var(--info-ink);
+  --font-sans: var(--font);
+  --font-mono: var(--font);
+}
+
+/* Laptop widths: one step smaller, same proportions. */
+@media (max-width: 1500px) {
+  :root {
+    --fs-page: 28px;
+    --fs-lead: 23px;
+    --fs-title: 20px;
+    --fs-strong: 17px;
+    --fs-nav: 15px;
+    --fs-data: 15px;
+    --fs-small: 14px;
+    --sidebar-w: 222px;
+  }
+}
+@media (max-width: 899px) {
+  :root {
+    --fs-page: 28px;
+    --fs-lead: 20px;
+    --fs-title: 20px;
+    --fs-nav: 16px;
+    --fs-data: 15px;
+    --gutter: 9px;
+    --control-h: 44px;
+    --topbar-h: 54px;
+    --bottombar-h: 62px;
+  }
+}
+
+@media (max-width: 380px) {
+  :root { --fs-lead: 18px; }
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #060e20;
+  --surface: #0e1a2d;
+  --surface-2: #1d2c41;
+  --surface-3: #13213a;
+  --surface-hover: #16253a;
+  --surface-selected: #123c40;
+  --line: #33445c;
+  --line-soft: #26364d;
+  --line-strong: #8696ab;
+  --ink: #f4f7fb;
+  --ink-2: #ccd6e2;
+  --ink-3: #a3b1c3;
+
+  --accent: #0b7a75;
+  --accent-hover: #0d8781;
+  --accent-bright: #46e6c0;
+  --accent-text: #5de6c8;
+  --focus: #5de6c8;
+
+  --nav-bg: #070f24;
+  --nav-line: #33445c;
+  --nav-active: #283953;
+  --nav-hover: #15233a;
+
+  --up: #4cd08a;
+  --down: #ff8f80;
+  --change: #ff9d66;
+  --tier-a: #2f75a8;
+  --tier-e: #d31542;
+
+  --ok-bg: #123a2a;       --ok-ink: #8fe6b4;       --ok-line: #27644a;
+  --warn-bg: #33270f;     --warn-ink: #f8ce7c;     --warn-line: #a47a2c;
+  --danger-bg: #421a25;   --danger-ink: #ffb1ad;   --danger-line: #7e3340;
+  --info-bg: #12304a;     --info-ink: #a6d5f7;     --info-line: #2b5a80;
+  --neutral-bg: #26364d;  --neutral-ink: #d6dee8;  --neutral-line: #3d4f69;
+  --danger-icon: #ff7c84;
+  --warn-icon: #f7b24b;
+  --live: #35c26b;
+
+  --track: #3e4d65;
+
+  --chart-grid: #22314a;
+  --chart-axis: #4a5b74;
+  --chart-text: #b5c1d0;
+  --chart-crosshair: #7f90a8;
+  --chart-label: #33445c;
+  --candle-up: #2fb89c;
+  --candle-down: #f2705c;
+  --series-1: #a39dff;  --series-1-bg: #2b2a5c;
+  --series-2: #3fd0b9;  --series-2-bg: #12433f;
+  --series-3: #ff9a4d;  --series-3-bg: #4a2a12;
+  --series-4: #f07ab4;  --series-4-bg: #4a1d38;
+  --series-5: #6cb8ee;  --series-5-bg: #163c58;
+  --series-6: #aab4c2;  --series-6-bg: #2c394c;
+
+  --tip-bg: #273549;  --tip-line: #6d7d93;
+  --scrim: rgb(0 4 14 / 0.65);
+  --shadow-pop: 0 10px 28px rgb(0 0 0 / 0.5);
+  --shadow-drawer: -6px 0 22px rgb(0 0 0 / 0.45);
+}

@@ -1,0 +1,45 @@
+/* Scorecard: screen-only styles. On wide screens the table fills the window and scrolls inside its panel. */
+.scr[data-fill] { display: flex; flex-direction: column; height: 100%; min-height: 560px; padding-bottom: 14px; }
+.scr[data-fill] .screen-stack { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.scr .page-header-actions .muted { font-weight: 400; }
+.scr-count { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: -4px 4px -6px; color: var(--ink-2); font-size: var(--fs-small); }
+.scr-count > :first-child { color: var(--ink); font-weight: 600; }
+.scr-table { flex: 1; display: flex; min-height: 0; }
+.scr-table .panel { flex: 1; }
+.scr-table .panel-body { overflow: hidden; display: flex; }
+.panel-body > .table-wrap[data-scroll] { flex: 1; }
+
+.scr .table th, .scr .table td { padding-inline: 10px; }
+.scr .table > :is(thead, tbody) > tr > :first-child { padding-left: 16px; }
+.scr .table > :is(thead, tbody) > tr > :last-child { padding-right: 16px; }
+.scr .table thead th { z-index: 3; }
+.scr .table td:first-child, .scr .table thead th:first-child { position: sticky; left: 0; z-index: 1; }
+.scr .table thead th:first-child { z-index: 4; }
+.scr .table td:first-child { background: var(--surface); }
+.th-sort { display: inline-flex; align-items: center; gap: 3px; min-height: 24px; border: 0; background: none; font-weight: inherit; white-space: nowrap; }
+.th-sort:hover { color: var(--accent-text); }
+th[aria-sort] .th-sort { color: var(--ink); font-weight: 700; }
+.scr-clip { display: block; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scr-score { display: flex; align-items: center; gap: 10px; min-width: 120px; }
+.scr-score > :first-child { min-width: 34px; text-align: right; }
+.scr-score .bar { min-width: 60px; }
+.scr td b { font-weight: 600; }
+.scr .table-group th { padding: 0; }
+.scr-group { display: flex; align-items: center; flex-wrap: wrap; gap: 0 10px; width: 100%; min-height: 36px; padding: 4px 16px 4px 10px; border: 0; background: none; text-align: left; }
+.scr-group:hover { color: var(--accent-text); }
+.scr-group b { font-weight: 700; }
+.scr-group > span, .scr-group-avg { color: var(--ink-2); font-size: var(--fs-small); font-weight: 400; }
+.scr-group-avg { display: flex; flex-wrap: wrap; gap: 0 16px; margin-left: 14px; }
+
+@media (max-width: 1500px) {
+  .scr-clip { max-width: 170px; }
+  .scr-score { min-width: 0; gap: 8px; }
+  .scr-score .bar { min-width: 44px; }
+}
+@media (max-width: 899px) {
+  .scr .panel { border-top-width: 1px; }
+  .scr-group { padding: 8px 12px; background: var(--surface-2); }
+  .scr-group-avg { margin: 0; flex-basis: 100%; padding-left: 28px; }
+  .list.scr-list button { grid-template-columns: 96px minmax(0, 1fr) auto; gap: 6px 10px; padding: 11px 14px; }
+  .scr-detail { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; color: var(--ink-2); font-size: var(--fs-small); }
+}

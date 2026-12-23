@@ -1,227 +1,129 @@
-import React from 'react';
-import {
-  Activity,
-  Bell,
-  ChevronRight,
-  ClipboardCheck,
-  Cpu,
-  FileText,
-  Flame,
-  FolderUp,
-  LayoutGrid,
-  PhoneCall,
-  RotateCcw,
-  ScrollText,
-  NotebookPen,
-  ListChecks,
-  ShieldCheck,
-  Sparkle,
-  Table2,
-} from 'lucide-react';
-import {
-  FunctionCode,
-  ScorecardRow,
-  SecuritySubTab,
-  WorkspacePreset,
-} from '../types/market';
-import { SignedPct, TierBadge } from './TickerBadges';
+import React, { useRef } from 'react';
+import { ChartCandlestick, Maximize, PanelLeftClose, PanelLeftOpen, RotateCcw, Settings, SquareStack, X } from 'lucide-react';
+import type { FunctionCode, WorkspacePreset } from '../types/market';
+import { Menu, MenuItem } from './ui/overlays';
+import { IconButton } from './ui/controls';
+import { useEscape, useFocusTrap } from './ui/hooks';
+import { NAV_GROUPS } from './nav';
 
-interface SidebarProps {
-  collapsed: boolean;
-  activeFn: FunctionCode;
-  onNavigateFn: (fn: FunctionCode) => void;
-  activePreset: WorkspacePreset;
-  onSelectPreset: (preset: WorkspacePreset) => void;
-  onResetGrid: () => void;
-  scorecard: ScorecardRow[];
-  selectedTicker: string;
-  onSelectTicker: (ticker: string, subTab?: SecuritySubTab) => void;
-  activeSecSubTab: SecuritySubTab;
-  alertCount: number;
-}
+export const Logo: React.FC = () => (
+  <svg width="35" height="21" viewBox="0 0 35 21" fill="currentColor" aria-hidden="true">
+    <path d="M0 20 9 3h7L7 20H0ZM9.5 20l9-17h7l-9 17h-7ZM19 20l9-17h7l-9 17h-7Z" />
+  </svg>
+);
 
-const NAV_ITEMS: { code: FunctionCode; label: string; icon: React.ReactNode }[] = [
-  { code: 'RISK', label: "Today's Risk", icon: <LayoutGrid size={14} /> },
-  { code: 'SCR', label: 'Risk Scorecard', icon: <Table2 size={14} /> },
-  { code: 'ALRT', label: 'Risk Alerts', icon: <Bell size={14} /> },
-  { code: 'STRS', label: 'Stress Test', icon: <Flame size={14} /> },
-  { code: 'BOOK', label: 'Loan Book Upload', icon: <FolderUp size={14} /> },
-  { code: 'DESK', label: 'Risk Desk', icon: <ClipboardCheck size={14} /> },
-  { code: 'CALL', label: 'Call List', icon: <PhoneCall size={14} /> },
-  { code: 'AUDIT', label: 'Desk Audit', icon: <ScrollText size={14} /> },
-  { code: 'MEMO', label: 'Risk Memo', icon: <NotebookPen size={14} /> },
-  { code: 'MLST', label: 'Marginability', icon: <ListChecks size={14} /> },
-  { code: 'BRF', label: 'Morning Brief', icon: <FileText size={14} /> },
-  { code: 'VAL', label: 'Validation', icon: <ShieldCheck size={14} /> },
-  { code: 'PIPE', label: 'Pipeline Health', icon: <Cpu size={14} /> },
-  { code: 'AI', label: 'AI Risk Analyst', icon: <Sparkle size={14} /> },
-];
-
-const PRESETS: { id: WorkspacePreset; label: string }[] = [
+export const PRESETS: { id: WorkspacePreset; label: string }[] = [
   { id: 'default', label: 'Risk Desk Default' },
   { id: 'broker', label: 'Morning Broker View' },
   { id: 'compact', label: 'Compact Monitor' },
 ];
 
+interface SidebarProps {
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
+  /** Phone only: the same rail slides in over the page. */
+  phone: boolean;
+  open: boolean;
+  onClose: () => void;
+  activeFn: FunctionCode;
+  onNavigateFn: (fn: FunctionCode) => void;
+  activePreset: WorkspacePreset;
+  onSelectPreset: (preset: WorkspacePreset) => void;
+  onResetGrid: () => void;
+  selectedTicker: string;
+  onSelectTicker: (ticker: string) => void;
+}
+
+function toggleFullscreen(): void {
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  else document.documentElement.requestFullscreen?.().catch(() => {});
+}
+
 export const Sidebar: React.FC<SidebarProps> = ({
-  collapsed,
-  activeFn,
-  onNavigateFn,
-  activePreset,
-  onSelectPreset,
-  onResetGrid,
-  scorecard,
-  selectedTicker,
-  onSelectTicker,
-  activeSecSubTab,
-  alertCount,
+  collapsed, onToggleCollapsed, phone, open, onClose, activeFn, onNavigateFn, activePreset, onSelectPreset, onResetGrid,
+  selectedTicker, onSelectTicker,
 }) => {
-  const activeSecRow =
-    scorecard.find((r) => r.ticker === selectedTicker) || scorecard[0] || null;
+  const ref = useRef<HTMLElement>(null);
+  useFocusTrap(ref, phone && open);
+  useEscape(phone && open, onClose);
+  const go = (action: () => void) => () => {
+    action();
+    onClose();
+  };
+  // A ticker page belongs to the Scorecard.
+  const current = activeFn === 'SEC' ? 'SCR' : activeFn;
 
   return (
-    <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
-      <div>
-        <div className="sidebar-section">
-          {!collapsed && <div className="sidebar-heading"><span>Terminal Functions</span></div>}
-          {NAV_ITEMS.map((item) => (
-            <button
-              key={item.code}
-              type="button"
-              className={`nav-item ${activeFn === item.code ? 'active' : ''}`}
-              onClick={() => onNavigateFn(item.code)}
-              title={`${item.label} [${item.code}]`}
-              aria-label={collapsed ? `${item.label} (${item.code})` : undefined}
-              aria-current={activeFn === item.code ? 'page' : undefined}
-            >
-              <span className="nav-item-left">
-                {item.icon}
-                {!collapsed && <span className="nav-item-label">{item.label}</span>}
-              </span>
-              {collapsed && item.code === 'ALRT' && alertCount > 0 && (
-                <span className="nav-count-dot" aria-hidden="true" />
-              )}
-              {!collapsed && (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  {item.code === 'ALRT' && alertCount > 0 && (
-                    <span className="nav-count">{alertCount}</span>
-                  )}
-                  <span className="fn-code">{item.code}</span>
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
+    <>
+      {phone && open && <div className="sidebar-scrim" onMouseDown={onClose} />}
+      <nav
+        ref={ref}
+        id="main-menu"
+        className={`sidebar${collapsed && !phone ? ' collapsed' : ''}${open ? ' is-open' : ''}`}
+        aria-label="Main"
+      >
+        <button type="button" className="brand" onClick={go(() => onNavigateFn('RISK'))} aria-label="VN Market Risk, go to Today's Risk">
+          <Logo />
+          <span>VN Market Risk</span>
+        </button>
+        <span className="sidebar-close">
+          <IconButton label="Close menu" onClick={onClose}><X size={22} /></IconButton>
+        </span>
 
-        {!collapsed && (
-          <div className="sidebar-section">
-            <div className="sidebar-heading">
-              <span>Workspaces</span>
+        {NAV_GROUPS.map((group) => (
+          <div key={group.title} className="nav-group">
+            <h2>{group.title}</h2>
+            {group.items.map((item) => (
               <button
+                key={item.code}
                 type="button"
-                className="shell-icon-btn"
-                style={{ height: 18, minWidth: 18, padding: '0 4px', fontSize: 9.5 }}
-                onClick={onResetGrid}
-                title="Reset Grid Layout"
+                className="nav-item"
+                onClick={go(() => onNavigateFn(item.code))}
+                title={`${item.label} [${item.code}]`}
+                aria-label={item.label}
+                aria-current={current === item.code ? 'page' : undefined}
               >
-                <RotateCcw size={10} />
-              </button>
-            </div>
-            {PRESETS.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className={`nav-item ${activeFn === 'RISK' && activePreset === p.id ? 'active' : ''}`}
-                onClick={() => onSelectPreset(p.id)}
-              >
-                <span className="nav-item-left">
-                  <Activity size={12} style={{ opacity: 0.7 }} />
-                  <span className="nav-item-label" style={{ fontSize: 11.5 }}>{p.label}</span>
-                </span>
+                {item.icon}
+                <span>{item.label}</span>
               </button>
             ))}
           </div>
-        )}
-      </div>
+        ))}
 
-      {/* Bottom-left Koyfin Security Analysis Box */}
-      <div className="sidebar-section">
-        {!collapsed ? (
-          <>
-            <div className="sidebar-heading">
-              <span>Security Analysis</span>
-              <span className="fn-code">SEC</span>
-            </div>
-            {activeSecRow && (
-              <div className="security-box">
-                <div className="security-select-row">
-                  <select
-                    className="security-select"
-                    value={activeSecRow.ticker}
-                    onChange={(e) => onSelectTicker(e.target.value, activeSecSubTab)}
-                    aria-label="Select security"
-                  >
-                    {scorecard.map((row) => (
-                      <option key={row.ticker} value={row.ticker}>
-                        {row.ticker} — Tier {row.risk_tier} ({row.risk_score.toFixed(0)})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="security-meta-name" title={activeSecRow.company_name}>
-                  {activeSecRow.company_name}
-                </div>
-                <div className="security-meta-row">
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <TierBadge tier={activeSecRow.risk_tier} />
-                    <span className="mono" style={{ color: '#e5e7eb', fontWeight: 600 }}>
-                      {activeSecRow.close.toFixed(2)}
-                    </span>
-                    <span className="mono" style={{ color: 'var(--shell-text-muted)', fontSize: 10 }}>
-                      M {activeSecRow.suggested_margin_ratio}%
-                    </span>
-                  </span>
-                  <SignedPct value={activeSecRow.change_1d_pct} />
-                </div>
-              </div>
+        <div className="sidebar-foot">
+          <Menu
+            label="Workspace"
+            side="top"
+            align="left"
+            trigger={(p) => (
+              <button type="button" className="workspace-button" title="Workspace menu" aria-label="Demo workspace" {...p}>
+                <span>Demo workspace</span>
+                <Settings size={20} strokeWidth={1.8} />
+              </button>
             )}
-
-            <button
-              type="button"
-              className={`sec-sublink ${activeFn === 'SEC' && activeSecSubTab === 'snapshot' ? 'active' : ''}`}
-              onClick={() => onSelectTicker(selectedTicker, 'snapshot')}
-            >
-              <span>Risk Snapshot</span>
-              <ChevronRight size={11} style={{ opacity: 0.5 }} />
-            </button>
-            <button
-              type="button"
-              className={`sec-sublink ${activeFn === 'SEC' && activeSecSubTab === 'chart' ? 'active' : ''}`}
-              onClick={() => onSelectTicker(selectedTicker, 'chart')}
-            >
-              <span>Price &amp; Drawdown</span>
-              <ChevronRight size={11} style={{ opacity: 0.5 }} />
-            </button>
-            <button
-              type="button"
-              className={`sec-sublink ${activeFn === 'SEC' && activeSecSubTab === 'peers' ? 'active' : ''}`}
-              onClick={() => onSelectTicker(selectedTicker, 'peers')}
-            >
-              <span>Peer Metrics</span>
-              <ChevronRight size={11} style={{ opacity: 0.5 }} />
-            </button>
-          </>
-        ) : (
-          <button
-            type="button"
-            className={`nav-item ${activeFn === 'SEC' ? 'active' : ''}`}
-            onClick={() => onSelectTicker(selectedTicker, 'snapshot')}
-            title={`Security Analysis: ${selectedTicker} [SEC]`}
           >
-            <span className="fn-code">{selectedTicker}</span>
-          </button>
-        )}
-      </div>
-    </aside>
+            <div className="menu-heading">Today's Risk layout</div>
+            {PRESETS.map((p) => (
+              <MenuItem key={p.id} checked={activePreset === p.id} icon={<SquareStack size={16} />} onSelect={go(() => onSelectPreset(p.id))}>
+                {p.label}
+              </MenuItem>
+            ))}
+            <MenuItem icon={<RotateCcw size={16} />} onSelect={go(onResetGrid)}>Reset layout</MenuItem>
+            <div className="menu-sep" />
+            <MenuItem icon={<ChartCandlestick size={16} />} title="Security Analysis [SEC]" onSelect={go(() => onSelectTicker(selectedTicker))}>
+              Security analysis: {selectedTicker}
+            </MenuItem>
+            {!phone && (
+              <>
+                <MenuItem icon={<Maximize size={16} />} onSelect={toggleFullscreen}>Full screen</MenuItem>
+                <MenuItem icon={collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />} onSelect={onToggleCollapsed}>
+                  {collapsed ? 'Expand menu' : 'Collapse menu'}
+                </MenuItem>
+              </>
+            )}
+          </Menu>
+        </div>
+      </nav>
+    </>
   );
 };

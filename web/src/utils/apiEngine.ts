@@ -146,6 +146,24 @@ async function probeApiHealthUncached(timeoutMs: number): Promise<ApiHealth | nu
   };
 }
 
+export interface ScheduleHealth {
+  status: 'ok' | 'failing' | 'stale' | 'unknown';
+  last_checked_at: string | null;
+  failures_7d: number | null;
+  workflows: { workflow: string; dispatched_at: string; ok: boolean | null; status_code: number | null }[];
+}
+
+/** Whether the daily jobs were started on time. `null` without the live API or on one that lacks the endpoint. */
+export async function fetchScheduleHealth(): Promise<ScheduleHealth | null> {
+  if (!((await probeApiHealth()) ?? (await wakeApi()))) return null;
+  const body = (await fetchJsonWithTimeout(
+    `${API_BASE_URL}/api/health/schedules`,
+    { method: 'GET', cache: 'no-store', headers: { Accept: 'application/json' } },
+    STRESS_TIMEOUT_MS
+  )) as ScheduleHealth | null;
+  return body && Array.isArray(body.workflows) ? body : null;
+}
+
 // Server bounds its Gemini fallback chain to 30 s; leave headroom for the network round trip.
 const AI_CHAT_TIMEOUT_MS = 45000;
 

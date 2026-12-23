@@ -172,9 +172,11 @@ def test_web_has_view_time_staleness_and_honest_pipe_view() -> None:
     src = freshness_ts.read_text(encoding="utf-8")
     assert "lastCompletedSessionDate" in src and "isAsOfStale" in src and "Asia/Ho_Chi_Minh" in src
 
+    status = (REPO_ROOT / "web" / "src" / "components" / "DataStatus.tsx").read_text(encoding="utf-8")
+    assert "isAsOfStale" in status and "useFreshness" in status  # the top bar and every notice read this
     topbar = (REPO_ROOT / "web" / "src" / "components" / "TopBar.tsx").read_text(encoding="utf-8")
-    assert "isAsOfStale" in topbar
+    assert "DataStatus" in topbar
 
     pipe = (REPO_ROOT / "web" / "src" / "views" / "PipelineView.tsx").read_text(encoding="utf-8")
     assert "unknown" in pipe.lower()
-    assert "isAsOfStale" in pipe
+    assert "useFreshness" in pipe

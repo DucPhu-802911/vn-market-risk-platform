@@ -1,10 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
 import type {
   MarginabilityBundle,
   MarginabilityExchangeEval,
   MarginabilityModelMetric,
 } from '../../types/market';
+
+import { fmtDate } from '../../utils/display';
+import { Notice, Segmented, StateBlock, Table, Term } from '../ui';
+import { words } from './parts';
 
 export interface MlstPanelProps {
   marginability: MarginabilityBundle | null | undefined;
@@ -15,14 +18,14 @@ export interface MlstPanelProps {
 
 type ExchangeFilter = 'ALL' | 'HOSE' | 'HNX';
 
-const METRIC_COLUMNS: { key: keyof MarginabilityModelMetric; label: string; kind: 'auc' | 'pct' | 'x' | 'brier' }[] = [
-  { key: 'macro_pr_auc', label: 'Macro PR-AUC', kind: 'auc' },
-  { key: 'pooled_pr_auc', label: 'Pooled PR-AUC', kind: 'auc' },
-  { key: 'macro_roc_auc', label: 'Macro ROC-AUC', kind: 'auc' },
-  { key: 'macro_precision_at_k', label: 'Macro P@K', kind: 'pct' },
-  { key: 'macro_recall_at_k', label: 'Macro R@K', kind: 'pct' },
-  { key: 'lift_precision_at_k_vs_base', label: 'Lift@K', kind: 'x' },
-  { key: 'pooled_brier_score', label: 'Pooled Brier', kind: 'brier' },
+const METRIC_COLUMNS: { key: keyof MarginabilityModelMetric; label: string; tip: string; kind: 'auc' | 'pct' | 'x' | 'brier' }[] = [
+  { key: 'macro_pr_auc', label: 'PR-AUC', kind: 'auc', tip: 'Precision against recall over all cut-offs, averaged over periods. Compare it with the base rate; higher is better.' },
+  { key: 'pooled_pr_auc', label: 'PR-AUC, pooled', kind: 'auc', tip: 'The same figure with all periods put together. Higher is better.' },
+  { key: 'macro_roc_auc', label: 'ROC-AUC', kind: 'auc', tip: 'Chance that a stock that lost eligibility ranks above one that kept it. 0.5 is random.' },
+  { key: 'macro_precision_at_k', label: 'Precision @K', kind: 'pct', tip: 'Share of the K highest ranked stocks that did lose eligibility.' },
+  { key: 'macro_recall_at_k', label: 'Recall @K', kind: 'pct', tip: 'Share of the stocks that lost eligibility that were in the K highest ranked.' },
+  { key: 'lift_precision_at_k_vs_base', label: 'Lift @K', kind: 'x', tip: 'Precision divided by the base rate: how many times better than picking at random.' },
+  { key: 'pooled_brier_score', label: 'Brier', kind: 'brier', tip: 'Average squared error of the probabilities. Lower is better.' },
 ];
 
 function fmt(v: number | null | undefined, kind: 'auc' | 'pct' | 'x' | 'brier'): string {
@@ -51,41 +54,33 @@ const ModelTable: React.FC<{ models: MarginabilityModelMetric[]; highlight: stri
 }) => {
   const best = bestByColumn(models);
   return (
-    <div className="desk-table-scroll">
-      <table className="k-table k-table-dense mlst-table" data-testid={testId}>
-        <thead>
-          <tr>
-            <th>Model / baseline</th>
-            {METRIC_COLUMNS.map((c) => (
-              <th key={c.key} className="right">
-                {c.label.replace('@K', `@${k}`)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {models.map((m) => (
-            <tr key={m.model} className={m.model === highlight ? 'mlst-selected-row' : undefined}>
-              <td>{m.display_name}</td>
-              {METRIC_COLUMNS.map((c) => {
-                const v = m[c.key] as number | null;
-                const isBest = typeof v === 'number' && best[c.key] === v;
-                return (
-                  <td key={c.key} className={`right num${isBest ? ' num-pos' : ''}`}>
-                    {fmt(v, c.kind)}
-                  </td>
-                );
-              })}
-            </tr>
+    <Table data-testid={testId} className="table mlst-table">
+      <thead>
+        <tr>
+          <th>Model or rule</th>
+          {METRIC_COLUMNS.map((c) => (
+            <th key={c.key} className="num"><Term tip={c.tip}>{c.label.replace('@K', `@${k}`)}</Term></th>
           ))}
-        </tbody>
-      </table>
-    </div>
+        </tr>
+      </thead>
+      <tbody>
+        {models.map((m) => (
+          <tr key={m.model} className={m.model === highlight ? 'is-selected' : undefined}>
+            <td>{m.display_name}</td>
+            {METRIC_COLUMNS.map((c) => {
+              const v = m[c.key] as number | null;
+              const isBest = typeof v === 'number' && best[c.key] === v;
+              return <td key={c.key} className="num" data-best={isBest || undefined} title={isBest ? 'Best in this column' : undefined}>{fmt(v, c.kind)}</td>;
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </Table>
   );
 };
 
 function exchangeSummary(ex: MarginabilityExchangeEval): string {
-  return `${ex.folds_included}/${ex.folds_evaluated} folds · ${ex.test_positives}/${ex.test_rows} positives · base ${(ex.base_rate * 100).toFixed(2)}%`;
+  return `${ex.folds_included} of ${ex.folds_evaluated} periods, ${ex.test_positives} of ${ex.test_rows.toLocaleString('en-US')} rows lost eligibility (${(ex.base_rate * 100).toFixed(2)}%)`;
 }
 
 /** KPIs, model-vs-baseline tables and the selection facts of a usable evaluation block. */
@@ -97,79 +92,63 @@ const MlstEvaluation: React.FC<{ ev: MarginabilityBundle['eval_summary'] }> = ({
   const semantics = ev.score_semantics === 'calibrated_probability' ? 'calibrated probability' : ev.score_semantics ?? 'score';
   return (
     <>
-      <div className="mlst-kpis">
-        <div className="mlst-kpi">
-          <span className="mlst-kpi-label">Selected model</span>
-          <span className="mlst-kpi-value">{sel?.selected_display_name ?? ev.selected_model ?? '—'}</span>
-          <span className="mlst-kpi-sub">
-            {semantics}
-            {ev.calibration_method ? ` · ${ev.calibration_method}` : ''}
-          </span>
+      <dl className="mlst-kpis">
+        <div>
+          <dt>Selected model</dt>
+          <dd className="mlst-name">{sel?.selected_display_name ?? ev.selected_model ?? '—'}</dd>
+          <dd>{semantics}{ev.calibration_method ? `, ${ev.calibration_method}` : ''}</dd>
         </div>
-        <div className="mlst-kpi">
-          <span className="mlst-kpi-label">Macro PR-AUC</span>
-          <span className="mlst-kpi-value num" data-testid="mlst-kpi-prauc">{fmt(headline?.macro_pr_auc, 'auc')}</span>
-          <span className="mlst-kpi-sub">out-of-sample, selected procedure</span>
+        <div>
+          <dt>PR-AUC</dt>
+          <dd data-testid="mlst-kpi-prauc">{fmt(headline?.macro_pr_auc, 'auc')}</dd>
+          <dd>on data the model had not seen</dd>
         </div>
-        <div className="mlst-kpi">
-          <span className="mlst-kpi-label">Macro P@{k}</span>
-          <span className="mlst-kpi-value num" data-testid="mlst-kpi-pk">{fmt(headline?.macro_precision_at_k, 'pct')}</span>
-          <span className="mlst-kpi-sub num">Lift@{k} {fmt(headline?.lift_precision_at_k_vs_base, 'x')}</span>
+        <div>
+          <dt>Precision @{k}</dt>
+          <dd data-testid="mlst-kpi-pk">{fmt(headline?.macro_precision_at_k, 'pct')}</dd>
+          <dd>{fmt(headline?.lift_precision_at_k_vs_base, 'x')} the base rate</dd>
         </div>
-        <div className="mlst-kpi">
-          <span className="mlst-kpi-label">Walk-forward folds</span>
-          <span className="mlst-kpi-value num">
-            {ev.folds_included}/{ev.folds_evaluated}
-          </span>
-          <span className="mlst-kpi-sub num">base rate {(ev.base_rate * 100).toFixed(2)}%</span>
+        <div>
+          <dt>Test periods</dt>
+          <dd>{ev.folds_included} of {ev.folds_evaluated}</dd>
+          <dd>base rate {(ev.base_rate * 100).toFixed(2)}%</dd>
         </div>
-      </div>
+      </dl>
 
-      <div className="desk-subpanel">
-        <div className="desk-subpanel-header">Out-of-sample model vs baselines (top-{k} review budget)</div>
-        <ModelTable models={ev.models} highlight="selected_procedure" k={k} testId="mlst-model-table" />
-      </div>
+      <h3 className="desk-sub">Model against simple rules, top {k} stocks reviewed</h3>
+      <p className="desk-sub-note">Bold marks the best figure in each column.</p>
+      <ModelTable models={ev.models} highlight="selected_procedure" k={k} testId="mlst-model-table" />
 
-      <div className="mlst-grid-2">
-        {(['HOSE', 'HNX'] as const).map((exName) => {
-          const ex = ev.by_exchange?.[exName];
-          return (
-            <div key={exName} className="desk-subpanel" data-testid={`mlst-exchange-${exName}`}>
-              <div className="desk-subpanel-header">
-                {exName} <span className="desk-meta-note num">{ex ? exchangeSummary(ex) : 'not evaluated'}</span>
-              </div>
-              {ex && <ModelTable models={ex.models} highlight="selected_procedure" k={k} />}
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="mlst-grid-2">
-        {ev.secondary_removed_next && (
-          <div className="desk-subpanel">
-            <div className="desk-subpanel-header">
-              Secondary target: removed next{' '}
-              <span className="desk-meta-note num">{exchangeSummary(ev.secondary_removed_next)}</span>
-            </div>
-            <ModelTable models={ev.secondary_removed_next.models} highlight="selected_procedure" k={k} />
+      {(['HOSE', 'HNX'] as const).map((exName) => {
+        const ex = ev.by_exchange?.[exName];
+        return (
+          <div key={exName} data-testid={`mlst-exchange-${exName}`}>
+            <h3 className="desk-sub">{exName}</h3>
+            <p className="desk-sub-note">{ex ? exchangeSummary(ex) : 'Not evaluated'}</p>
+            {ex && <ModelTable models={ex.models} highlight="selected_procedure" k={k} />}
           </div>
-        )}
-        {inner?.available && (
-          <div className="desk-subpanel" data-testid="mlst-inner-split">
-            <div className="desk-subpanel-header">Model selection (inner split)</div>
-            <div className="mlst-facts num">
-              <span>Decided by {sel?.decided_by ?? '—'} on {sel?.primary_metric ?? '—'}</span>
-              <span>Inner cutoff {inner.inner_cutoff ?? '—'}</span>
-              <span>
-                Train {inner.inner_train_rows ?? '—'} rows ({inner.inner_train_positives ?? '—'} positives) · validation{' '}
-                {inner.inner_val_rows ?? '—'} rows ({inner.inner_val_positives ?? '—'} positives)
-              </span>
-              <span>Label maturity: {ev.label_maturity_rule}</span>
-            </div>
-          </div>
-        )}
-      </div>
+        );
+      })}
 
+      {ev.secondary_removed_next && (
+        <div>
+          <h3 className="desk-sub">Second target: removed from the list next</h3>
+          <p className="desk-sub-note">{exchangeSummary(ev.secondary_removed_next)}</p>
+          <ModelTable models={ev.secondary_removed_next.models} highlight="selected_procedure" k={k} />
+        </div>
+      )}
+      {inner?.available && (
+        <div data-testid="mlst-inner-split">
+          <h3 className="desk-sub">How the model was chosen</h3>
+          <dl className="desk-facts mlst-facts">
+            <div><dt>Decided by</dt><dd>{words(String(sel?.decided_by ?? '—'))}, {words(String(sel?.primary_metric ?? '—')).toLowerCase()}</dd></div>
+            <div><dt>Training data ends</dt><dd>{fmtDate(inner.inner_cutoff)}</dd></div>
+            <div><dt>Training rows</dt><dd>{inner.inner_train_rows?.toLocaleString('en-US') ?? '—'}, {inner.inner_train_positives ?? '—'} lost eligibility</dd></div>
+            <div><dt>Validation rows</dt><dd>{inner.inner_val_rows?.toLocaleString('en-US') ?? '—'}, {inner.inner_val_positives ?? '—'} lost eligibility</dd></div>
+            <div><dt>Labels used</dt><dd>{ev.label_maturity_rule}</dd></div>
+          </dl>
+        </div>
+      )}
     </>
   );
 };
@@ -202,12 +181,8 @@ export const MlstPanel: React.FC<MlstPanelProps> = ({ marginability, onSelectTic
     : 'The dashboard bundle has no usable marginability evaluation (model or evaluation not built).';
   if (!evalUsable && !scoresUsable) {
     return (
-      <div className="desk-offline-empty" data-testid="mlst-unavailable">
-        <AlertTriangle size={18} />
-        <div>
-          <div style={{ fontWeight: 700 }}>Marginability model output unavailable</div>
-          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{unavailableNote}</div>
-        </div>
+      <div data-testid="mlst-unavailable">
+        <StateBlock kind="empty" title="No marginability results">{unavailableNote}</StateBlock>
       </div>
     );
   }
@@ -216,91 +191,69 @@ export const MlstPanel: React.FC<MlstPanelProps> = ({ marginability, onSelectTic
   // Only a published calibrated_probability is shown as a percentage; without the evaluation block the
   // calibration is unknown and the raw score is shown as such.
   const calibrated = ev?.score_semantics === 'calibrated_probability';
-  const scoreLabel = calibrated ? 'P(ineligible next)' : ev ? 'Risk score (uncalibrated)' : 'Risk score (calibration unknown)';
+  const scoreLabel = calibrated ? 'Ineligibility probability' : ev ? 'Risk score (uncalibrated)' : 'Risk score (calibration unknown)';
 
   return (
-    <div className="desk-panel-stack mlst-panel" data-testid="mlst-panel">
+    <div className="desk-section mlst-panel" data-testid="mlst-panel">
+      <div className="desk-bar">
+        <h3 className="desk-sub">
+          {marginability!.scores_top.length} stocks most likely to lose eligibility
+        </h3>
+        <Segmented<ExchangeFilter>
+          label="Exchange"
+          value={exchange}
+          onChange={setExchange}
+          options={[{ value: 'ALL', label: 'ALL' }, { value: 'HOSE', label: 'HOSE' }, { value: 'HNX', label: 'HNX' }]}
+        />
+      </div>
+      <p className="desk-sub-note">
+        Data to {fmtDate(marginability!.as_of)}, model {marginability!.model_version}, data mode {marginability!.data_mode}
+      </p>
+      <Table data-testid="mlst-scores-table" className="table mlst-scores">
+        <thead>
+          <tr>
+            <th className="num">#</th>
+            <th>Ticker</th>
+            <th className="mid-w">Exchange</th>
+            <th className="num">{scoreLabel}</th>
+            <th className="mid-w">Main model factors</th>
+          </tr>
+        </thead>
+        <tbody>
+          {!scoresUsable && (
+            <tr>
+              <td colSpan={5} data-testid="mlst-scores-unavailable">No scores for this session. {marginability?.unavailable_reason ? unavailableNote : ''}</td>
+            </tr>
+          )}
+          {rows.map((r, i) => (
+            <tr key={`${r.exchange}:${r.ticker}`}>
+              <td className="num">{i + 1}</td>
+              <td className="ticker">
+                {onSelectTicker && (!secTickers || secTickers.has(r.ticker)) ? (
+                  <button type="button" className="desk-ticker-link" onClick={() => onSelectTicker(r.ticker)}>{r.ticker}</button>
+                ) : (
+                  <span title="This ticker has no detail page">{r.ticker}</span>
+                )}
+              </td>
+              <td className="mid-w">{r.exchange}</td>
+              <td className="num">{calibrated ? `${(r.p_ineligible_next * 100).toFixed(1)}%` : r.p_ineligible_next.toFixed(3)}</td>
+              <td className="mid-w mlst-reasons">
+                {r.top_reasons.slice(0, 3).map((t) => (
+                  <span key={t.feature}>{words(t.feature).toLowerCase()} {t.contribution >= 0 ? '+' : ''}{t.contribution.toFixed(3)}</span>
+                ))}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+
       {ev ? (
         <MlstEvaluation ev={ev} />
       ) : (
-        <div className="desk-subpanel" data-testid="mlst-eval-unavailable">
-          <div className="desk-subpanel-header">
-            <AlertTriangle size={12} /> Out-of-sample evaluation unavailable
-          </div>
-          <div className="desk-meta-note" style={{ padding: '4px 8px' }}>
-            {unavailableNote} The watchlist below is today&apos;s model output only; no model-vs-baseline metrics are shown.
-          </div>
+        <div className="desk-messages" data-testid="mlst-eval-unavailable">
+          <Notice tone="warn" title="No test results for this model.">{unavailableNote} The list above is today&apos;s model output only.</Notice>
         </div>
       )}
-
-      <div className="desk-subpanel">
-        <div className="desk-subpanel-header">
-          Top-{marginability!.scores_top.length} predicted ineligibility watchlist · as of {marginability!.as_of}
-          <span className="desk-meta-note"> · model {marginability!.model_version} · {marginability!.data_mode}</span>
-          <span className="mlst-filter">
-            {(['ALL', 'HOSE', 'HNX'] as ExchangeFilter[]).map((f) => (
-              <button
-                key={f}
-                type="button"
-                className={`btn btn-xs${exchange === f ? ' active' : ''}`}
-                aria-pressed={exchange === f}
-                onClick={() => setExchange(f)}
-              >
-                {f}
-              </button>
-            ))}
-          </span>
-        </div>
-        <div className="desk-table-scroll">
-          <table className="k-table k-table-dense" data-testid="mlst-scores-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Ticker</th>
-                <th>Exch.</th>
-                <th className="right">{scoreLabel}</th>
-                <th>Top contributions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {!scoresUsable && (
-                <tr>
-                  <td colSpan={5} className="desk-meta-note" data-testid="mlst-scores-unavailable">
-                    No scores for this session. {marginability?.unavailable_reason ? unavailableNote : ''}
-                  </td>
-                </tr>
-              )}
-              {rows.map((r, i) => (
-                <tr key={`${r.exchange}:${r.ticker}`}>
-                  <td className="num">{i + 1}</td>
-                  <td>
-                    {onSelectTicker && (!secTickers || secTickers.has(r.ticker)) ? (
-                      <button type="button" className="desk-source-link mono" onClick={() => onSelectTicker(r.ticker)}>
-                        {r.ticker}
-                      </button>
-                    ) : (
-                      <span className="mono" title="Outside the SEC price universe (VN100)">
-                        {r.ticker}
-                      </span>
-                    )}
-                  </td>
-                  <td>{r.exchange}</td>
-                  <td className="right num">
-                    {calibrated ? `${(r.p_ineligible_next * 100).toFixed(1)}%` : r.p_ineligible_next.toFixed(3)}
-                  </td>
-                  <td className="mlst-reasons">
-                    {r.top_reasons.slice(0, 3).map((t) => (
-                      <span key={t.feature} className="mono">
-                        {t.feature} <span className="num">{t.contribution.toFixed(3)}</span>
-                      </span>
-                    ))}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
     </div>
   );
 };

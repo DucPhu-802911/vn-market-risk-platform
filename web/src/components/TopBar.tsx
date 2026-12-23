@@ -1,232 +1,98 @@
-import React, { useEffect, useState } from 'react';
-import {
-  Activity,
-  Lock,
-  Maximize,
-  Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  RotateCcw,
-  Search,
-  Sun,
-  Unlock,
-} from 'lucide-react';
-import { BundleMeta, FunctionCode, ThemeMode } from '../types/market';
-import { isAsOfStale, lastCompletedSessionDate } from '../utils/freshness';
+import React from 'react';
+import { CircleUser, Lock, Menu as MenuIcon, Moon, RotateCcw, Search, Sun, Unlock } from 'lucide-react';
+import type { FunctionCode, ThemeMode } from '../types/market';
+import type { DeskRole } from '../types/desk';
+import { DataStatus } from './DataStatus';
+import { Logo } from './Sidebar';
+import { SCREEN_TITLES } from './nav';
+import { Menu, MenuItem } from './ui/overlays';
+import { IconButton } from './ui/controls';
 
 interface TopBarProps {
-  meta: BundleMeta;
   activeFn: FunctionCode;
-  sidebarCollapsed: boolean;
-  onToggleSidebar: () => void;
+  menuOpen: boolean;
+  onOpenMenu: () => void;
   onOpenPalette: () => void;
   theme: ThemeMode;
   onToggleTheme: () => void;
+  /** Lock and reset for the Risk Desk grid. Today's Risk has them under Customize. */
+  gridTools: boolean;
   gridLocked: boolean;
   onToggleGridLock: () => void;
   onResetGrid: () => void;
   onNavigateFn: (fn: FunctionCode) => void;
+  role: DeskRole | null;
 }
 
-const FN_TITLES: Record<FunctionCode, string> = {
-  RISK: "Today's Risk",
-  SCR: 'Risk Scorecard',
-  ALRT: 'Risk Alerts',
-  STRS: 'Margin Stress Test',
-  BOOK: 'Loan Book Upload',
-  DESK: 'Risk Desk Proposals',
-  CALL: 'Account Call List',
-  AUDIT: 'Desk Audit & History',
-  MEMO: 'Daily Risk Memo',
-  MLST: 'Marginability Model',
-  BRF: 'Morning Brief',
-  VAL: 'Walk-Forward Validation',
-  PIPE: 'Pipeline Health',
-  SEC: 'Security Analysis',
-  AI: 'AI Risk Analyst',
-};
+const ROLE_LABEL = { maker: 'Maker', checker: 'Checker' } as const;
 
 export const TopBar: React.FC<TopBarProps> = ({
-  meta,
-  activeFn,
-  sidebarCollapsed,
-  onToggleSidebar,
-  onOpenPalette,
-  theme,
-  onToggleTheme,
-  gridLocked,
-  onToggleGridLock,
-  onResetGrid,
-  onNavigateFn,
+  activeFn, menuOpen, onOpenMenu, onOpenPalette, theme, onToggleTheme, gridTools, gridLocked, onToggleGridLock, onResetGrid, onNavigateFn, role,
 }) => {
-  const [now, setNow] = useState<Date>(() => new Date());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 60_000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  const expectedSession = lastCompletedSessionDate(now, meta.market_close_cutoff, meta.market_timezone);
-  const viewIsStale = isAsOfStale(meta.as_of_date, now, meta.market_close_cutoff, meta.market_timezone);
-
-  const toggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
-    } else {
-      document.exitFullscreen?.().catch(() => {});
-    }
-  };
-
+  const signedIn = role === 'maker' || role === 'checker' ? ROLE_LABEL[role] : null;
   return (
     <header className="topbar">
-      <div className="topbar-left">
-        <button
-          type="button"
-          className="shell-icon-btn"
-          onClick={onToggleSidebar}
-          title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-        >
-          {sidebarCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
-        </button>
+      <span className="sr-only" aria-live="polite">{SCREEN_TITLES[activeFn]}</span>
+      <button type="button" className="topbar-menu" aria-label="Open menu" aria-controls="main-menu" aria-expanded={menuOpen} onClick={onOpenMenu}>
+        <MenuIcon size={28} strokeWidth={1.8} />
+      </button>
+      <button type="button" className="brand topbar-brand" onClick={() => onNavigateFn('RISK')} aria-label="VN Market Risk, go to Today's Risk">
+        <Logo />
+        <span>VN Market Risk</span>
+      </button>
 
-        <button
-          type="button"
-          className="brand-mark"
-          onClick={() => onNavigateFn('RISK')}
-          title="Return to Today's Risk [RISK]"
-        >
-          <span className="brand-icon">
-            <Activity size={13} strokeWidth={2.3} />
-          </span>
-          <span>VN MARKET RISK</span>
-          <span className="brand-tag">
-            {meta.exchanges && meta.exchanges.length > 0 ? meta.exchanges.join(' + ') : 'HNX30'}
-          </span>
-        </button>
-
-        <span className="topbar-crumb" aria-live="polite">
-          <span className="fn-code">{activeFn}</span>
-          <span className="topbar-crumb-label">{FN_TITLES[activeFn]}</span>
-        </span>
-
-        <button
-          type="button"
-          className="topbar-search-trigger"
-          onClick={onOpenPalette}
-          title="Open Command Palette (/ or Ctrl+K)"
-        >
-          <span className="topbar-search-left">
-            <Search size={13} />
-            <span>Search ticker, sector, or function code…</span>
-          </span>
-          <span className="kbd-cap">/</span>
-        </button>
-      </div>
+      <button type="button" className="topbar-search" onClick={onOpenPalette} title="Search (/ or Ctrl+K)" aria-label="Search tickers or commands">
+        <Search size={22} strokeWidth={1.8} />
+        <span>Search tickers or commands</span>
+        <kbd>/</kbd>
+      </button>
 
       <div className="topbar-right">
-        <div
-          className="freshness-pill"
-          tabIndex={0}
-          aria-label={`Data as of ${meta.as_of_date}, ${viewIsStale ? 'stale' : 'fresh'}, mode ${meta.data_mode}`}
-        >
-          <span className={`status-dot ${viewIsStale ? 'stale' : ''}`} />
-          <span>EOD {meta.as_of_date}</span>
-          {viewIsStale && (
-            <span className="mode-flag" style={{ color: '#f59e0b', borderColor: '#f59e0b' }} title={`Older than last completed session (${expectedSession})`}>
-              STALE
-            </span>
-          )}
-          <span className="hide-narrow" style={{ color: '#64748b' }}>·</span>
-          <span className="hide-narrow" style={{ color: '#a5b4cf' }}>{meta.total_tickers} TICKERS</span>
-          {meta.data_mode === 'eod_close_proxy' && (
-            <span className="mode-flag hide-narrow" title={meta.data_mode_note}>
-              PROXY LIQ
-            </span>
-          )}
-          {meta.data_mode === 'ohlcv_live' && (
-            <span className="mode-flag live hide-narrow" title={meta.data_mode_note}>
-              LIVE OHLCV
-            </span>
-          )}
-          <div className="freshness-tooltip" role="tooltip">
-            <div style={{ fontWeight: 700, color: '#ffffff', marginBottom: 4 }}>
-              Data Freshness &amp; Mode ({meta.data_mode})
-            </div>
-            <div style={{ marginBottom: 5 }}>{meta.data_mode_note}</div>
-            <div className="mono" style={{ fontSize: 10, color: viewIsStale ? '#f59e0b' : '#94a3b8' }}>
-              Status: {viewIsStale ? `STALE (expected ${expectedSession})` : `FRESH (last completed session ${expectedSession})`}
-            </div>
-            <div className="mono" style={{ fontSize: 10, color: '#94a3b8', marginTop: 2 }}>
-              Window: {meta.date_range.start} → {meta.date_range.end} ({meta.date_range.trading_days} sessions)
-            </div>
-            {meta.tickers_by_exchange && (
-              <div className="mono" style={{ fontSize: 10, color: '#94a3b8', marginTop: 2 }}>
-                Universe: {meta.universe_name} ·{' '}
-                {Object.entries(meta.tickers_by_exchange)
-                  .map(([ex, n]) => `${ex} ${n}`)
-                  .join(' / ')}
-                {meta.index_codes?.length ? ` · Indices ${meta.index_codes.join(', ')}` : ''}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {(activeFn === 'RISK' ||
-          activeFn === 'DESK' ||
-          activeFn === 'CALL' ||
-          activeFn === 'AUDIT' ||
-          activeFn === 'MEMO' ||
-          activeFn === 'MLST') && (
-          <>
+        {gridTools && (
+          <div className="topbar-tools">
             <button
               type="button"
-              className={`shell-icon-btn ${!gridLocked ? 'active' : ''}`}
+              className="icon-btn"
+              aria-pressed={!gridLocked}
+              aria-label={gridLocked ? 'Layout Locked' : 'Editing Grid'}
+              title={gridLocked ? 'Unlock panel drag and resize' : 'Lock panel positions'}
               onClick={onToggleGridLock}
-              title={gridLocked ? 'Unlock panel drag & resize' : 'Lock panel positions'}
             >
-              {gridLocked ? <Lock size={13} /> : <Unlock size={13} />}
-              <span className="btn-label">{gridLocked ? 'Locked' : 'Editing Grid'}</span>
+              {gridLocked ? <Lock size={18} /> : <Unlock size={18} />}
             </button>
+            <button type="button" className="icon-btn" title="Reset dashboard layout to default" onClick={onResetGrid}>
+              <RotateCcw size={18} />
+            </button>
+          </div>
+        )}
+        <DataStatus />
+        <span className="topbar-rule" />
+        <IconButton label={theme === 'classic' ? 'Switch to dark theme' : 'Switch to light theme'} onClick={onToggleTheme}>
+          {theme === 'classic' ? <Moon size={23} strokeWidth={1.7} /> : <Sun size={23} strokeWidth={1.7} />}
+        </IconButton>
+        <Menu
+          className="account-menu"
+          label="Account"
+          trigger={(p) => (
             <button
               type="button"
-              className="shell-icon-btn"
-              onClick={onResetGrid}
-              title="Reset dashboard layout to default"
+              className="account"
+              data-role={signedIn ?? undefined}
+              aria-label={signedIn ? `Account: demo ${signedIn.toLowerCase()}` : 'Sign in'}
+              {...p}
             >
-              <RotateCcw size={13} />
+              {signedIn ? <span className="account-badge">{signedIn[0]}</span> : <CircleUser size={19} strokeWidth={1.8} />}
+              {signedIn ?? 'Sign in'}
             </button>
-          </>
-        )}
-
-        <button
-          type="button"
-          className={`shell-icon-btn ${activeFn === 'AI' ? 'active' : ''}`}
-          onClick={() => onNavigateFn('AI')}
-          title="AI Risk Analyst [AI]"
-          aria-label="Open AI Risk Analyst"
+          )}
         >
-          <span className="mono" style={{ fontSize: 10.5, fontWeight: 700 }}>[AI]</span>
-        </button>
-
-        <button
-          type="button"
-          className="shell-icon-btn"
-          onClick={onToggleTheme}
-          title={theme === 'classic' ? 'Switch to Dark Terminal theme' : 'Switch to Koyfin Classic light canvas'}
-        >
-          {theme === 'classic' ? <Moon size={13} /> : <Sun size={13} />}
-          <span className="btn-label">{theme === 'classic' ? 'Dark' : 'Classic'}</span>
-        </button>
-
-        <button
-          type="button"
-          className="shell-icon-btn"
-          onClick={toggleFullscreen}
-          title="Toggle Fullscreen"
-          aria-label="Toggle fullscreen"
-        >
-          <Maximize size={13} />
-        </button>
+          <div className="menu-heading">
+            {signedIn ? `Demo ${signedIn.toLowerCase()} account` : 'You are viewing as a visitor.'}
+          </div>
+          <MenuItem onSelect={() => onNavigateFn('DESK')}>
+            {signedIn ? 'Switch or leave account on Risk Desk' : 'Choose a demo account on Risk Desk'}
+          </MenuItem>
+        </Menu>
       </div>
     </header>
   );

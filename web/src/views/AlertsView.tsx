@@ -1,222 +1,186 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowUpRight, Search } from 'lucide-react';
-import { AlertSeverity, DashboardBundle, ExchangeFilter } from '../types/market';
-import { SeverityBadge } from '../components/TickerBadges';
-import { fmtNum } from '../utils/format';
+import React, { useMemo } from 'react';
+import { ChevronRight } from 'lucide-react';
+import type { AlertSeverity, DashboardBundle, ExchangeFilter, RiskAlert } from '../types/market';
+import { StaleNotice } from '../components/StaleNotice';
+import { Button, PageHeader, Panel, SearchInput, Segmented, Select, StatStrip, StateBlock, StatusLabel, rowAction } from '../components/ui';
+import { alertCount, alertRule, describeAlert } from '../utils/alertText';
+import { fmtDate, plural } from '../utils/display';
+import { useQueryParam } from '../utils/route';
+import { PHONE, useMediaQuery } from '../utils/useMediaQuery';
+import { SEVERITY } from './security/explain';
 
-interface AlertsViewProps {
-  bundle: DashboardBundle;
-  onSelectTicker: (ticker: string) => void;
-}
+const TYPES: Record<string, string> = {
+  TIER_DOWNGRADE: 'Margin cut',
+  FLOOR_STREAK: 'Floor closes in a row',
+  HIGH_RISK_ENTRY: 'Entered high risk',
+  SCORE_SPIKE_5D: 'Risk score jump',
+  VOLUME_SPIKE: 'Volume spike',
+};
+const typeLabel = (type: string) => TYPES[type] ?? type.replace(/_/g, ' ').toLowerCase();
+const LEVELS: AlertSeverity[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
 
-// Preferred display order; any other type present in the bundle is appended.
-const ALERT_TYPE_ORDER = ['TIER_DOWNGRADE', 'FLOOR_STREAK', 'SCORE_SPIKE_5D', 'VOLUME_SPIKE', 'HIGH_RISK_ENTRY'];
-const SEVERITIES: ('ALL' | AlertSeverity)[] = ['ALL', 'CRITICAL', 'HIGH', 'MEDIUM'];
+export const AlertsView: React.FC<{ bundle: DashboardBundle; onSelectTicker: (ticker: string) => void }> = ({ bundle, onSelectTicker }) => {
+  const phone = useMediaQuery(PHONE);
+  const { alerts, scorecard } = bundle;
+  const [query, setQuery] = useQueryParam<string>('q', '');
+  const [type, setType] = useQueryParam<string>('type', 'ALL');
+  const [severity, setSeverity] = useQueryParam<'ALL' | AlertSeverity>('severity', 'ALL', ['ALL', ...LEVELS]);
+  const [exchange, setExchange] = useQueryParam<ExchangeFilter>('exchange', 'ALL', ['ALL', 'HOSE', 'HNX']);
 
-export const AlertsView: React.FC<AlertsViewProps> = ({ bundle, onSelectTicker }) => {
-  const [typeFilter, setTypeFilter] = useState<string>('ALL');
-  const [sevFilter, setSevFilter] = useState<'ALL' | AlertSeverity>('ALL');
-  const [query, setQuery] = useState('');
-  const [exchangeFilter, setExchangeFilter] = useState<ExchangeFilter>('ALL');
+  const exchangeOf = useMemo(() => new Map(scorecard.map((r) => [r.ticker, r.exchange])), [scorecard]);
+  const types = useMemo(() => {
+    const present = [...new Set(alerts.map((a) => a.alert_type))];
+    const known = Object.keys(TYPES);
+    return present.sort((a, b) => (known.indexOf(a) + 1 || 99) - (known.indexOf(b) + 1 || 99));
+  }, [alerts]);
 
-  const exchangeByTicker = useMemo(
-    () => new Map(bundle.scorecard.map((r) => [r.ticker, r.exchange])),
-    [bundle.scorecard]
-  );
-  const hasMultiExchange = new Set(bundle.scorecard.map((r) => r.exchange)).size > 1;
-
-  const alertTypes = useMemo(() => {
-    const present = new Set(bundle.alerts.map((a) => a.alert_type));
-    const ordered = ALERT_TYPE_ORDER.filter((t) => present.has(t));
-    const extra = Array.from(present).filter((t) => !ALERT_TYPE_ORDER.includes(t)).sort();
-    return ['ALL', ...ordered, ...extra];
-  }, [bundle.alerts]);
-
-  const counts = useMemo(() => {
-    const c = { total: bundle.alerts.length, CRITICAL: 0, HIGH: 0, MEDIUM: 0, tickers: new Set<string>() };
-    bundle.alerts.forEach((a) => {
-      c.tickers.add(a.ticker);
-      if (a.severity === 'CRITICAL') c.CRITICAL += 1;
-      if (a.severity === 'HIGH') c.HIGH += 1;
-      if (a.severity === 'MEDIUM') c.MEDIUM += 1;
-    });
-    return c;
-  }, [bundle.alerts]);
-
-  const filtered = useMemo(() => {
+  const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return bundle.alerts.filter((a) => {
-      if (exchangeFilter !== 'ALL' && exchangeByTicker.get(a.ticker) !== exchangeFilter) return false;
-      if (typeFilter !== 'ALL' && a.alert_type !== typeFilter) return false;
-      if (sevFilter !== 'ALL' && a.severity !== sevFilter) return false;
-      if (q) {
-        const hay = `${a.ticker} ${a.sector} ${a.title} ${a.alert_type}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [bundle.alerts, typeFilter, sevFilter, query, exchangeFilter, exchangeByTicker]);
+    return alerts.filter(
+      (a) =>
+        (exchange === 'ALL' || exchangeOf.get(a.ticker) === exchange) &&
+        (type === 'ALL' || a.alert_type === type) &&
+        (severity === 'ALL' || a.severity === severity) &&
+        (!q || `${a.ticker} ${a.sector} ${a.title} ${typeLabel(a.alert_type)}`.toLowerCase().includes(q))
+    );
+  }, [alerts, exchangeOf, exchange, type, severity, query]);
+
+  const days = useMemo(() => {
+    const by = new Map<string, RiskAlert[]>();
+    shown.forEach((a) => by.set(a.date, [...(by.get(a.date) ?? []), a]));
+    return [...by].sort(([a], [b]) => b.localeCompare(a));
+  }, [shown]);
+
+  const sessions = new Set(alerts.map((a) => a.date)).size;
+  const cut = (bundle.alerts_total ?? 0) > alerts.length;
+  const filtered = Boolean(query.trim()) || type !== 'ALL' || severity !== 'ALL' || exchange !== 'ALL';
+  const clear = () => {
+    setQuery('');
+    setType('ALL');
+    setSeverity('ALL');
+    setExchange('ALL');
+  };
+  const count = (s: AlertSeverity) => shown.filter((a) => a.severity === s).length;
+  const severityLabel = (s: string) => SEVERITY[s] ?? { label: s, tone: 'neutral' as const };
 
   return (
-    <div className="view-container">
-      <div className="view-header-bar">
-        <div className="view-title-group">
-          <span className="view-title">Risk Alerts Center</span>
-          <span className="view-code-badge">ALRT</span>
-          <span className="view-subtitle">
-            Automated EOD margin risk triggers · As of {bundle.meta.as_of_date}
-          </span>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          <div style={{ position: 'relative' }}>
-            <Search
-              size={12}
-              style={{
-                position: 'absolute',
-                left: 7,
-                top: '50%',
-                transform: 'translateY(-50%)',
-                color: 'var(--text-muted)',
-              }}
-            />
-            <input
-              type="text"
-              className="k-input"
-              style={{ paddingLeft: 24, width: 170 }}
-              placeholder="Search ticker or alert..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
+    <div className="screen alrt">
+      <PageHeader title="Alerts" />
+      <div className="screen-stack">
+        <StaleNotice meta={bundle.meta} what="The alerts are" />
 
-          {hasMultiExchange && (
-            <div className="segmented" role="group" aria-label="Exchange filter">
-              {(['ALL', 'HOSE', 'HNX'] as ExchangeFilter[]).map((ex) => (
-                <button
-                  key={ex}
-                  type="button"
-                  className={exchangeFilter === ex ? 'active' : ''}
-                  aria-pressed={exchangeFilter === ex}
-                  onClick={() => setExchangeFilter(ex)}
-                >
-                  {ex === 'ALL' ? 'All Exchanges' : ex}
-                </button>
-              ))}
-            </div>
+        <StatStrip label={filtered ? 'Alerts that match the filters' : 'All alerts'}>
+          <span>{filtered ? 'Matching' : 'Alerts'} <b>{filtered ? `${shown.length} of ${alerts.length}` : alertCount(bundle)}</b></span>
+          <span>Stocks <b>{new Set(shown.map((a) => a.ticker)).size}</b></span>
+          {LEVELS.filter((s) => s !== 'LOW' || count(s) > 0).map((s) => (
+            <span key={s}>{severityLabel(s).label} <b>{count(s)}</b></span>
+          ))}
+        </StatStrip>
+
+        <div className="filters" role="search">
+          <SearchInput label="Filter ticker, sector or alert" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <Select aria-label="Alert type" value={type} onChange={(e) => setType(e.target.value)}>
+            <option value="ALL">All alert types</option>
+            {types.map((t) => <option key={t} value={t}>{typeLabel(t)}</option>)}
+          </Select>
+          <Select aria-label="Severity" value={severity} onChange={(e) => setSeverity(e.target.value as AlertSeverity)}>
+            <option value="ALL">All severities</option>
+            {LEVELS.filter((s) => alerts.some((a) => a.severity === s)).map((s) => <option key={s} value={s}>{severityLabel(s).label}</option>)}
+          </Select>
+          {new Set(exchangeOf.values()).size > 1 && (
+            <Segmented
+              label="Exchange"
+              value={exchange}
+              onChange={setExchange}
+              options={[{ value: 'ALL', label: 'Both' }, { value: 'HOSE', label: 'HOSE' }, { value: 'HNX', label: 'HNX' }]}
+            />
           )}
+          {filtered && <Button variant="link" onClick={clear}>Clear filters</Button>}
+        </div>
 
-          <div className="segmented">
-            {SEVERITIES.map((s) => (
-              <button
-                key={s}
-                type="button"
-                className={sevFilter === s ? 'active' : ''}
-                onClick={() => setSevFilter(s)}
-              >
-                {s}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="kpi-strip">
-        <div className="kpi-card">
-          <span className="kpi-label">Active Alerts</span>
-          <span className="kpi-value">{counts.total}</span>
-          <span className="kpi-sub">{counts.tickers.size} unique securities</span>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">Critical</span>
-          <span className="kpi-value num-neg">{counts.CRITICAL}</span>
-          <span className="kpi-sub">Immediate margin action</span>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">High Severity</span>
-          <span className="kpi-value" style={{ color: '#ea580c' }}>{counts.HIGH}</span>
-          <span className="kpi-sub">Tier downgrade / spike</span>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">Medium Severity</span>
-          <span className="kpi-value" style={{ color: 'var(--warn)' }}>{counts.MEDIUM}</span>
-          <span className="kpi-sub">Watchlist monitoring</span>
-        </div>
-      </div>
-
-      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-        {alertTypes.map((t) => (
-          <button
-            key={t}
-            type="button"
-            className={`btn btn-xs ${typeFilter === t ? 'active' : ''}`}
-            onClick={() => setTypeFilter(t)}
+        <div data-panel-id="alert_log">
+          <Panel
+            id="alert_log"
+            title="By session"
+            level="supporting"
+            autoHeight
+            maximizable={!phone}
+            subtitle={cut ? `Newest ${alertCount(bundle)} alerts, ${plural(sessions, 'session')}` : `Last ${plural(sessions, 'session')} with alerts`}
+            info={
+              <>
+                <p>Rules run on end-of-day data. A stock is compared with its own level five sessions earlier, so one margin cut can appear on several days.</p>
+                <p>Critical means the stock closed at its floor price repeatedly. High is a margin cut or a move into high risk. Medium is worth watching.</p>
+              </>
+            }
           >
-            {t === 'ALL' ? 'All Alert Types' : t.replace(/_/g, ' ')}
-          </button>
-        ))}
-      </div>
-
-      <div className="panel" style={{ flex: 1 }}>
-        <div className="panel-body">
-          <table className="k-table">
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Severity</th>
-                <th>Type</th>
-                <th>Ticker</th>
-                <th>Sector</th>
-                <th>Alert Detail</th>
-                <th className="right">Observed</th>
-                <th className="right">Threshold</th>
-                <th className="right">Inspect</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={9} style={{ textAlign: 'center', padding: 20, color: 'var(--text-muted)' }}>
-                    No alerts match current filters.
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((al) => (
-                  <tr
-                    key={al.id}
-                    className="clickable"
-                    onClick={() => onSelectTicker(al.ticker)}
-                  >
-                    <td className="mono">{al.date}</td>
-                    <td>
-                      <SeverityBadge severity={al.severity} />
-                    </td>
-                    <td className="mono" style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>
-                      {al.alert_type}
-                    </td>
-                    <td style={{ whiteSpace: 'nowrap' }}>
-                      <span className="ticker-sym">{al.ticker}</span>{' '}
-                      {exchangeByTicker.get(al.ticker) && (
-                        <span className="exch-tag">{exchangeByTicker.get(al.ticker)}</span>
-                      )}
-                    </td>
-                    <td style={{ color: 'var(--text-secondary)' }}>{al.sector}</td>
-                    <td style={{ fontWeight: 500 }}>{al.title}</td>
-                    <td className="right mono" style={{ fontWeight: 600 }}>
-                      {fmtNum(al.value, 1)}
-                    </td>
-                    <td className="right mono" style={{ color: 'var(--text-muted)' }}>
-                      {fmtNum(al.threshold, 1)}
-                    </td>
-                    <td className="right">
-                      <span className="btn-link">
-                        SEC <ArrowUpRight size={11} />
-                      </span>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+            {days.length === 0 ? (
+              <StateBlock
+                kind="empty"
+                title={filtered ? 'No alerts match these filters' : 'No risk alerts'}
+                action={filtered ? <Button size="s" onClick={clear}>Clear filters</Button> : undefined}
+              >
+                {filtered ? `${plural(alerts.length, 'alert')} in the last ${plural(sessions, 'session')}.` : `Nothing crossed an alert limit up to ${fmtDate(bundle.meta.as_of_date)}.`}
+              </StateBlock>
+            ) : phone ? (
+              days.map(([date, list]) => (
+                <section key={date} className="alrt-day">
+                  <h3>{fmtDate(date)} <span>{plural(list.length, 'alert')}</span></h3>
+                  <ul className="list">
+                    {list.map((a) => {
+                      const view = describeAlert(a);
+                      const rule = alertRule(a, bundle);
+                      return (
+                        <li key={a.id}>
+                          <button type="button" onClick={() => onSelectTicker(a.ticker)}>
+                            <span className="alert-icon" data-tone={view.tone}>{view.icon}</span>
+                            <span className="ticker">{a.ticker}</span>
+                            <span className="alrt-what">{view.text}</span>
+                            <ChevronRight size={20} strokeWidth={1.8} />
+                            <span className="alrt-rule">{severityLabel(a.severity).label}. {rule.observed}, limit: {rule.limit.toLowerCase()}</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              ))
+            ) : (
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr><th>Ticker</th><th>What happened</th><th>Measured</th><th>Limit</th><th>Severity</th><th className="alrt-sector">Sector</th><th><span className="sr-only">Open</span></th></tr>
+                  </thead>
+                  {days.map(([date, list]) => (
+                    <tbody key={date}>
+                      <tr className="table-group"><th colSpan={7} scope="rowgroup">{fmtDate(date)} <span>{plural(list.length, 'alert')}</span></th></tr>
+                      {list.map((a) => {
+                        const view = describeAlert(a);
+                        const rule = alertRule(a, bundle);
+                        const sev = severityLabel(a.severity);
+                        return (
+                          <tr key={a.id} {...rowAction(() => onSelectTicker(a.ticker), `Open ${a.ticker}: ${a.title}`)}>
+                            <td>
+                              <span className="alrt-name">
+                                <span className="alert-icon" data-tone={view.tone}>{view.icon}</span>
+                                <span className="ticker">{a.ticker}</span>
+                                <span className="exchange">{exchangeOf.get(a.ticker)}</span>
+                              </span>
+                            </td>
+                            <td>{view.text}{rule.level && <span className="muted">, {rule.level}</span>}</td>
+                            <td>{rule.observed}</td>
+                            <td>{rule.limit}</td>
+                            <td><StatusLabel tone={sev.tone}>{sev.label}</StatusLabel></td>
+                            <td className="alrt-sector">{a.sector}</td>
+                            <td className="chevron"><ChevronRight size={20} strokeWidth={1.8} /></td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  ))}
+                </table>
+              </div>
+            )}
+          </Panel>
         </div>
       </div>
     </div>
