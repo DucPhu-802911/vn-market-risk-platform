@@ -146,6 +146,7 @@ def generate_synthetic_loan_book(
                 "sector": str(row["sector"]),
                 "exchange": str(row.get("exchange", "HNX")),
                 "risk_tier": str(row["risk_tier"]),
+                **{k: row[k] for k in ("trading_status", "last_trade_date") if k in row},
                 "accounts_holding": int(ticker_acc_count[tk]),
                 "collateral_bn_vnd": round(c_bn, 2),
                 "loan_bn_vnd": round(l_bn, 2),

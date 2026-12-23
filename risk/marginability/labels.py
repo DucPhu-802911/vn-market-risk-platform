@@ -39,6 +39,7 @@ from ingestion.margin_lists.store import (  # noqa: E402
     load_lists,
 )
 from risk.marginability import load_marginability_config  # noqa: E402
+from risk.venues import listed_since  # noqa: E402
 
 DEFAULT_DELISTED_PATH = _REPO_ROOT / "data" / "delisted_ohlcv.csv.gz"
 DEFAULT_LABELS_PATH = _REPO_ROOT / "data" / "marginability_labels.csv"
@@ -201,11 +202,15 @@ def _prepare_delisted_map(
 
 def _prepare_universe_records(
     universe_history: pd.DataFrame | None,
-) -> list[tuple[str, str, date | None, date | None]]:
-    """Parse `universe_history` into `(exchange, ticker, valid_from, valid_to)` tuples."""
+) -> list[tuple[str, str, date | None, date | None, date | None]]:
+    """Parse `universe_history` into `(exchange, ticker, valid_from, valid_to, listed_since)` tuples.
+
+    `listed_since` is `valid_from`, or the earlier listing date of a stock moved with its whole exchange.
+    """
     if universe_history is None or universe_history.empty:
         return []
-    recs: list[tuple[str, str, date | None, date | None]] = []
+    moved_since = listed_since(universe_history)
+    recs: list[tuple[str, str, date | None, date | None, date | None]] = []
     for _, row in universe_history.iterrows():
         tk = str(row.get("ticker", "")).strip().upper()
         ex = str(row.get("exchange", "")).strip().upper()
@@ -213,7 +218,8 @@ def _prepare_universe_records(
             continue
         vf = _parse_optional_date(row.get("valid_from"))
         vt = _parse_optional_date(row.get("valid_to"))
-        recs.append((ex, tk, vf, vt))
+        since = moved_since.get((ex, tk))
+        recs.append((ex, tk, vf, vt, _parse_optional_date(since) if since is not None else vf))
     return recs
 
 
@@ -326,7 +332,7 @@ def build_labels(
 
             # Active candidate tickers on `ex` at `t`: union of universe_history + delisted
             candidates: dict[str, dict[str, date | None]] = {}
-            for rec_ex, tk, vf, vt in uni_records:
+            for rec_ex, tk, vf, vt, since in uni_records:
                 if rec_ex != ex:
                     continue
                 if vf is not None and vf > t:
@@ -334,8 +340,8 @@ def build_labels(
                 if vt is not None and vt < t:
                     continue
                 prev = candidates.get(tk)
-                if prev is None or (vf is not None and (prev["valid_from"] is None or vf > prev["valid_from"])):
-                    candidates[tk] = {"valid_from": vf, "exit_date": vt}
+                if prev is None or (since is not None and (prev["valid_from"] is None or since > prev["valid_from"])):
+                    candidates[tk] = {"valid_from": since, "exit_date": vt}
 
             for (dl_ex, tk), info in delisted_map.items():
                 if dl_ex and dl_ex != ex:

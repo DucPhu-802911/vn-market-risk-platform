@@ -56,6 +56,7 @@ from risk.desk.proposals import load_desk_workflow_config
 from risk.loan_book import generate_synthetic_loan_book
 from risk.metrics import INDEX_TICKERS
 from risk.stress_test import stress_account_positions
+from risk.venues import venue_on
 
 VND_PER_MILLION: int = 1_000_000
 VND_PER_QUOTED_CLOSE: int = 1_000
@@ -560,6 +561,20 @@ def _extract_price_observations(
     return by_exch_ticker, by_ticker, exch_by_ticker
 
 
+def _latest_observation(
+    by_exch_ticker: Mapping[tuple[str, str], _PriceObservation],
+    by_ticker: Mapping[str, _PriceObservation],
+    exchange: str,
+    ticker: str,
+) -> _PriceObservation | None:
+    """Newest price of the ticker; its own exchange's when both are of the same day. A stock that changed exchange
+    must not stay priced at its last close on the old one."""
+    own, newest = by_exch_ticker.get((exchange, ticker)), by_ticker.get(ticker)
+    if own is None or newest is None or own.obs_date is None or newest.obs_date is None:
+        return own or newest
+    return newest if newest.obs_date > own.obs_date else own
+
+
 def extract_held_price_observations(
     as_of: date,
     accounts: Sequence[Mapping[str, Any]],
@@ -584,12 +599,11 @@ def extract_held_price_observations(
         for pos in acc.get("positions") or ():
             tk = validate_ticker(str(pos["ticker"]))
             raw_ex = pos.get("exchange") or policy_exch_by_tk.get(tk) or price_exch_by_tk.get(tk) or "HNX"
-            ex = _normalize_exchange(raw_ex)
-            held_keys.add((ex, tk))
+            held_keys.add((venue_on(_normalize_exchange(raw_ex), as_of_d), tk))
 
     records: list[dict[str, Any]] = []
     for ex, tk in sorted(held_keys):
-        obs = obs_by_exch_tk.get((ex, tk)) or obs_by_tk.get(tk)
+        obs = _latest_observation(obs_by_exch_tk, obs_by_tk, ex, tk)
         records.append(
             {
                 "exchange": ex,
@@ -885,7 +899,7 @@ def build_call_list(
         for pos in acc.get("positions") or ():
             tk = validate_ticker(str(pos["ticker"]))
             raw_ex = pos.get("exchange") or policy_exch_by_tk.get(tk) or price_exch_by_tk.get(tk) or "HNX"
-            ex = _normalize_exchange(raw_ex)
+            ex = venue_on(_normalize_exchange(raw_ex), as_of_d)
             sec = str(pos.get("sector", ""))
 
             if "quantity" not in pos:
@@ -893,7 +907,7 @@ def build_call_list(
                     f"Position for {tk} requires frozen 'quantity'; "
                     "use freeze_synthetic_loan_book with dated base prices for synthetic books"
                 )
-            obs = obs_by_exch_tk.get((ex, tk)) or obs_by_tk.get(tk)
+            obs = _latest_observation(obs_by_exch_tk, obs_by_tk, ex, tk)
             if obs is None or bool(pos.get("base_price_missing")):
                 missing_tickers.append(tk)
                 continue

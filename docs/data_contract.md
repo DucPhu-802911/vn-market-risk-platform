@@ -19,7 +19,7 @@ The `ohlcv_live` changes only **add** fields. Every field documented for `eod_cl
 - **`vol_ratio_20d`** is today's volume divided by the mean volume of the previous 20 sessions (so today is not part of the baseline). It drives the `VOLUME_SPIKE` alerts and brief signals (`>= 3.0`).
 - **`high_52w_pct`** is the % distance of today's adjusted level from its trailing-250-session high (`<= 0`). `is_52w_high` / `is_52w_low` are true when today's level breaks the prior 249-session high or low. They drive the `52W_HIGH` / `52W_LOW` brief signals.
 - **`is_floor_close` / `is_ceiling_close` / `floor_streak`** use the RAW traded close against each stock's exchange band: HOSE ±7% gives a floor at ≤ −6.5% and a ceiling at ≥ +6.5%; HNX ±10% gives ≤ −9.5% / ≥ +9.5%. A raw move beyond the band is never counted as a floor or ceiling. On an ex-rights day the adjusted move is band-tested instead; an exchange transfer (UPCoM/HNX → HOSE) is flagged `venue_band_or_transfer`.
-- **`exchange`** is the current listing venue (`HOSE` | `HNX`). **`index_group`** is one of `VN30` | `HOSE_MID` | `HNX30`.
+- **`exchange`** is the listing venue on `as_of_date` (`HOSE` | `HNX`); HNX stocks are on HOSE from 28 Dec 2026 (`config/venue_changes.yml`). Bands, ticks and the beta benchmark follow the venue of each date; history keeps `HNX`. **`index_group`** is one of `VN30` | `HOSE_MID` | `HNX30`.
 
 ```json
 {
@@ -364,6 +364,9 @@ The `ohlcv_live` changes only **add** fields. Every field documented for `eod_cl
 - `briefs[].unusual_signals[].signal` is one of `FLOOR_LIMIT_HIT`, `CEILING_LIMIT_HIT`, `VOLUME_SPIKE` (`vol_ratio_20d >= 3.0`), `52W_LOW`, `52W_HIGH`, `DEEP_DRAWDOWN`, `VOLATILITY_SURGE` (priority order, one per ticker, at most 6). `briefs[].indices_summary` lists `VNINDEX`, `VN30`, `HNXINDEX`, `VN100_EW`.
 - `stress_test.scenarios[].id` values are `market_shock_10`, `re_fin_floor_lock`, `vn_crash_2022_2023`. The replay scenario also carries `ticker_shocks_pct` and `replay_window`.
 - `scorecard[].regulatory_ineligible` is true when the ticker is on the latest official non-marginable list announced by `as_of_date`. `suggested_margin_ratio` is then 0, `model_margin_ratio` keeps what the tier alone would give, and `regulatory` holds the exchange, announce date, reason and source URL.
+- `scorecard[].trading_status` is `trading` or `suspended_transfer` (a stock between two venues, 24-25 Dec 2026), also in `stress_test.loan_book_by_ticker[]`. A suspended stock keeps the metrics, score and tier of `last_trade_date`; its `change_1d_pct` and `vol_ratio_20d` are `null`, and it counts in `breadth.suspended`, not in advances or declines. `sectors[].change_1d_pct` is `null` when every stock of the sector is suspended.
+- `meta.suspended_tickers` lists those stocks and `meta.venue_changes` the moves (`from`, `to`, `last_session`, `suspended_sessions`, `effective`, `ended_indices`).
+- `market_overview.indices[].ended_on` is present once an index has stopped (HNX-Index: `2026-12-23`). `close` is then its last value and every `change_*` is `null`.
 - `meta.exchange_holidays` lists the announced weekday closures (`config/trading_holidays.yml`).
 - `alerts` holds every alert of the last 10 sessions. A downgrade, score jump or high-risk entry appears once, on the session where it happens.
 - `briefs[].risk_alerts` lists up to 5 alerts and `risk_alerts_total` counts all of them. `briefs[].generated_at` is the real build time; `briefs[].date` is the session.

@@ -41,14 +41,16 @@ from risk.marginability.train import (
 from risk.metrics import (
     INDEX_TICKERS,
     LIVE_EW_CODE,
-    LIVE_UNIVERSE_LABEL,
     compute_point_in_time_metrics,
+    live_universe_label,
     load_ohlcv_long,
     ohlcv_to_wide,
+    venue_frame,
 )
 from risk.scoring import build_scorecard_records, compute_risk_scores, generate_alerts
 from risk.stress_test import run_canonical_stress_tests
 from risk.trading_calendar import closed_weekdays
+from risk.venues import SUSPENDED_TRANSFER, index_ended_on, index_is_live, is_suspended, venue_changes
 from risk.validation import (
     build_clean_adj_levels,
     run_survivorship_study,
@@ -382,8 +384,20 @@ def build_pipeline_telemetry(
     return payload
 
 
-def _index_entry(code: str, name: str, series: pd.Series) -> Dict[str, Any]:
+def _index_entry(code: str, name: str, series: pd.Series, as_of: Optional[pd.Timestamp] = None) -> Dict[str, Any]:
+    """One index tile. After its last session an index keeps its final close and `ended_on`, and has no moves."""
     s = pd.to_numeric(series, errors="coerce").dropna()
+    if as_of is not None and not index_is_live(code, as_of):
+        return {
+            "code": code,
+            "name": name,
+            "close": round(float(s.iloc[-1]), 2),
+            "change_1d_pct": None,
+            "change_5d_pct": None,
+            "change_1m_pct": None,
+            "change_ytd_pct": None,
+            "ended_on": index_ended_on(code).isoformat(),
+        }
     return {
         "code": code,
         "name": name,
@@ -395,14 +409,30 @@ def _index_entry(code: str, name: str, series: pd.Series) -> Dict[str, Any]:
     }
 
 
+def _venue_changes_payload() -> List[Dict[str, Any]]:
+    return [
+        {
+            "from": c.from_exchange,
+            "to": c.to_exchange,
+            "last_session": c.last_session.isoformat(),
+            "suspended_sessions": sorted(d.isoformat() for d in c.suspended),
+            "effective": c.effective.isoformat(),
+            "ended_indices": list(c.ended_indices),
+        }
+        for c in venue_changes()
+    ]
+
+
 def _build_breadth(scorecard: List[Dict[str, Any]]) -> Dict[str, Any]:
     tier_counts = {t: 0 for t in ("A", "B", "C", "D", "E")}
     for r in scorecard:
         tier_counts[r["risk_tier"]] = tier_counts.get(r["risk_tier"], 0) + 1
+    moves = [r["change_1d_pct"] for r in scorecard if r["change_1d_pct"] is not None]
     return {
-        "advances": sum(1 for r in scorecard if r["change_1d_pct"] > 0.001),
-        "declines": sum(1 for r in scorecard if r["change_1d_pct"] < -0.001),
-        "unchanged": sum(1 for r in scorecard if abs(r["change_1d_pct"]) <= 0.001),
+        "advances": sum(1 for m in moves if m > 0.001),
+        "declines": sum(1 for m in moves if m < -0.001),
+        "unchanged": sum(1 for m in moves if abs(m) <= 0.001),
+        "suspended": len(scorecard) - len(moves),
         "ceiling_count": sum(1 for r in scorecard if r["is_ceiling_close"]),
         "floor_count": sum(1 for r in scorecard if r["is_floor_close"]),
         "avg_risk_score": round(float(np.mean([r["risk_score"] for r in scorecard])), 2),
@@ -423,7 +453,7 @@ def _series_points(series: pd.Series, ndigits: int = 2) -> List[Dict[str, Any]]:
 def _build_ticker_risk_history(
     scored_df: pd.DataFrame, dates: pd.Index, ndigits: int = 2
 ) -> Dict[str, List[Dict[str, Any]]]:
-    sub = scored_df.loc[scored_df["date"].isin(set(dates))].sort_values(["ticker", "date"])
+    sub = scored_df.loc[scored_df["date"].isin(set(dates)) & ~is_suspended(scored_df)].sort_values(["ticker", "date"])
     out: Dict[str, List[Dict[str, Any]]] = {}
     for tk, grp in sub.groupby("ticker"):
         times = grp["date"].dt.strftime("%Y-%m-%d").to_list()
@@ -635,12 +665,14 @@ def build_live_dashboard_bundle(
     exchange_by_ticker = {str(r["ticker"]): str(r["exchange"]) for r in scorecard}
     for tk, ex in metrics_df.groupby("ticker")["exchange"].last().items():
         exchange_by_ticker.setdefault(str(tk), str(ex))
+    venues = venue_frame(metrics_df, adj_wide.index)  # exchange per date: bands and ticks in history
+    universe_label = live_universe_label(r["exchange"] for r in scorecard)
 
     # Step 3: Market overview - 3 real indices + equal-weight universe index from clean daily returns
     ew_ret = scored_df.groupby("date")["change_1d_pct"].mean().sort_index().fillna(0.0) / 100.0
     ew_series = (1.0 + ew_ret).cumprod() * 100.0
     ew_series.index = pd.to_datetime(ew_series.index)
-    indices = [_index_entry(c, INDEX_DISPLAY_NAMES.get(c, c), adj_wide[c]) for c in index_cols]
+    indices = [_index_entry(c, INDEX_DISPLAY_NAMES.get(c, c), adj_wide[c], as_of_ts) for c in index_cols]
     indices.append(_index_entry(LIVE_EW_CODE, "VN100 Equal-Wt", ew_series))
     breadth = _build_breadth(scorecard)
     sectors = _build_sectors(scorecard)
@@ -666,7 +698,7 @@ def build_live_dashboard_bundle(
         adj_wide[stock_cols],
         outlier_abs,
         close_wide=close_wide[stock_cols],
-        exchange_by_ticker=exchange_by_ticker,
+        exchange_by_ticker=venues,
         risk_cfg=risk_cfg,
     )
     scenarios = run_canonical_stress_tests(
@@ -674,7 +706,7 @@ def build_live_dashboard_bundle(
         clean_levels,
         risk_cfg=risk_cfg,
         exchange_by_ticker=exchange_by_ticker,
-        universe_label=LIVE_UNIVERSE_LABEL,
+        universe_label=universe_label,
     )
     stress_test_payload = {
         "book_summary": loan_book["book_summary"],
@@ -692,7 +724,7 @@ def build_live_dashboard_bundle(
         risk_cfg=risk_cfg,
         benchmark_col="VNINDEX",
         close_df=close_wide,
-        exchange_by_ticker=exchange_by_ticker,
+        exchange_by_ticker=venues,
     )
     survivorship_study: Optional[Dict[str, Any]] = None
     if delisted_ohlcv_path is not None and Path(delisted_ohlcv_path).exists():
@@ -732,7 +764,7 @@ def build_live_dashboard_bundle(
         data_mode=data_mode,
         date_range=date_range,
         universe={
-            "name": LIVE_UNIVERSE_LABEL,
+            "name": universe_label,
             "total_tickers": len(scorecard),
             "by_exchange": by_exchange_counts,
             "source": "data/vn_market_ohlcv.csv.gz",
@@ -765,7 +797,7 @@ def build_live_dashboard_bundle(
         risk_cfg=risk_cfg,
         index_cols=index_cols,
         ew_code=LIVE_EW_CODE,
-        universe_label=LIVE_UNIVERSE_LABEL,
+        universe_label=None,
     )
     t_brief_dur = round(time.perf_counter() - t_brief_start, 3)
     if briefs:
@@ -833,7 +865,9 @@ def build_live_dashboard_bundle(
             "market_close_cutoff": str(exp_cfg.get("market_close_cutoff", "15:30")),
             "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "build_run_id": build_run_id,
-            "universe_name": LIVE_UNIVERSE_LABEL,
+            "universe_name": universe_label,
+            "suspended_tickers": sorted(r["ticker"] for r in scorecard if r["trading_status"] == SUSPENDED_TRANSFER),
+            "venue_changes": _venue_changes_payload(),
             "exchanges": sorted(by_exchange_counts, key=lambda ex: (ex != "HOSE", ex)),
             "tickers_by_exchange": by_exchange_counts,
             "index_codes": index_cols,

@@ -61,6 +61,8 @@ def test_dim_stock_covers_expanded_universe() -> None:
     dim = dim_stock_rows(load_universe_config())
     assert len(dim) == dim["ticker"].nunique() == 100
     assert {"HOSE", "HNX"} <= set(dim["exchange"])
+    assert set(dim_stock_rows(load_universe_config(), "2026-12-25")["exchange"]) == {"HOSE", "HNX"}
+    assert set(dim_stock_rows(load_universe_config(), "2026-12-28")["exchange"]) == {"HOSE"}
 
 
 @pytest.mark.skipif(not OHLCV_GZ.exists() or not BUNDLE.exists(), reason="ohlcv_live dataset/bundle not built")

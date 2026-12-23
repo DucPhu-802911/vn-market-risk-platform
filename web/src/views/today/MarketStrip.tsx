@@ -48,7 +48,7 @@ export const MarketStrip: React.FC<{ bundle: DashboardBundle; phone: boolean }> 
           {i.ended_on ? <span>({fmtDay(i.ended_on)})</span> : <span className={signClass(i.change_1d_pct)}>{minus(fmtPct(i.change_1d_pct))}</span>}
         </span>
       ))}
-      <span className="market-breadth" title={`Tickers up, flat and down among the ${bundle.meta.total_tickers} tracked`}>
+      <span className="market-breadth" title={`Tickers up, flat and down among the ${bundle.meta.total_tickers} tracked${breadth.suspended ? `. ${breadth.suspended} are not trading` : ''}`}>
         <b>Breadth</b>
         <Breadth b={breadth} />
       </span>

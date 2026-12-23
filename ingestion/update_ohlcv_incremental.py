@@ -55,6 +55,7 @@ from ingestion.crawl_expanded_universe import (  # noqa: E402
 from ingestion.ohlcv_corrections import apply_corrections, find_new_corrections, load_corrections  # noqa: E402
 from risk.config import load_risk_config, load_universe_config  # noqa: E402
 from risk.trading_calendar import trading_day_on_or_before  # noqa: E402
+from risk.venues import expected_missing, index_ended_on  # noqa: E402
 
 RAW_CLOSE_TOL = 0.005   # raw traded close may differ by rounding only
 BASIS_TOL = 0.005       # adj/raw factors must agree within 0.5% across the overlap
@@ -279,6 +280,15 @@ def run_incremental(
     if only:
         wanted = {t.upper() for t in only}
         symbols = [s for s in symbols if s.ticker in wanted]
+    home = {s.ticker: s.exchange for s in symbols}
+    # An index that has ended is complete once its last session is stored: nothing left to ask the sources.
+    last_by_ticker = stored.groupby("ticker")["date"].max()
+    ended = {
+        s.ticker for s in symbols
+        if index_ended_on(s.ticker) and s.ticker in last_by_ticker
+        and last_by_ticker[s.ticker].date() >= index_ended_on(s.ticker)
+    }
+    symbols = [s for s in symbols if s.ticker not in ended]
 
     index_limits = index_move_limits(universe_cfg, load_risk_config())
     fresh = _fetch_window(symbols, start, effective_end, workers, max_rps, index_limits)
@@ -291,6 +301,8 @@ def run_incremental(
     for tk, old in stored.groupby("ticker", sort=True):
         tk = str(tk)
         if tk not in symbol_set:
+            if tk in ended:
+                per_ticker[tk] = {"status": "ended", "stored_last": old["date"].max().strftime("%Y-%m-%d")}
             frames.append(old)
             continue
         clean, quar, _stats = fresh.get(tk, (pd.DataFrame(columns=OUTPUT_COLUMNS), pd.DataFrame(), {}))
@@ -314,6 +326,13 @@ def run_incremental(
     out["value_vnd"] = out["value_vnd"].astype("int64")
     out = out.sort_values(["ticker", "date"]).reset_index(drop=True)
 
+    # A stock between two venues has no session, whatever the sources quote; any other gap is reported.
+    not_expected = expected_missing(home, new_last := out["date"].max())
+    printed = set(out.loc[out["date"] == new_last, "ticker"].astype(str))
+    missing = sorted(set(home) - printed - set(not_expected))
+    if missing:
+        print(f"::warning::No row for {new_last:%Y-%m-%d}: {', '.join(missing)}", flush=True)
+
     dq_issues = index_move_issues(out, index_limits)
     for issue in dq_issues:
         print(f"::error::Implausible index move in the stored dataset: {issue}", flush=True)
@@ -321,7 +340,6 @@ def run_incremental(
     statuses: Dict[str, int] = {}
     for rep in per_ticker.values():
         statuses[rep["status"]] = statuses.get(rep["status"], 0) + 1
-    new_last = out["date"].max()
     ran_now = clock()
     if ran_now.tzinfo is None:
         ran_now = ran_now.replace(tzinfo=timezone.utc)
@@ -338,6 +356,8 @@ def run_incremental(
         "rejected": {tk: r for tk, r in per_ticker.items() if r["status"].startswith("rejected")},
         "rescaled": {tk: r["basis_factor"] for tk, r in per_ticker.items() if "basis_factor" in r},
         "dq_issues": dq_issues,
+        "missing_last_session": missing,
+        "expected_missing": not_expected,
         "corrections_added": len(corrections) - known,
         "unconfirmed_adjustments": unadjusted,
         "seconds": round(time.monotonic() - t0, 1),

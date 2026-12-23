@@ -103,7 +103,7 @@ def _build_active_common_universe(
         on_list = ineligible_at(lists, as_of=as_of, exchange=ex)
 
         active: dict[str, date | None] = {}
-        for rec_ex, tk, vf, vt in uni_records:
+        for rec_ex, tk, vf, vt, since in uni_records:
             if rec_ex != ex:
                 continue
             if vf is not None and vf > as_of:
@@ -111,8 +111,8 @@ def _build_active_common_universe(
             if vt is not None and vt < as_of:
                 continue
             prev_vf = active.get(tk)
-            if tk not in active or (vf is not None and (prev_vf is None or vf > prev_vf)):
-                active[tk] = vf
+            if tk not in active or (since is not None and (prev_vf is None or since > prev_vf)):
+                active[tk] = since
 
         for (dl_ex, tk), info in delisted_map.items():
             if dl_ex and dl_ex != ex:

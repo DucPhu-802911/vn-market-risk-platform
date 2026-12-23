@@ -39,6 +39,7 @@ SCORECARD_COLUMNS: Tuple[str, ...] = (
     "floor_days_60d", "is_floor_close", "is_ceiling_close", "vol_ratio_20d", "high_52w_pct",
     "is_52w_high", "is_52w_low", "risk_score", "prev_risk_score_5d", "score_change_5d", "risk_tier",
     "prev_tier_5d", "suggested_margin_ratio", "regulatory_ineligible", "model_margin_ratio",
+    "trading_status", "last_trade_date",
 )
 ALERT_COLUMNS: Tuple[str, ...] = (
     "id", "date", "ticker", "sector", "alert_type", "severity", "title", "value", "threshold", "metric_label",

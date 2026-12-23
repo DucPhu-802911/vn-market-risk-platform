@@ -1,0 +1,16 @@
+# Listing-venue changes that move a whole exchange. The one source: read through risk/venues.py, never
+# copied into code. `config/universe.yml` and the stored history keep the venue a row traded on; the helper
+# says which venue applies on a given day.
+changes:
+  - name: "HNX-listed stocks move to HOSE (HNX keeps bonds and derivatives; UPCoM is not affected)"
+    scope: all_stocks_listed_on_from_exchange   # 299 stocks, every one still listed on HNX on last_session
+    from: HNX
+    to: HOSE
+    last_session: 2026-12-23                    # last HNX session of stocks and of the HNX indices
+    suspended_sessions: [2026-12-24, 2026-12-25]  # HOSE trades, the moving stocks do not
+    effective: 2026-12-28                       # first HOSE session: reference price = close of last_session
+    ended_indices: [HNXINDEX, HNX30]            # no index value after last_session
+    sources:
+      - https://doanhnhan.baophapluat.vn/gan-300-co-phieu-chuyen-tu-hnx-sang-hose-tu-ngay-28-12-ap-dung-bien-do-gia-7-ngay-phien-dau.html
+      - https://dantri.com.vn/kinh-doanh/hom-nay-toan-bo-co-phieu-san-hnx-chuyen-nha-sang-hose-20261222220854638.htm
+      - https://cafef.vn/nong-toan-bo-co-phieu-niem-yet-tren-hnx-sap-chuyen-sang-hose-188260930192254094.chn

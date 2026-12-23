@@ -3,7 +3,8 @@
 # Expanded multi-exchange universe (ohlcv_live): VN30 + HOSE_MID + HNX30 = 100 equities + 3 indices,
 # crawled by ingestion/crawl_expanded_universe.py into data/vn_market_ohlcv.csv.gz.
 #
-# `exchange` is the CURRENT listing venue. Some names traded on another venue for part of 2020-2026
+# `exchange` is the listing venue before any exchange-wide move in config/venue_changes.yml (HNX to HOSE on
+# 28 Dec 2026); code reads the venue of a day through risk/venues.py. Some names traded on another venue for part of 2020-2026
 # (UPCoM->HOSE / HNX->HOSE transfers); the crawler's band audit (data/vn_market_ohlcv_audit.json)
 # reports every ticker-year whose observed raw moves exceed the configured exchange band.
 

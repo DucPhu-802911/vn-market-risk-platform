@@ -18,6 +18,8 @@ import unicodedata
 import pandas as pd
 import yaml
 
+from risk.venues import active_venue_changes
+
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_CONFIG_PATH = _REPO_ROOT / "config" / "data_sources.yml"
 DEFAULT_LISTS_PATH = _REPO_ROOT / "data" / "margin_ineligible_lists.csv"
@@ -153,6 +155,33 @@ def _to_date(value: date | datetime | pd.Timestamp | str) -> date:
     return date.fromisoformat(str(value).strip()[:10])
 
 
+def carried_after_venue_change(
+    lists: pd.DataFrame, as_of: date, barred: dict[str, set[str]]
+) -> dict[tuple[str, str], set[str]]:
+    """``(old exchange, new exchange) -> tickers`` whose old bar still holds at ``as_of``.
+
+    After an exchange hands its stocks over (`config/venue_changes.yml`), its last list stays in force for each
+    name until the new exchange's lists cover it: a row for that name, or a full list that has taken the moved
+    names over. A full list shows that by naming at least `margin_lists.full_list_overlap_min` of them; the daily
+    snapshot of an exchange that has not reviewed them yet must not lift their bar.
+    ``lists`` holds the visible rows (``_ann_date``, ``_exchange``, ``_ticker``, ``_list_type``), ``barred`` the
+    names on each exchange's own list.
+    """
+    out: dict[tuple[str, str], set[str]] = {}
+    for change in active_venue_changes(as_of):
+        old, new = change.from_exchange, change.to_exchange
+        names = barred.get(old, set())
+        rows = lists.loc[(lists["_exchange"] == new) & (lists["_ann_date"] > change.last_session)]
+        decided = set(rows["_ticker"])
+        if names:
+            overlap_min = float(load_data_sources_config()["margin_lists"]["full_list_overlap_min"])
+            for _, full in rows.loc[rows["_list_type"] == "full_list"].groupby("_ann_date"):
+                if len(names & set(full["_ticker"])) >= overlap_min * len(names):
+                    decided |= names
+        out[(old, new)] = names - decided
+    return out
+
+
 def ineligible_at(
     lists: pd.DataFrame,
     as_of: date,
@@ -162,7 +191,8 @@ def ineligible_at(
 
     For each exchange, starts from the latest `full_list` with `announce_date <= as_of`, then
     applies subsequent `addition` and `removal` rows (`announce_date >= latest_full_date` and
-    `announce_date <= as_of`) in chronological order.
+    `announce_date <= as_of`) in chronological order. Names moved to another exchange stay barred there by their
+    old list until it is superseded (`carried_after_venue_change`); the old exchange then bars nobody.
     """
     if lists is None or lists.empty:
         return set()
@@ -185,14 +215,14 @@ def ineligible_at(
     df["_ticker"] = df["ticker"].astype(str).str.strip().str.upper()
     df["_list_type"] = df["list_type"].astype(str).str.strip().str.lower()
 
-    if exchange is not None:
-        target_ex = exchange.strip().upper()
+    target_ex = exchange.strip().upper() if exchange is not None else None
+    if target_ex is not None and not active_venue_changes(as_of_date):
         df = df.loc[df["_exchange"] == target_ex]
         if df.empty:
             return set()
 
-    result: set[str] = set()
-    for _, grp in df.groupby("_exchange", sort=False):
+    result: dict[str, set[str]] = {}
+    for ex, grp in df.groupby("_exchange", sort=False):
         grp_sorted = grp.sort_values(["_ann_date", "_orig_idx"], kind="mergesort")
         full_rows = grp_sorted.loc[grp_sorted["_list_type"] == "full_list"]
 
@@ -216,9 +246,14 @@ def ineligible_at(
             elif row["_list_type"] == "removal":
                 current.discard(tk)
 
-        result.update(current)
+        result[str(ex)] = current
 
-    return result
+    for (old, new), names in carried_after_venue_change(df, as_of_date, result).items():
+        result[new] = result.get(new, set()) | names
+        result[old] = set()
+    if target_ex is not None:
+        return result.get(target_ex, set())
+    return set().union(*result.values())
 
 
 def normalize_lists_df(df: pd.DataFrame) -> pd.DataFrame:

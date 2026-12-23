@@ -70,11 +70,11 @@ app = FastAPI(
     version="2.0.0",
     description=(
         "Quantitative Margin Risk Monitor, Stress Test Simulator and Morning Brief API for the multi-exchange "
-        "VN100 (HOSE + HNX) universe: point-in-time risk scores from real OHLCV (`ohlcv_live`) and live margin "
+        "VN100 universe: point-in-time risk scores from real OHLCV (`ohlcv_live`) and live margin "
         "stress tests over a 5,000-account synthetic loan book with exchange-aware floor-limit bands."
     ),
 )
-UNIVERSE_LABEL = "VN100 (HOSE + HNX)"
+UNIVERSE_LABEL = "VN100"  # the exchanges change by date: the bundle's `meta.universe_name` states them
 
 _cors_origins = [o.strip() for o in os.getenv("CORS_ALLOW_ORIGINS", "*").split(",") if o.strip()] or ["*"]
 app.add_middleware(
@@ -374,16 +374,17 @@ _SCORECARD_FIELDS = (
     "floor_streak", "floor_days_60d", "risk_score", "prev_risk_score_5d", "score_change_5d", "risk_tier",
     "prev_tier_5d", "suggested_margin_ratio", "reasons", "pct_ranks",
     "index_group", "vol_ratio_20d", "high_52w_pct", "is_52w_high", "is_52w_low", "regulatory_ineligible", "regulatory",
+    "trading_status", "last_trade_date",
 )
 _COMPACT_ROW_FIELDS = ("ticker", "sector", "risk_score", "risk_tier", "suggested_margin_ratio", "vol_20d",
                        "adtv_20d_bn_vnd", "max_drawdown_250d", "change_1d_pct", "score_change_5d",
-                       "regulatory_ineligible")
+                       "regulatory_ineligible", "trading_status", "last_trade_date")
 _ALERT_FIELDS = ("date", "ticker", "alert_type", "severity", "title", "value", "threshold", "metric_label")
 _SEVERITY_RANK = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
 
 _CHAT_SYSTEM = (
     f"You are the in-house margin-risk analyst of a Vietnamese brokerage, answering questions about the "
-    f"{UNIVERSE_LABEL} universe (HOSE and HNX listed equities) using ONLY the JSON FACTS supplied with each "
+    f"{UNIVERSE_LABEL} universe (100 stocks listed in Vietnam) using ONLY the JSON FACTS supplied with each "
     "question (point-in-time, computed from real OHLCV data). "
     "Rules: (1) Every number you write must be copied verbatim from FACTS — never compute, sum, average, "
     "annualise or re-round numbers, and never write numbers, dates or list numbering not present in FACTS. "
@@ -392,7 +393,9 @@ _CHAT_SYSTEM = (
     "(4) Tickers with regulatory_ineligible=true or listed in officially_non_marginable are barred from margin trading "
     "by the exchange: say so first and give 0 percent as their margin ratio, whatever their tier. "
     "(5) 'Latest session' or 'today' means latest_session_alerts; its count is the number of alerts. "
-    "(6) Answer in at most 6 concise sentences of plain prose or '-' bullets, no markdown headings. "
+    "(6) A ticker with trading_status=suspended_transfer is not trading while it moves exchange: say that its price "
+    "and score are from last_trade_date. "
+    "(7) Answer in at most 6 concise sentences of plain prose or '-' bullets, no markdown headings. "
     "(7) This is risk analytics, not investment advice."
 )
 

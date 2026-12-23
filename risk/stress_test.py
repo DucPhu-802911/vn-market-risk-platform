@@ -391,6 +391,7 @@ def run_canonical_stress_tests(
     hose_band = float(bands.get("HOSE", 0.07))
     replay_cfg = st_cfg.get("historical_replay", {}) or {}
     n_tickers = len({str(p["ticker"]) for a in accounts for p in a["positions"]})
+    held_exchanges = {str(p.get("exchange", "HNX")) for a in accounts for p in a["positions"]}
 
     # Scenario 1: Broad Market Shock (configured in config/risk_weights.yml)
     broad_shock = float(st_cfg.get("broad_shock_pct", -10.0))
@@ -427,7 +428,12 @@ def run_canonical_stress_tests(
         name=f"Real Estate & Financials Floor Lock ({fl_days} Sessions)",
         description=(
             f"{fl_days} consecutive floor-limit sessions with buyer evaporation on Real Estate & Financials collateral: "
-            f"HOSE -{hose_band * 100:.0f}%/day ({hose_3d:.1f}%), HNX -{hnx_band * 100:.0f}%/day ({hnx_3d:.1f}%)."
+            + ", ".join(
+                f"{ex} -{band * 100:.0f}%/day ({drop:.1f}%)"
+                for ex, band, drop in (("HOSE", hose_band, hose_3d), ("HNX", hnx_band, hnx_3d))
+                if ex in held_exchanges
+            )
+            + "."
         ),
         hnx_band=hnx_band,
         price_bands=bands,

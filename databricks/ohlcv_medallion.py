@@ -131,8 +131,10 @@ def silver_ohlcv(
     return fact, pd.DataFrame(quarantine_rows, columns=DQ_COLUMNS)
 
 
-def dim_stock_rows(universe_cfg: Dict[str, Any]) -> pd.DataFrame:
-    """One row per equity of the expanded universe (VN30 + HOSE midcaps + HNX30)."""
+def dim_stock_rows(universe_cfg: Dict[str, Any], as_of: Any = None) -> pd.DataFrame:
+    """One row per equity of the expanded universe (VN30 + HOSE midcaps + HNX30), on its venue at `as_of`."""
+    from risk.venues import venue_on
+
     groups = universe_cfg.get("expanded_universe", {}).get("groups") or ["hnx30", "vn30"]
     rows: List[Dict[str, Any]] = []
     seen = set()
@@ -141,7 +143,10 @@ def dim_stock_rows(universe_cfg: Dict[str, Any]) -> pd.DataFrame:
             tk = str(r.get("ticker", "")).upper()
             if tk and tk not in seen:
                 seen.add(tk)
-                rows.append({**r, "ticker": tk, "index_group": r.get("index_group", g.upper())})
+                row = {**r, "ticker": tk, "index_group": r.get("index_group", g.upper())}
+                if as_of is not None and row.get("exchange"):
+                    row["exchange"] = venue_on(str(row["exchange"]), as_of)
+                rows.append(row)
     return pd.DataFrame(rows)
 
 

@@ -33,7 +33,7 @@ from pathlib import Path
 import re
 import sys
 import time
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Iterable, Sequence
 import unicodedata
 from urllib.parse import urlsplit
 
@@ -43,6 +43,8 @@ import requests
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
+
+from risk.venues import suspension, venue_on  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -818,6 +820,30 @@ def _latest_snapshot_statuses(snapshots_dir: Path | str, snapshot_date: date) ->
     return payload.get("statuses") if isinstance(payload, dict) else None
 
 
+def carry_missing_statuses(
+    statuses: dict[str, dict[str, str]],
+    previous: dict[str, dict[str, str]] | None,
+    snapshot_date: date,
+    failed_exchanges: Iterable[str] = (),
+) -> dict[str, dict[str, str]]:
+    """Keep the previous status of tickers the feed cannot describe today.
+
+    That is every ticker of an exchange whose request failed, a stock between two venues (its trading halt is part
+    of the scheduled move, not a sanction), and a moved stock the new venue's feed does not list yet. Without this
+    the ticker would leave the snapshot and its standing status would come back as a new event.
+    """
+    out = dict(statuses)
+    failed = {str(x).upper() for x in failed_exchanges}
+    for ticker, info in (previous or {}).items():
+        venue = str(info.get("exchange", ""))
+        now = venue_on(venue, snapshot_date)
+        if suspension(venue, snapshot_date):
+            out[ticker] = info
+        elif ticker not in out and (now != venue or now in failed):
+            out[ticker] = {**info, "exchange": now}
+    return out
+
+
 def keep_status_changes(
     ssi_events: pd.DataFrame,
     statuses: dict[str, dict[str, str]],
@@ -892,6 +918,8 @@ def fetch_ssi_status(
     failures: list[dict[str, Any]] = []
 
     for ex_name, ep in (("HOSE", "hose"), ("HNX", "hnx")):
+        if venue_on(ex_name, snap_date) != ex_name:
+            continue  # this exchange lists no stocks any more
         url = SSI_EXCHANGE_URL_TEMPLATE.format(exchange=ep)
         cache_path = b_dir / f"ssi_{ep}_{snap_date.isoformat()}.json"
         payload: Any = None
@@ -1474,9 +1502,11 @@ def run_disclosures_pipeline(
     )
     snapshot_path, snapshot_changed = (None, False)
     if ssi_statuses:
-        ssi_events_df = keep_status_changes(
-            ssi_events_df, ssi_statuses, _latest_snapshot_statuses(snapshots_dir, end_date)
+        previous = _latest_snapshot_statuses(snapshots_dir, end_date)
+        ssi_statuses = carry_missing_statuses(
+            ssi_statuses, previous, end_date, [f["exchange"] for f in ssi_failures if f.get("exchange")]
         )
+        ssi_events_df = keep_status_changes(ssi_events_df, ssi_statuses, previous)
         snapshot_path, snapshot_changed = archive_ssi_status_snapshot(
             ssi_statuses,
             snapshot_date=end_date,
@@ -1500,7 +1530,7 @@ def run_disclosures_pipeline(
         logger.info("4/4 Fetching Vietcap IQ INCOME_STATEMENT (%d+) for %d tickers...", min_year, len(tickers))
         fin_df, vc_loss_df, vc_stats, vc_failures = fetch_vietcap_financials(
             client,
-            tickers,
+            [(tk, venue_on(ex, end_date)) for tk, ex in tickers],
             min_year=min_year,
             bronze_dir=b_dir,
             use_cache=eff_use_cache,

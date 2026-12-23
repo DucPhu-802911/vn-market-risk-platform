@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from risk.config import load_alerts_config, load_risk_config
+from risk.venues import SUSPENDED_TRANSFER, TRADING, is_suspended
 
 TIER_ORDER = {"A": 0, "B": 1, "C": 2, "D": 3, "E": 4}
 
@@ -88,6 +89,18 @@ def _build_top_reasons(row: pd.Series, weights: Dict[str, float]) -> List[str]:
     return [c[1] for c in candidates[:3]]
 
 
+def _keep_last_traded(df: pd.DataFrame, columns: List[str]) -> pd.DataFrame:
+    """Rows of stocks suspended by a change of venue repeat `columns` of their last session (`df` sorted by
+    ticker and date): a stock that cannot trade does not change tier because others moved."""
+    suspended = is_suspended(df)
+    if suspended.any():
+        last = df[columns].where(~suspended).groupby(df["ticker"]).ffill()
+        for col in columns:
+            kind = df[col].dtype
+            df[col] = df[col].where(~suspended, last[col]).astype(kind)
+    return df
+
+
 def compute_risk_scores(
     metrics_df: pd.DataFrame,
     risk_cfg: Optional[Dict[str, Any]] = None,
@@ -138,11 +151,14 @@ def compute_risk_scores(
 
     # Strictly causal 5-trading-day deltas per ticker
     df = df.sort_values(["ticker", "date"]).reset_index(drop=True)
+    pct_cols = ["pct_vol_20d", "pct_adtv_20d_inv", "pct_amihud_20d", "pct_floor_streak", "pct_max_drawdown_250d", "pct_beta_120d"]
+    df = _keep_last_traded(df, [*pct_cols, "risk_score", "risk_tier", "suggested_margin_ratio"])
     df["prev_risk_score_5d"] = df.groupby("ticker")["risk_score"].shift(5)
     df["prev_tier_5d"] = df.groupby("ticker")["risk_tier"].shift(5)
     df["prev_risk_score_5d"] = df["prev_risk_score_5d"].fillna(df["risk_score"])
     df["prev_tier_5d"] = df["prev_tier_5d"].fillna(df["risk_tier"])
     df["score_change_5d"] = df["risk_score"] - df["prev_risk_score_5d"]
+    df = _keep_last_traded(df, ["prev_risk_score_5d", "prev_tier_5d", "score_change_5d"])
 
     df = df.drop(columns=["_floor_signal", "_adtv_inv", "_dd_mag"])
     df = df.sort_values(["date", "ticker"]).reset_index(drop=True)
@@ -169,6 +185,9 @@ def build_scorecard_records(
     `regulatory` maps a ticker to its citation on the official non-marginable list known at `as_of_date`
     (`regulatory_by_ticker`). Those rows get `regulatory_ineligible: true`, the citation, and a margin ratio of
     0%; `risk_score` / `risk_tier` stay what the model says and `model_margin_ratio` keeps the tier's ratio.
+
+    A stock suspended by a change of venue keeps its last metrics, with `trading_status: "suspended_transfer"`,
+    the `last_trade_date` they come from, and `change_1d_pct: null` (no session, so no move).
     """
     risk_cfg = risk_cfg or load_risk_config()
     weights = {k: float(v) for k, v in risk_cfg["weights"].items()}
@@ -183,6 +202,7 @@ def build_scorecard_records(
         reasons = _build_top_reasons(row, weights)
         if reg:
             reasons.insert(0, f"Officially non-marginable on {reg['exchange']} (announced {reg['announce_date']})")
+        status = str(row.get("trading_status", TRADING))
         records.append(
             {
                 "ticker": str(row["ticker"]),
@@ -191,7 +211,11 @@ def build_scorecard_records(
                 "index_group": str(row.get("index_group", row["exchange"])),
                 "sector": str(row["sector"]),
                 "close": round(float(row["close"]), 2),
-                "change_1d_pct": round(float(row["change_1d_pct"]) if pd.notna(row["change_1d_pct"]) else 0.0, 2),
+                "trading_status": status,
+                "last_trade_date": pd.Timestamp(row.get("last_trade_date", row["date"])).strftime("%Y-%m-%d"),
+                "change_1d_pct": None
+                if status == SUSPENDED_TRANSFER
+                else round(float(row["change_1d_pct"]) if pd.notna(row["change_1d_pct"]) else 0.0, 2),
                 "change_5d_pct": round(float(row["change_5d_pct"]) if pd.notna(row["change_5d_pct"]) else 0.0, 2),
                 "change_1m_pct": round(float(row["change_1m_pct"]) if pd.notna(row["change_1m_pct"]) else 0.0, 2),
                 "vol_20d": round(float(row["vol_20d"]) if pd.notna(row["vol_20d"]) else 0.0, 2),
@@ -254,7 +278,7 @@ def generate_alerts(
     all_dates = sorted(scored_df["date"].unique())
     target_ts = pd.Timestamp(as_of_date)
     eligible_dates = [d for d in all_dates if pd.Timestamp(d) <= target_ts][-lookback_sessions:]
-    history = scored_df.loc[scored_df["date"] <= target_ts].sort_values(["ticker", "date"])
+    history = scored_df.loc[(scored_df["date"] <= target_ts) & ~is_suspended(scored_df)].sort_values(["ticker", "date"])
     before = history.groupby("ticker")[["risk_tier", "risk_score", "score_change_5d"]].shift(1).add_prefix("prev_")
     recent_df = history.join(before)
     recent_df = recent_df.loc[recent_df["date"].isin(eligible_dates)].sort_values(

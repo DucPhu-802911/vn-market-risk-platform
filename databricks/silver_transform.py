@@ -175,9 +175,7 @@ def run_silver_spark(catalog: str = "vnmarket") -> None:
 
     universe_cfg = load_universe_config()
     risk_cfg = load_risk_config()
-    dim_df = dim_stock_rows(universe_cfg)  # VN30 + HOSE midcaps + HNX30 (100 equities)
-    if not dim_df.empty:
-        _write(dim_df, "dim_stock")
+    last_session = None
 
     # ohlcv_live: conformed multi-exchange OHLCV fact + exchange-aware DQ (HOSE ±7%, HNX ±10%).
     if spark.catalog.tableExists(f"{catalog}.bronze.raw_ohlcv"):
@@ -185,12 +183,17 @@ def run_silver_spark(catalog: str = "vnmarket") -> None:
         bands = {str(k).upper(): float(v) for k, v in risk_cfg["price_bands"].items()}
         fact, dq = silver_ohlcv(bronze_ohlcv, bands, float(risk_cfg.get("dq_band_breach_buffer", 0.005)))
         _write(fact, "fact_ohlcv_daily")
+        last_session = pd.Timestamp(fact["date"].max())
         if not dq.empty:
             to_spark_df(spark, dq).write.format("delta").mode("append").saveAsTable(f"{catalog}.silver.dq_quarantine")
         print(
             f"[silver_transform] Built {catalog}.silver.fact_ohlcv_daily ({len(fact):,} rows, "
             f"{fact['ticker'].nunique()} symbols) + {len(dq)} OHLCV DQ rows"
         )
+
+    dim_df = dim_stock_rows(universe_cfg, last_session)  # VN30 + HOSE midcaps + HNX30 (100 equities)
+    if not dim_df.empty:
+        _write(dim_df, "dim_stock")
 
     date_bounds = valid.agg(F.min("date").alias("d0")).collect()[0]
     trade_dates = [r["date"] for r in valid.select("date").distinct().collect()]

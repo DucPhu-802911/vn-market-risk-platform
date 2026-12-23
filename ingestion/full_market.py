@@ -71,6 +71,7 @@ from ingestion.update_ohlcv_incremental import (  # noqa: E402
     merge_ticker,
 )
 from risk.config import load_risk_config, load_universe_config  # noqa: E402
+from risk.venues import UNIVERSE_SOURCE, listed_since, point_in_time_rows, split_universe_intervals, venue_changes  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -457,7 +458,7 @@ def load_universe_history(path: Path | str = DEFAULT_UNIVERSE_HISTORY_PATH) -> p
     if not p.exists():
         raise FileNotFoundError(f"Universe history file not found: {p}")
     df = pd.read_csv(p, dtype=str).fillna("")
-    return normalize_universe_history(df)
+    return normalize_universe_history(split_universe_intervals(normalize_universe_history(df)))
 
 
 def save_universe_history(df: pd.DataFrame, path: Path | str = DEFAULT_UNIVERSE_HISTORY_PATH) -> Path:
@@ -509,6 +510,20 @@ def reconcile_universe_history(
         }
         for _, r in cur.iterrows()
     }
+
+    # The intervals of a stock moved with its whole exchange come from the configured dates. The two directories
+    # change at their own pace around them: either entry confirms the stock, and one that neither lists yet is
+    # not taken for a delisting.
+    for change in venue_changes():
+        if as_of > change.last_session:
+            base = normalize_universe_history(split_universe_intervals(base))
+        moved = {tk for ex, tk in listed_since(base) if ex == change.to_exchange}
+        for tk in moved & set(cur_map):
+            cur_map[tk]["exchange"] = change.to_exchange
+        listed_now = moved & set(cur.loc[cur["exchange"] == change.to_exchange, "ticker"]) if not cur.empty else set()
+        if as_of > change.last_session and len(listed_now) < len(moved) / 2:
+            for tk in moved - set(cur_map):
+                cur_map[tk] = {"exchange": change.to_exchange, "first_trade_date": "", "source": UNIVERSE_SOURCE}
 
     prev_day = as_of - timedelta(days=1)
     rows: List[Dict[str, str]] = []
@@ -632,7 +647,7 @@ def apply_universe_validity(
     keep = assigned.notna()
     out = out.loc[keep].copy()
     out["exchange"] = assigned.loc[keep].astype(str)
-    return out.reset_index(drop=True)
+    return point_in_time_rows(out).reset_index(drop=True)
 
 
 # ---------------------------------------------------------------------------

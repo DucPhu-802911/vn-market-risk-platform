@@ -26,13 +26,14 @@ from portfolio_manager import (
 from risk.config import load_risk_config, load_universe_config
 from risk.metrics import (
     INDEX_TICKERS,
-    classify_band_moves,
-    closes_at_price_limit,
     compute_point_in_time_metrics,
+    detect_limit_closes,
     is_single_tick_move,
     ohlcv_to_wide,
+    venue_frame,
 )
 from risk.scoring import compute_risk_scores
+from risk.venues import is_suspended
 from utils import MONTH_END_FREQ
 
 
@@ -97,29 +98,40 @@ def _compute_forward_bad_events(
     return _forward_bad_event_matrix(prices[tickers], flags, horizon_days, dd_threshold, floor_streak_days)
 
 
+def _venue_of(
+    exchange_by_ticker: Optional[Dict[str, str] | pd.DataFrame], ticker: str, dates: pd.Index, default: str
+) -> pd.Series:
+    """Exchange per date: from a wide `venue_frame`, or one label for the whole history."""
+    if isinstance(exchange_by_ticker, pd.DataFrame):
+        if ticker in exchange_by_ticker.columns:
+            return exchange_by_ticker[ticker].reindex(dates)
+        return pd.Series(default, index=dates)
+    return pd.Series((exchange_by_ticker or {}).get(ticker, default), index=dates)
+
+
 def build_clean_adj_levels(
     adj_wide: pd.DataFrame,
     outlier_abs: float = 0.155,
     close_wide: Optional[pd.DataFrame] = None,
-    exchange_by_ticker: Optional[Dict[str, str]] = None,
+    exchange_by_ticker: Optional[Dict[str, str] | pd.DataFrame] = None,
     risk_cfg: Optional[Dict[str, Any]] = None,
 ) -> pd.DataFrame:
     """Causal clean level index per ticker from adj_close: sessions whose adjusted move is impossible
     under any VN band (unadjusted corporate actions) are neutralised — exempting moves of exactly one
     exchange minimum price tick loaded from `risk_cfg['price_ticks']`; NaN where the stock did not print."""
-    cfg = risk_cfg if risk_cfg is not None else (load_risk_config() if exchange_by_ticker else {})
+    cfg = risk_cfg if risk_cfg is not None else (load_risk_config() if exchange_by_ticker is not None and len(exchange_by_ticker) else {})
     price_ticks = cfg.get("price_ticks") or {}
-    exch_map = exchange_by_ticker or {}
     out = {}
     for col in adj_wide.columns:
         s = adj_wide[col]
         obs = s.dropna()
         r = obs.pct_change()
         cl_s = close_wide[col] if (close_wide is not None and col in close_wide.columns) else None
-        exch = exch_map.get(col)
-        single_tick = is_single_tick_move(s, exch, price_ticks, close_series=cl_s).reindex(
-            obs.index, fill_value=False
-        )
+        venue = _venue_of(exchange_by_ticker, col, s.index, "")
+        single_tick = pd.Series(False, index=s.index)
+        for exch in venue.unique():
+            single_tick |= is_single_tick_move(s, exch, price_ticks, close_series=cl_s) & (venue == exch)
+        single_tick = single_tick.reindex(obs.index)
         is_outlier = (r.abs() > outlier_abs) & ~single_tick
         r = r.where(~is_outlier, 0.0).fillna(0.0)
         out[col] = ((1.0 + r).cumprod() * float(obs.iloc[0]) if len(obs) else obs).reindex(adj_wide.index)
@@ -129,17 +141,14 @@ def build_clean_adj_levels(
 def compute_live_bad_events(
     adj_wide: pd.DataFrame,
     close_wide: pd.DataFrame,
-    exchange_by_ticker: Dict[str, str],
+    exchange_by_ticker: Dict[str, str] | pd.DataFrame,
     risk_cfg: Dict[str, Any],
     horizon_days: int,
     dd_threshold: float,
     floor_streak_days: int,
 ) -> pd.DataFrame:
-    """`ohlcv_live` label: forward adj_close drawdown OR consecutive exchange floor-limit RAW closes."""
-    bands = {k: float(v) for k, v in risk_cfg["price_bands"].items()}
-    price_ticks = risk_cfg.get("price_ticks") or {}
-    tol = float(risk_cfg.get("band_detection_tolerance", 0.005))
-    buf = float(risk_cfg.get("dq_band_breach_buffer", 0.005))
+    """`ohlcv_live` label: forward adj_close drawdown OR consecutive exchange floor-limit RAW closes, on the band
+    of the venue each session was traded on."""
     outlier_abs = float(risk_cfg.get("return_outlier_abs", 0.155))
     tickers = [c for c in adj_wide.columns if c not in INDEX_TICKERS]
     levels = build_clean_adj_levels(
@@ -151,16 +160,8 @@ def compute_live_bad_events(
     )
     flags = {}
     for tk in tickers:
-        exch = exchange_by_ticker.get(tk, "HOSE")
-        band = bands.get(exch, 0.07)
-        adj_r = adj_wide[tk].dropna().pct_change().reindex(adj_wide.index)
-        raw_r = close_wide[tk].dropna().pct_change().reindex(adj_wide.index)
-        single_tick = is_single_tick_move(adj_wide[tk], exch, price_ticks, close_series=close_wide[tk])
-        _, is_floor, _, _ = classify_band_moves(
-            raw_r, adj_r, band, tol, buf, outlier_abs, single_tick_exempt=single_tick,
-            price_limits=closes_at_price_limit(close_wide[tk], exch, band, price_ticks),
-        )
-        flags[tk] = is_floor
+        venue = _venue_of(exchange_by_ticker, tk, adj_wide.index, "HOSE")
+        flags[tk] = detect_limit_closes(adj_wide[tk], close_wide[tk], venue, risk_cfg)[1]
     flag_df = pd.DataFrame(flags, index=adj_wide.index)
     return _forward_bad_event_matrix(levels, flag_df, horizon_days, dd_threshold, floor_streak_days)
 
@@ -171,14 +172,14 @@ def run_walkforward_validation(
     risk_cfg: Optional[Dict[str, Any]] = None,
     benchmark_col: str = "HNXINDEX",
     close_df: Optional[pd.DataFrame] = None,
-    exchange_by_ticker: Optional[Dict[str, str]] = None,
+    exchange_by_ticker: Optional[Dict[str, str] | pd.DataFrame] = None,
 ) -> Dict[str, Any]:
     """Run strict monthly walk-forward validation on real historical data.
 
     - Legacy (`close_df is None`): `price_df` is the wide HNX30 close CSV; single HNX floor threshold.
     - `ohlcv_live` (`close_df` given): `price_df` is the wide adj_close frame (stocks + index columns),
-      `close_df` the wide RAW close frame and `exchange_by_ticker` maps each stock to HOSE/HNX so the
-      floor-streak leg of the label uses each exchange's own band. `benchmark_col` is the benchmark
+      `close_df` the wide RAW close frame and `exchange_by_ticker` gives each stock's exchange (one label, or a
+      wide frame per date: `risk.metrics.venue_frame`) so the floor-streak leg of the label uses each exchange's own band. `benchmark_col` is the benchmark
       used for the legacy strategy audit (e.g. VNINDEX).
     """
     risk_cfg = risk_cfg or load_risk_config()
@@ -194,15 +195,21 @@ def run_walkforward_validation(
     hnx_band = float(bands.get("HNX", 0.10))
     floor_ret_thresh = -(hnx_band - band_tol)
     live = close_df is not None
-    exch_map = {str(k): str(v) for k, v in (exchange_by_ticker or {}).items()}
+    # Rows carried through a change of venue are not sessions of the stock.
+    scored_df = scored_df.loc[~is_suspended(scored_df)]
 
     prices = price_df.sort_index()
     dates = prices.index
     if live:
         bad_mat = compute_live_bad_events(
-            prices, close_df.reindex(dates), exch_map, risk_cfg, horizon_days, dd_thresh, floor_days
+            prices, close_df.reindex(dates), exchange_by_ticker if exchange_by_ticker is not None else {}, risk_cfg, horizon_days, dd_thresh, floor_days
         )
-        exchanges = sorted(set(exch_map.values())) or ["HOSE", "HNX"]
+        labels = (
+            exchange_by_ticker.to_numpy().ravel()
+            if isinstance(exchange_by_ticker, pd.DataFrame)
+            else (exchange_by_ticker or {}).values()
+        )
+        exchanges = sorted(set(labels)) or ["HOSE", "HNX"]
         floor_desc = ", ".join(
             f"raw close <= {-(bands.get(ex, 0.07) - band_tol) * 100:.1f}% on {ex}" for ex in exchanges
         )
@@ -634,11 +641,7 @@ def run_survivorship_study(
     comb_scored = compute_risk_scores(comb_metrics, risk_cfg=risk_cfg)
     comb_adj_wide = ohlcv_to_wide(combined_ohlcv, "adj_close")
     comb_close_wide = ohlcv_to_wide(combined_ohlcv, "close").reindex(comb_adj_wide.index)
-    comb_exch = {
-        str(tk): str(ex)
-        for tk, ex in combined_ohlcv.dropna(subset=["exchange"]).groupby("ticker")["exchange"].last().items()
-        if str(tk) not in INDEX_TICKERS
-    }
+    comb_exch = venue_frame(comb_metrics, comb_adj_wide.index)
 
     combined_validation = run_walkforward_validation(
         comb_scored,
@@ -827,7 +830,7 @@ def run_survivorship_study(
         pre_delisting_windows.append(
             {
                 "ticker": tk,
-                "exchange": comb_exch.get(tk, "HOSE"),
+                "exchange": str(comb_exch[tk].iloc[-1]) if tk in comb_exch.columns else "HOSE",
                 "first_trading_day": pd.Timestamp(b_row["first_trading_day"]).strftime("%Y-%m-%d"),
                 "last_trading_day": pd.Timestamp(b_row["last_trading_day"]).strftime("%Y-%m-%d"),
                 "delisting_date": delist_dt,
@@ -1267,7 +1270,8 @@ def write_validation_report(
             surv_note,
             "2. **Static Listing Venue**: `exchange` is the CURRENT venue. Sessions a stock spent on UPCoM/HNX before moving to "
             "HOSE are evaluated against the HOSE band, so genuine UPCoM/HNX-era floor closes are classified "
-            "`venue_band_or_transfer` and excluded from floor streaks (conservative: fewer floors, never invented ones).",
+            "`venue_band_or_transfer` and excluded from floor streaks (conservative: fewer floors, never invented ones). "
+            "The move of every HNX stock to HOSE on 2026-12-28 is applied by date (`config/venue_changes.yml`).",
             "3. **Adjusted Price Precision**: adj_close is published with 2 decimals; for heavily adjusted early history this "
             "adds rounding noise to daily returns (raw close is unaffected and drives floor detection).",
             f"4. **Synthetic Loan Book**: stress exposures use a deterministic synthetic "

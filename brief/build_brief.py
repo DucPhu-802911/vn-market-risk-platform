@@ -20,7 +20,9 @@ if str(_REPO_ROOT) not in sys.path:  # allow `python brief/build_brief.py`
     sys.path.insert(0, str(_REPO_ROOT))
 
 from brief.llm_summary import generate_guarded_summary
+from risk.metrics import live_universe_label
 from risk.scoring import generate_alerts
+from risk.venues import is_suspended
 
 TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
 
@@ -226,7 +228,7 @@ def build_morning_briefs(
     risk_cfg: Optional[Dict[str, Any]] = None,
     index_cols: Optional[Sequence[str]] = None,
     ew_code: str = "HNX30_EW",
-    universe_label: str = "HNX30",
+    universe_label: Optional[str] = "HNX30",
     max_signals: int = 6,
     built_at: Optional[datetime] = None,
 ) -> List[Dict[str, Any]]:
@@ -237,6 +239,8 @@ def build_morning_briefs(
     `ohlcv_live` (`index_cols=["VNINDEX", "VN30", "HNXINDEX"]`): `price_df` is the wide adj_close frame;
     Section 1 shows every listed index plus an equal-weight index (`ew_code`) built from the scored rows'
     clean daily returns (unadjusted corporate-action sessions are already excluded there).
+    `universe_label=None` names the exchanges of each brief's own date. Stocks suspended by a change of venue
+    (rows without a session of their own) are left out of every section and counted in `suspended_transfer`.
     """
     built_at_str = (built_at or datetime.now(ICT)).astimezone(ICT).isoformat(timespec="minutes")
     prices = price_df.sort_index()
@@ -262,6 +266,10 @@ def build_morning_briefs(
     for dt in target_dates:
         dt_str = dt.strftime("%Y-%m-%d")
         day_df = scored_df.loc[scored_df["date"] == dt].copy()
+        label = live_universe_label(day_df["exchange"].astype(str)) if universe_label is None else universe_label
+        suspended = is_suspended(day_df)
+        suspended_transfer = sorted(day_df.loc[suspended, "ticker"].astype(str))
+        day_df = day_df.loc[~suspended]
 
         # 1. Indices summary (every real index printed on `dt`, then the equal-weight universe index)
         indices_summary: List[Dict[str, Any]] = []
@@ -305,6 +313,7 @@ def build_morning_briefs(
         sec_perf = (
             day_df.groupby("sector", as_index=False)["change_1d_pct"]
             .mean()
+            .dropna()
             .sort_values("change_1d_pct", ascending=False)
         )
         top_sectors = [
@@ -361,7 +370,7 @@ def build_morning_briefs(
             "date": dt_str,
             "generated_at": built_at_str,
             "status": "STALE" if is_stale else "FRESH",
-            "universe_label": universe_label,
+            "universe_label": label,
             "headline": headline,
             "indices_summary": indices_summary,
             "breadth": breadth,
@@ -372,6 +381,8 @@ def build_morning_briefs(
             "risk_alerts": risk_alerts,
             "risk_alerts_total": len(day_alerts),
         }
+        if suspended_transfer:
+            brief_entry["suspended_transfer"] = suspended_transfer
         brief_entry["guarded_summary"] = generate_guarded_summary(brief_entry, use_llm=use_llm)
         brief_entry["html"] = _render_brief_html(brief_entry, is_stale=is_stale, data_mode=data_mode)
         briefs.append(brief_entry)
@@ -389,7 +400,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     from risk.metrics import (
         INDEX_TICKERS,
         LIVE_EW_CODE,
-        LIVE_UNIVERSE_LABEL,
         compute_ohlcv_live_metrics,
         compute_point_in_time_metrics,
         load_ohlcv_long,
@@ -448,7 +458,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             risk_cfg=risk_cfg,
             index_cols=INDEX_TICKERS,
             ew_code=LIVE_EW_CODE,
-            universe_label=LIVE_UNIVERSE_LABEL,
+            universe_label=None,
         )
     else:
         raw = pd.read_csv(args.csv, index_col="date", parse_dates=True)

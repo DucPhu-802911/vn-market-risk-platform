@@ -41,6 +41,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from risk.venues import venue_on  # noqa: E402
 from ingestion.margin_lists.store import (  # noqa: E402
     DEFAULT_LISTS_PATH,
     MARGIN_LIST_COLUMNS,
@@ -764,6 +765,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     until_date = date.fromisoformat(args.until) if args.until else date.today()
+    if args.incremental and venue_on("HNX", until_date) != "HNX":
+        print(f"HNX lists no stocks since its move to {venue_on('HNX', until_date)}: no new HNX list to check. "
+              "Its last list stays in force until a HOSE list covers a name.")
+        return 0
     out_path = Path(args.output)
     existing = load_lists(out_path) if out_path.exists() else pd.DataFrame(columns=MARGIN_LIST_COLUMNS)
     other_ex = existing.loc[existing["exchange"] != "HNX"].copy()

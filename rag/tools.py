@@ -13,6 +13,7 @@ from rag.official_list import contradicts, flagged_tickers, notice, official_cit
 from rag.retriever import HybridRetriever
 from rag.tokens import estimate_tokens, pack_by_budget
 from risk.config import load_alerts_config
+from risk.venues import active_venue_changes
 
 SEARCH_TOKEN_BUDGET = 2500   # per search_regulations call: passages packed into this many tokens
 # Retrieval mode for the agent, chosen from docs/rag_eval_report.md: on the 31-question set dense vectors beat
@@ -26,7 +27,7 @@ AGENT_SEARCH_MODE = "vector"
 _ROW_FIELDS = ("ticker", "company_name", "exchange", "sector", "close", "change_1d_pct", "vol_20d", "beta_120d",
                "adtv_20d_bn_vnd", "amihud_20d", "max_drawdown_250d", "floor_streak", "floor_days_60d", "risk_score",
                "score_change_5d", "risk_tier", "prev_tier_5d", "suggested_margin_ratio",
-               "vol_ratio_20d", "regulatory_ineligible")
+               "vol_ratio_20d", "regulatory_ineligible", "trading_status", "last_trade_date")
 _ALERT_FIELDS = ("date", "ticker", "alert_type", "severity", "title", "value", "threshold")
 
 
@@ -188,7 +189,10 @@ class ToolBox:
         if sector:
             rows = [r for r in rows if str(r.get("sector", "")).lower() == str(sector).lower()]
         rows = sorted(rows, key=lambda r: -float(r.get("risk_score") or 0))[:n]
-        return {"as_of_date": self._bundle().get("meta", {}).get("as_of_date"), "exchange": ex, "sector": sector,
+        as_of = self._bundle().get("meta", {}).get("as_of_date")
+        moved = next((c for c in active_venue_changes(as_of) if c.from_exchange == ex), None) if as_of and not rows else None
+        note = {"note": f"{ex} stocks have traded on {moved.to_exchange} since {moved.effective.isoformat()}."} if moved else {}
+        return {"as_of_date": as_of, "exchange": ex, "sector": sector, **note,
                 "tickers": [_pick(r, ("ticker", "exchange", "sector", "risk_score", "risk_tier", "suggested_margin_ratio",
                                       "regulatory_ineligible", "adtv_20d_bn_vnd", "score_change_5d")) for r in rows]}
 
