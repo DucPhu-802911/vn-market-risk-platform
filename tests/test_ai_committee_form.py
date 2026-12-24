@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 from typing import Any, List
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from rag.autogen_committee import DECISION_MARKER, _chair_prompt, _form_request, _spoken, run_autogen_committee  # noqa: E402
+from rag.autogen_committee import DECISION_MARKER, _chair_prompt, _claims_approval, _format_turn_content, _form_request, _spoken, run_autogen_committee  # noqa: E402
 from rag.index import load_index  # noqa: E402
 from rag.retriever import HybridRetriever  # noqa: E402
+from rag.tools import ToolBox  # noqa: E402
 from test_frameworks_agents import BUNDLE, _box, _make_scripted_autogen_client  # noqa: E402
 
 TOP = sorted(BUNDLE["scorecard"], key=lambda r: -r["risk_score"])[0]
@@ -60,3 +62,36 @@ def test_the_model_reads_words_and_the_page_keeps_its_summary() -> None:
     assert "[ref]" not in out["answer"] and "[approved]" not in out["answer"] and "[1]" in out["answer"]
     assert "Tỷ lệ là 0%." in out["answer"]
     assert out["turns"][0]["content"].startswith(f"{TOP['ticker']} (")
+
+
+DESK = {"as_of": "2026-12-23", "changes": [{"ticker": "VPX", "action": "cut_ratio", "current_ratio_pct": 50.0, "proposed_ratio_pct": 40.0,
+                                            "status": "open, waiting for a decision"}]}
+
+
+def _desk_run(memos: List[str]) -> Any:
+    box = ToolBox(lambda: BUNDLE, lambda: [], {"HOSE": 0.07, "HNX": 0.10}, HybridRetriever(load_index()), lambda: DESK)
+    client = _make_scripted_autogen_client([
+        [{"name": "get_risk_desk", "args": {"ticker": "VPX"}}],
+        [{"name": "search_regulations", "args": {"query": "ký quỹ"}}],
+        *(f"{m}\n{DECISION_MARKER}" for m in memos),
+    ])
+    return asyncio.run(run_autogen_committee("VPX có đang bị đề xuất hạ tỷ lệ không?", box, model_client=client))
+
+
+def test_an_open_proposal_is_never_called_approved() -> None:
+    wrong = "Đề xuất cắt giảm tỷ lệ ký quỹ của phòng rủi ro được chấp thuận."
+    right = "Có, đề xuất hạ tỷ lệ của VPX từ 50.0% xuống 40.0% đang mở, chưa được duyệt."
+    results = [("get_risk_desk", DESK)]
+    assert _claims_approval(wrong, results) and _claims_approval("The proposed cut is approved.", results)
+    assert not _claims_approval(right, results)
+    assert not _claims_approval("Đề xuất này đang chờ người kiểm soát đã được phê duyệt.", results)
+    assert not _claims_approval("The cut applies once it is approved.", results)
+    assert not _claims_approval(wrong, [("get_risk_desk", {"changes": [{"status": "approved and published"}]})])
+    assert right in _desk_run([wrong, right])["answer"]
+    again = _desk_run([wrong, wrong])  # wrong twice: the data itself is shown
+    assert again["source"] == "guard_fallback" and "được chấp thuận" not in again["answer"] and "40.0%" in again["answer"]
+
+
+def test_the_discussion_shows_the_desk_in_words() -> None:
+    text = _format_turn_content("Quant_Risk_Analyst", json.dumps(DESK))
+    assert "VPX cut 50.0% -> 40.0%" in text and "{" not in text
