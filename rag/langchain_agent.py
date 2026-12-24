@@ -1,6 +1,6 @@
 """LangChain / LangGraph ReAct agent over the shared ToolBox and Qdrant regulation RAG.
 
-Wraps the exact same five tools in `rag/tools.py` as Pydantic-validated LangChain `StructuredTool`s,
+Wraps the same seven tools in `rag/tools.py` as Pydantic-validated LangChain `StructuredTool`s,
 executes a LangGraph ReAct loop (`StateGraph` + `ToolNode`) backed by `ChatGoogleGenerativeAI`, and enforces the
 same value-level `verify_numeric_grounding` anti-hallucination guard and response contract as
 `rag/agent.py`.
@@ -22,7 +22,7 @@ from rag.grounding import check, rewrite_request, verify
 from rag.jsonlog import log_event, new_request_id
 from rag.llm import LLMError
 from rag.tokens import estimate_tokens
-from rag.tools import RISK_DESK_DESCRIPTION, ToolBox, preview, result_tokens
+from rag.tools import MARKET_DESCRIPTION, RISK_DESK_DESCRIPTION, ToolBox, preview, result_tokens
 
 MAX_STEPS = 6
 # Wall-clock budget for the whole run (graph + model fallbacks + repair). One Gemini call is capped at
@@ -39,6 +39,10 @@ class _TopRiskArgs(BaseModel):
     exchange: str = Field("ALL", description="ALL, HOSE or HNX. Default ALL.")
     sector: Optional[str] = Field(None, description="Optional ICB sector, e.g. Real Estate, Financials.")
     order: str = Field("highest", description="highest or lowest risk first. Default highest.")
+
+
+class _MarketArgs(BaseModel):
+    pass
 
 
 class _RiskDeskArgs(BaseModel):
@@ -143,6 +147,12 @@ def build_langchain_tools(
         return _runner
 
     return [
+        StructuredTool.from_function(
+            func=_wrap("get_market"),
+            name="get_market",
+            description=MARKET_DESCRIPTION,
+            args_schema=_MarketArgs,
+        ),
         StructuredTool.from_function(
             func=_wrap("get_scorecard"),
             name="get_scorecard",

@@ -24,6 +24,8 @@ from risk.metrics import compute_ohlcv_live_metrics, compute_point_in_time_metri
 from risk.scoring import compute_risk_scores  # noqa: E402
 from risk.stress_test import run_custom_stress_test  # noqa: E402
 from risk.validation import compute_live_bad_events  # noqa: E402
+from risk.metrics import live_universe_label  # noqa: E402
+from risk.venues import index_is_live, venue_on  # noqa: E402
 
 OHLCV_PATH = PROJECT_ROOT / "data" / "vn_market_ohlcv.csv.gz"
 BUNDLE_PATH = PROJECT_ROOT / "web" / "public" / "data" / "dashboard_bundle.json"
@@ -265,14 +267,15 @@ def bundle() -> dict:
     return data
 
 
-def test_5000_account_book_spans_hose_and_hnx(bundle: dict) -> None:
+def test_5000_account_book_spans_every_exchange(bundle: dict) -> None:
     cfg = load_risk_config()
     b1 = generate_synthetic_loan_book(bundle["scorecard"], risk_cfg=cfg)
     b2 = generate_synthetic_loan_book(bundle["scorecard"], risk_cfg=cfg)
     summary = b1["book_summary"]
     assert summary == b2["book_summary"] == bundle["stress_test"]["book_summary"]  # seed=42, reproducible
     assert summary["seed"] == 42 and summary["total_accounts"] == len(b1["accounts"]) == 5000
-    assert summary["positions_by_exchange"]["HOSE"] > 0 and summary["positions_by_exchange"]["HNX"] > 0
+    assert set(summary["positions_by_exchange"]) == {r["exchange"] for r in bundle["scorecard"]}
+    assert min(summary["positions_by_exchange"].values()) > 0
     exch = {r["ticker"]: r["exchange"] for r in bundle["scorecard"]}
     tickers_held = set()
     for a in b1["accounts"]:
@@ -324,9 +327,11 @@ def test_unusual_signals_volume_spike_and_52w() -> None:
 
 def test_live_briefs_cover_three_indices_and_pass_guard(bundle: dict) -> None:
     for brief in bundle["briefs"]:
-        assert [i["code"] for i in brief["indices_summary"]] == ["VNINDEX", "VN30", "HNXINDEX", "VN100_EW"]
+        day = brief["date"]
+        codes = ["VNINDEX", "VN30", "HNXINDEX", "VN100_EW"]
+        assert [i["code"] for i in brief["indices_summary"]] == [c for c in codes if index_is_live(c, day)]
         guard = brief["guarded_summary"]
         assert guard["guard_passed"] is True and guard["rejected_numbers"] == []
-        assert "VN100 (HOSE + HNX)" in brief["html"]
+        assert live_universe_label({"HOSE", venue_on("HNX", day)}) in brief["html"]
     signals = {u["signal"] for b in bundle["briefs"] for u in b["unusual_signals"]}
     assert "VOLUME_SPIKE" in signals and ({"52W_HIGH", "52W_LOW"} & signals)

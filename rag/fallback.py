@@ -85,7 +85,17 @@ def _risk_desk(r: Dict[str, Any], en: bool) -> str:
             + (f" Tài khoản đang bị gọi ký quỹ: {now.get('margin_call')}, bán giải chấp: {now.get('force_sell')}." if now else ""))
 
 
-_RENDER = {"get_risk_desk": _risk_desk, "get_scorecard": _scorecard, "top_risk": _top_risk, "run_stress_test": _stress, "get_alerts": _alerts}
+def _market(r: Dict[str, Any], en: bool) -> str:
+    rows = "; ".join(f"{i.get('name')} {i.get('close')} ({i['change_1d_pct']:+}%)" for i in r.get("indices", []) if "change_1d_pct" in i)
+    b = r.get("breadth_of_covered_stocks") or {}
+    if en:
+        return (f"- Market, session {r.get('as_of_date')}: {rows or 'none'}. Of the {r.get('covered_stocks')} stocks covered: "
+                f"{b.get('advances')} up, {b.get('declines')} down.")
+    return (f"- Thị trường, phiên {r.get('as_of_date')}: {rows or 'không có'}. Trong {r.get('covered_stocks')} mã theo dõi: "
+            f"{b.get('advances')} mã tăng, {b.get('declines')} mã giảm.")
+
+
+_RENDER = {"get_market": _market, "get_risk_desk": _risk_desk, "get_scorecard": _scorecard, "top_risk": _top_risk, "run_stress_test": _stress, "get_alerts": _alerts}
 
 
 def render_fallback(question: str, results: Sequence[ToolResult], reason: str = "guard") -> str:

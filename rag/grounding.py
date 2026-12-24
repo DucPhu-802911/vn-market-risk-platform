@@ -24,6 +24,8 @@ _REAL_DURATION_RE = re.compile(r"sell|liquidat|exit|bán|thoát|liên tiếp|li�
 _SCALE_RE = re.compile(r"(?<![\w.,])0\s*(?:-|–|to|đến|tới)\s*100(?![\w%]|[.,]\d)|(?<=\d)\s*/\s*100(?![\w%]|[.,]\d)|(?:out of|trên thang(?: điểm)?)\s+100(?![\w%]|[.,]\d)",
                        re.IGNORECASE)
 _VN_DECIMAL_RE = re.compile(r"(?<=\d),(?=\d{1,2}(?!\d))")
+#: 1.571,11 and 1.234.567: points between thousands, a comma before the decimals.
+_VN_THOUSANDS_RE = re.compile(r"(?<![\w.,])\d{1,3}(?:\.\d{3})+(?:,\d{1,4})?(?!\d|[.,]\d)")
 
 
 class Grounded(NamedTuple):
@@ -57,8 +59,22 @@ def _plain(text: str) -> str:
     return _VN_DECIMAL_RE.sub(".", _SCALE_RE.sub("", "".join(out)))
 
 
+def _without_thousand_points(text: str, allowed: List[object]) -> str:
+    """1.571,11 read as 1571.11. "4.927" alone may also be a decimal: it is read as 4927 only if the data has that."""
+    known = {str(a).lstrip("+-\u2212").replace(",", "") for a in allowed}
+
+    def read(m: "re.Match[str]") -> str:
+        written = m.group(0)
+        number = written.replace(".", "").replace(",", ".")
+        sure = "," in written or written.count(".") > 1
+        return number if sure or (number in known and written not in known) else written
+
+    return _VN_THOUSANDS_RE.sub(read, text)
+
+
 def verify(answer: str, allowed: Iterable[object]) -> Tuple[bool, List[str], List[str]]:
-    return verify_numeric_grounding(_plain(answer), allowed)  # type: ignore[arg-type]
+    allowed = list(allowed)
+    return verify_numeric_grounding(_plain(_without_thousand_points(answer, allowed)), allowed)  # type: ignore[arg-type]
 
 
 def without_bad_sentences(answer: str, allowed: List[str], min_share: float) -> Optional[Tuple[str, int]]:

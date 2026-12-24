@@ -70,7 +70,16 @@ RISK_DESK_DESCRIPTION = (
     "accounts must be called today'."
 )
 
+MARKET_DESCRIPTION = (
+    "The market in the latest session: VN-Index, VN30 and the other indices (close, change over 1 day, 5 days, 1 month and "
+    "year to date), how many of the covered stocks rose or fell, and the change of each sector. Use for any question "
+    "about the market, an index or a sector as a whole."
+)
+_INDEX_FIELDS = ("name", "close", "change_1d_pct", "change_5d_pct", "change_1m_pct", "change_ytd_pct", "ended_on")
+_SECTOR_FIELDS = ("sector", "change_1d_pct", "change_5d_pct", "change_1m_pct", "avg_risk_score")
+
 TOOL_DECLARATIONS: List[Dict[str, Any]] = [
+    {"name": "get_market", "description": MARKET_DESCRIPTION, "parameters": {"type": "object", "properties": {}}},
     {
         "name": "get_scorecard",
         "description": "Point-in-time margin-risk scorecard of ONE ticker (risk score 0-100, tier A-E, suggested margin "
@@ -200,6 +209,21 @@ class ToolBox:
     contradicts_official = staticmethod(contradicts)
 
     # --- tools -------------------------------------------------------------------------------------
+    def get_market(self) -> Dict[str, Any]:
+        bundle = self._bundle()
+        overview = bundle.get("market_overview") or {}
+        indices = overview.get("indices") or []
+        if not indices:
+            return {"error": "no market overview for this session"}
+
+        def known(row: Dict[str, Any], fields: tuple) -> Dict[str, Any]:  # an ended index has no changes
+            return {k: v for k, v in _pick(row, fields).items() if v is not None}
+
+        breadth = _pick(overview.get("breadth") or {}, ("advances", "declines", "unchanged", "suspended", "ceiling_count", "floor_count"))
+        return {"as_of_date": self._as_of(), "indices": [known(i, _INDEX_FIELDS) for i in indices],
+                "covered_stocks": len(bundle.get("scorecard", [])), "breadth_of_covered_stocks": breadth,
+                "sectors": [known(s, _SECTOR_FIELDS) for s in bundle.get("sectors", [])]}
+
     def get_scorecard(self, ticker: str) -> Dict[str, Any]:
         tk = str(ticker or "").strip().upper()
         bundle = self._bundle()
@@ -321,7 +345,7 @@ class ToolBox:
 
     # --- dispatch ------------------------------------------------------------------------------------
     def call(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
-        fn = {"get_scorecard": self.get_scorecard, "top_risk": self.top_risk, "run_stress_test": self.run_stress_test,
+        fn = {"get_market": self.get_market, "get_scorecard": self.get_scorecard, "top_risk": self.top_risk, "run_stress_test": self.run_stress_test,
               "get_alerts": self.get_alerts, "get_risk_desk": self.get_risk_desk, "search_regulations": self.search_regulations}.get(name)
         if fn is None:
             return {"error": f"unknown tool {name}"}

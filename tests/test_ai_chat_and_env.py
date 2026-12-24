@@ -181,8 +181,8 @@ def test_chat_grounded_answer_for_ticker(monkeypatch: pytest.MonkeyPatch) -> Non
     body = res.json()
     assert body["ticker"] == "CEO" and body["source"] == "gemini" and body["guard_passed"]
     assert body["data_mode"] == _bundle()["meta"]["data_mode"] == "ohlcv_live"
-    assert body["context"]["universe"] == "VN100 (HOSE + HNX)"
-    assert body["context"]["ticker_scorecard"]["exchange"] == "HNX"
+    assert body["context"]["universe"] == _bundle()["meta"]["universe_name"]
+    assert body["context"]["ticker_scorecard"]["exchange"] == row["exchange"]
     assert body["context"]["ticker_scorecard"]["risk_score"] == row["risk_score"]
     assert "pct_ranks" in body["context"]["ticker_scorecard"]
     assert str(row["risk_score"]) in seen["prompt"] and "system_instruction" in seen["kw"]

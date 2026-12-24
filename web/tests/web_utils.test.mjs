@@ -124,6 +124,10 @@ test('YTD starts from the last close of the prior year', () => {
   for (const idx of bundle.market_overview.indices) {
     const series = bundle.price_series[idx.code];
     if (!series) continue;
+    if (idx.ended_on) {
+      assert.equal(idx.change_ytd_pct, null); // an ended index has no change to show
+      continue;
+    }
     const chart = normalizeSeriesToPct(filterSeriesByTimeframe(series, 'YTD')).at(-1).value;
     assert.ok(Math.abs(chart - idx.change_ytd_pct) < 0.02, `${idx.code}: chart ${chart}, table ${idx.change_ytd_pct}`);
   }

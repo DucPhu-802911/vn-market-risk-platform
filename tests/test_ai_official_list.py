@@ -68,7 +68,9 @@ def test_the_bundle_flag_is_preferred_when_present() -> None:
 
 
 def test_top_risk_and_unknown_tickers_carry_the_status() -> None:
-    box = _box(_bundle())
+    bundle = _bundle()
+    next(r for r in bundle["scorecard"] if r["ticker"] == "DVM")["exchange"] = "HNX"  # as on that session
+    box = _box(bundle)
     rows = {r["ticker"]: r for r in box.top_risk(20, "HNX")["tickers"]}
     assert rows["DVM"]["regulatory_ineligible"] is True
     from ingestion.margin_lists.store import ineligible_at, load_lists

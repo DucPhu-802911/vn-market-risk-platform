@@ -59,7 +59,7 @@ async def bounded(aw: Awaitable[Any], seconds: float) -> Any:
 _QUANT_PROMPT = (
     "You are Quant_Risk_Analyst on a Vietnamese brokerage Margin Risk Committee (VN100 universe). "
     "Call the most relevant quantitative tool (get_risk_desk for a proposed cut or accounts to call today; otherwise "
-    "get_scorecard, top_risk, run_stress_test, or get_alerts) "
+    "get_market for the market or an index, get_scorecard, top_risk, run_stress_test, or get_alerts) "
     "to fetch exact live numbers for the request."
 )
 
@@ -274,6 +274,10 @@ def _build_traced_tools(
         raw_results[text] = json.dumps(result, ensure_ascii=False, default=str)
         return text
 
+    def get_market() -> str:
+        """Indices, rising and falling stocks and sector changes in the latest session."""
+        return _record("get_market", {})
+
     def get_scorecard(ticker: str) -> str:
         """Point-in-time margin-risk scorecard of ONE ticker (score 0-100, tier A-E, suggested margin, 6 factors)."""
         return _record("get_scorecard", {"ticker": ticker})
@@ -313,7 +317,7 @@ def _build_traced_tools(
         """Today's proposed margin cuts and removals with reasons, and how many accounts are in margin call now."""
         return _record("get_risk_desk", {"ticker": ticker})
 
-    return [get_scorecard, top_risk, run_stress_test, get_alerts, get_risk_desk], [search_regulations]
+    return [get_market, get_scorecard, top_risk, run_stress_test, get_alerts, get_risk_desk], [search_regulations]
 
 
 async def _run_team_once(

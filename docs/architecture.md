@@ -117,7 +117,7 @@ flowchart LR
     IDX --> QD[("Qdrant<br/>:memory: or QDRANT_URL")]
     IDX --> BM["bm25.py<br/>uni+bigram, diacritic folding"]
     QD & BM --> RET["retriever.py<br/>vector | bm25 | RRF hybrid"]
-    RET --> TOOLS["tools.py<br/>5 tools"]
+    RET --> TOOLS["tools.py<br/>7 tools"]
     TOOLS --> AGENT["agent.py (Custom ReAct)<br/>langchain_agent.py (LangGraph)<br/>autogen_committee.py (3-Agent)"]
     AGENT --> API["/api/ai/agent · /api/ai/committee · /api/rag/search"]
     TOOLS --> MCP["mcp_server.py"]
