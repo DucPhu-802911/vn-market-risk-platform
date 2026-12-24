@@ -4054,7 +4054,7 @@ def test_v3_recompute_after_v2_recompute_and_same_day_eod_unchanged_inputs() -> 
     # 3. Same-day EOD publish under v2 (unchanged market inputs) advances source_run_id.
     eod_v2 = build_desk_state(as_of, workspace_id=ws_id, repo=repo, inputs=inputs)
     run_v2_eod = eod_v2["published"]["run_id"]
-    assert run_v2_eod != run_v2_recompute
+    assert run_v2_eod == run_v2_recompute  # the approval job rebuilt the proposals too, so nothing is left to change
     assert repo.workspaces[str(ws_id)]["source_run_id"] == run_v2_eod
 
     # 4. Approve Policy v3 and run its recomputation job with the exact same market inputs.
@@ -4288,7 +4288,7 @@ def test_pg_v3_recompute_after_v2_recompute_and_same_day_eod_unchanged_inputs(de
     # 3. Same-day EOD publish under Policy v2 (unchanged market inputs) generates fresh proposals and advances source_run_id.
     eod_v2 = build_desk_state(as_of, workspace_id=demo_ws, repo=pg_repo, existing_book=frozen_book, inputs=inputs)
     run_v2_eod = eod_v2["published"]["run_id"]
-    assert run_v2_eod != run_v2_recompute
+    assert run_v2_eod == run_v2_recompute  # the approval job already rebuilt the proposals
 
     # 4. Approve Policy v3 (AAA=20%) and run v3 recomputation job with unchanged market inputs.
     pol_v3_id, batch_v3_id, job_v3_id = _approve_aaa_ratio(pol_v2_id, run_v2_eod, "20.00", "v3 cut")

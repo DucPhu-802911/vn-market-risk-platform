@@ -1112,7 +1112,8 @@ class CallPage(DeskModel):
     book_id: UUID | None = None
     run_id: UUID | None = None
     data_mode: str | None = None
-    ltv_basis: str = LtvBasis.APPROVED_COLLATERAL.value
+    # None while the list is being recomputed: there is no snapshot yet, so no basis.
+    ltv_basis: str | None = LtvBasis.APPROVED_COLLATERAL.value
     synthetic: bool = True
     items: list[dict[str, Any]] = Field(default_factory=list)
     next_cursor: str | None = None
