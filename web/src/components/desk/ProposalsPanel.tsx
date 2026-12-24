@@ -18,12 +18,14 @@ import {
   DeskApiError,
   createBatch,
   decideProposal,
+  discardBatch,
   fetchBatchDetail,
   fetchBatches,
   fetchDecisions,
   fetchProposals,
   generateIdempotencyKey,
   registerBatchExport,
+  reopenProposal,
   reviewBatch,
   submitBatch,
 } from '../../utils/deskApi';
@@ -140,6 +142,7 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
   const [selectedProposalIds, setSelectedProposalIds] = useState<Set<string>>(new Set());
 
   const [loading, setLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
   const [inFlight, setInFlight] = useState<boolean>(false);
   const [isStaleOffline, setIsStaleOffline] = useState<boolean>(false);
   const [loadedFor, setLoadedFor] = useState<string>('');
@@ -148,6 +151,8 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [conflictBanner, setConflictBanner] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  /** The ticker opened from another page that has no proposal: information, not a success. */
+  const [missingTicker, setMissingTicker] = useState<string | null>(null);
 
   const [tab, setTab] = useState<DeskTab>('proposals');
   const [tickerFilter, setTickerFilter] = useState<string>('');
@@ -171,6 +176,7 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
   proposalsRef.current = proposals;
   const decisionsRef = useRef<Record<string, DecisionRow>>(decisionsByProposal);
   decisionsRef.current = decisionsByProposal;
+  const loadingRef = useRef<boolean>(false);
   const batchDetailsRef = useRef<Record<string, BatchDetailResponse>>(batchDetails);
   batchDetailsRef.current = batchDetails;
   const paneRef = useRef<Pane | null>(pane);
@@ -280,12 +286,14 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
   );
 
   const loadData = useCallback(
-    async (opts?: { preserveLoadedBatches?: boolean }) => {
+    async (opts?: { preserveLoadedBatches?: boolean; /** Asked for by hand: wait for the answer before the next change. */ manual?: boolean }) => {
       if (!workspaceId) return;
       const reqGen = ++loadGenRef.current;
       const reqWorkspaceId = workspaceId;
       const isCancelled = () => reqGen !== loadGenRef.current || reqWorkspaceId !== workspaceGenRef.current;
       setLoading(true);
+      setRefreshing(Boolean(opts?.manual));
+      loadingRef.current = true;
       setLoadingOlder(false);
       try {
         // Every page of the newest date: the list is in no useful order, so a filter over part of it would miss tickers.
@@ -351,7 +359,9 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
           const fresh = batchPage.items.filter(
             (b) => b.id === opened || (b.status === 'submitted' && session?.role === 'checker')
           );
-          const rest = batchPage.items.filter((b) => !fresh.includes(b));
+          // Open batches first: their members cannot go into another batch.
+          const open = (b: BatchRow) => Number(b.status === 'draft' || b.status === 'submitted');
+          const rest = batchPage.items.filter((b) => !fresh.includes(b)).sort((a, b) => open(b) - open(a));
           for (const b of [...fresh, ...rest].slice(0, MAX_AUTO_BATCH_DETAIL_LOADS)) {
             void loadBatchDetail(b.id, { force: fresh.includes(b) });
           }
@@ -368,7 +378,11 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
         );
         setIsStaleOffline(true);
       } finally {
-        if (!isCancelled()) setLoading(false);
+        if (!isCancelled()) {
+          setLoading(false);
+          setRefreshing(false);
+          loadingRef.current = false;
+        }
       }
     },
     [workspaceId, session?.accessToken, session?.role, loadBatchDetail, backfillDecisions]
@@ -377,6 +391,18 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
   useEffect(() => {
     void loadData();
   }, [loadData, refreshToken]);
+
+  /** Shows a saved change at once. A read that started before the save would bring the old rows back, so it starts again. */
+  const applyLocal = (ids: string[], change: Partial<ProposalRow>) => {
+    const touched = new Set(ids);
+    setProposals((prev) => prev.map((p) => (touched.has(p.id) ? { ...p, ...change } : p)));
+    if (loadingRef.current) void loadData({ preserveLoadedBatches: true });
+  };
+  const applyBatch = (batch: BatchRow) => {
+    setBatches((prev) => (prev.some((b) => b.id === batch.id) ? prev.map((b) => (b.id === batch.id ? batch : b)) : [batch, ...prev]));
+    setBatchDetails((prev) => (prev[batch.id] ? { ...prev, [batch.id]: { ...prev[batch.id], batch } } : prev));
+  };
+  const membersOf = (batchId: string): string[] => (batchDetailsRef.current[batchId]?.items ?? []).map((i) => i.proposal_id);
 
   // History needs the older dates too: one page at a time while that tab is open.
   useEffect(() => {
@@ -487,7 +513,9 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
       }
       setErrorBanner(`Not saved, service error (${err.status}): ${err.message}`);
       if (err.isNetworkError || err.status >= 500) {
+        // It may have been saved before the answer got lost: read the desk again, which also gives the buttons back.
         setIsStaleOffline(true);
+        void loadData({ preserveLoadedBatches: true });
       }
       return;
     }
@@ -496,7 +524,7 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
 
   const role = session?.role ?? 'visitor';
   const accessToken = session?.accessToken ?? null;
-  const canMakerAct = role === 'maker' && Boolean(accessToken) && !isStaleOffline && !loading;
+  const canMakerAct = role === 'maker' && Boolean(accessToken) && !isStaleOffline && loadedOnce && !refreshing;
   const canCheckerAct = role === 'checker' && Boolean(accessToken) && !isStaleOffline;
 
   // ---------- Rows ----------
@@ -539,7 +567,25 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
     setConflictBanner(null);
     setErrorBanner(null);
     setStatusNotice(null);
+    setMissingTicker(null);
   };
+  /** Closing the pane or changing the tab puts its messages away; a saved note may stay. */
+  const closePane = (keepNotice = true) => {
+    setPane(null);
+    setDraftError(null);
+    setConflictBanner(null);
+    setErrorBanner(null);
+    if (!keepNotice) setStatusNotice(null);
+  };
+  /** The open batch each decided proposal is in: one at a time. */
+  const batchByProposal = useMemo(() => {
+    const map = new Map<string, BatchRow>();
+    for (const b of batches) {
+      if (b.status !== 'draft' && b.status !== 'submitted') continue;
+      for (const item of batchDetails[b.id]?.items ?? []) map.set(item.proposal_id, b);
+    }
+    return map;
+  }, [batches, batchDetails]);
   const paneProposal = useMemo(() => {
     if (pane?.kind !== 'proposal') return null;
     const same = proposals.find((p) => p.id === pane.proposal.id) ?? pane.proposal;
@@ -560,7 +606,7 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
       autoOpenedRef.current = who;
       const row = current.find((p) => p.ticker === focusTicker);
       if (row) openProposal(row);
-      else setStatusNotice(`${focusTicker} has no current proposal.`);
+      else setMissingTicker(focusTicker);
       return;
     }
     if (!autoOpen || autoOpenedRef.current === who) return;
@@ -613,7 +659,7 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
       setStatusNotice(
         `${proposal.ticker} ${override ? 'overridden to' : 'accepted at'} ${formatRatioPct(decision.ratio_pct)}. Create a batch when all decisions are in.`
       );
-      await loadData();
+      applyLocal([proposal.id], { status: 'decided' });
       onDataChanged?.();
     } catch (err) {
       handleMutationError(err, `saving ${proposal.ticker}`);
@@ -638,10 +684,11 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
         p.status === 'decided' &&
         selectedProposalIds.has(p.id) &&
         Boolean(dec) &&
-        dec.proposal_revision === p.revision
+        dec.proposal_revision === p.revision &&
+        !batchByProposal.has(p.id)
       );
     });
-  }, [proposals, selectedProposalIds, decisionsByProposal]);
+  }, [proposals, selectedProposalIds, decisionsByProposal, batchByProposal]);
 
   const handleCreateBatch = async () => {
     if (!canMakerAct || !accessToken || inFlight || selectedDecidedProposals.length === 0) return;
@@ -667,9 +714,18 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
       clearIdemKey(fp);
       setStatusNotice(`Draft batch ${shortId(batch.id)} created with ${plural(decisionIds.length, 'decision')}. Submit it for the checker.`);
       setSelectedProposalIds(new Set());
-      setBatches((prev) => [batch, ...prev.filter((b) => b.id !== batch.id)]);
-      openBatch(batch.id);
-      await loadData();
+      applyBatch(batch);
+      setBatchDetails((prev) => ({
+        ...prev,
+        [batch.id]: {
+          batch,
+          items: selectedDecidedProposals.map((p) => ({
+            proposal_id: p.id, decision_id: decisionsByProposal[p.id].id, decision: decisionsByProposal[p.id], proposal: p,
+          })),
+        },
+      }));
+      setPane({ kind: 'batch', id: batch.id });
+      if (loadingRef.current) void loadData({ preserveLoadedBatches: true });
       onDataChanged?.();
     } catch (err) {
       handleMutationError(err, 'creating the batch');
@@ -695,12 +751,55 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
         idemKey
       );
       clearIdemKey(fp);
-      setBatches((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      applyBatch(updated);
+      applyLocal(membersOf(batch.id), { status: 'submitted' });
       setStatusNotice(`Batch ${shortId(batch.id)} submitted. A checker can review it now.`);
-      await loadData({ preserveLoadedBatches: true });
       onDataChanged?.();
     } catch (err) {
       handleMutationError(err, 'submitting the batch');
+    } finally {
+      setInFlight(false);
+    }
+  };
+
+  const handleDiscardBatch = async (batch: BatchRow) => {
+    if (!canMakerAct || !accessToken || inFlight) return;
+    const fp = `discard-batch:${workspaceId}:${batch.id}:r${batch.revision}`;
+    setInFlight(true);
+    setErrorBanner(null);
+    setConflictBanner(null);
+    setStatusNotice(null);
+    try {
+      const closed = await discardBatch(workspaceId, batch.id, { expected_revision: batch.revision }, accessToken, getOrCreateIdemKey(fp));
+      clearIdemKey(fp);
+      applyBatch(closed);
+      applyLocal([], {});
+      setPane(null);
+      setStatusNotice(`Draft batch ${shortId(batch.id)} discarded. Its decisions are kept and can go into another batch.`);
+      onDataChanged?.();
+    } catch (err) {
+      handleMutationError(err, 'discarding the batch');
+    } finally {
+      setInFlight(false);
+    }
+  };
+
+  const handleReopen = async (proposal: ProposalRow) => {
+    if (!canMakerAct || !accessToken || inFlight) return;
+    const fp = `reopen:${workspaceId}:${proposal.id}:r${proposal.revision}`;
+    setInFlight(true);
+    setErrorBanner(null);
+    setConflictBanner(null);
+    setStatusNotice(null);
+    try {
+      const opened = await reopenProposal(workspaceId, proposal.id, { expected_revision: proposal.revision }, accessToken, getOrCreateIdemKey(fp));
+      clearIdemKey(fp);
+      applyLocal([proposal.id], { status: opened.status, base_policy_id: opened.base_policy_id });
+      setPane({ kind: 'proposal', proposal: { ...proposal, status: opened.status } });
+      setStatusNotice(`${proposal.ticker} is open again. Save a new decision, then put it in a batch.`);
+      onDataChanged?.();
+    } catch (err) {
+      handleMutationError(err, `reopening ${proposal.ticker}`);
     } finally {
       setInFlight(false);
     }
@@ -728,7 +827,8 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
         idemKey
       );
       clearIdemKey(fp);
-      setBatches((prev) => prev.map((item) => (item.id === reviewed.id ? reviewed : item)));
+      applyBatch(reviewed);
+      applyLocal(membersOf(batch.id), { status: action === 'approve' ? 'approved' : 'rejected' });
       if (action === 'approve') {
         onBatchApproved?.({
           batchId: batch.id,
@@ -738,13 +838,12 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
       }
       setStatusNotice(
         action === 'approve'
-          ? `Batch ${shortId(batch.id)} approved${reviewed.policy_version ? `: it is now Policy v${reviewed.policy_version.version}` : ''}. The call list is recomputing.`
-          : `Batch ${shortId(batch.id)} rejected.`
+          ? `Batch ${shortId(batch.id)} approved${reviewed.policy_version ? `: it is now Policy v${reviewed.policy_version.version}` : ''}. The call list is recomputing and opens by itself in a few minutes.`
+          : `Batch ${shortId(batch.id)} rejected. The maker can decide its proposals again.`
       );
-      await loadData({ preserveLoadedBatches: true });
-      if (action !== 'approve') {
-        onDataChanged?.();
-      }
+      // An approval also moves the other open proposals to the new policy and closes batches made on the old one.
+      if (action === 'approve') void loadData({ preserveLoadedBatches: true });
+      else onDataChanged?.();
     } catch (err) {
       handleMutationError(err, action === 'approve' ? 'approving the batch' : 'rejecting the batch');
     } finally {
@@ -777,7 +876,7 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
       setStatusNotice(
         `Policy v${receipt.policy_version ?? '?'} exported: ${plural(receipt.files.length, 'file')}, listed under Exports in Audit.`
       );
-      await loadData();
+      void loadData({ preserveLoadedBatches: true });
       onDataChanged?.();
     } catch (err) {
       handleMutationError(err, 'exporting the policy');
@@ -789,15 +888,16 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
   const handleRefresh = () => {
     setErrorBanner(null);
     setConflictBanner(null);
-    void loadData();
+    void loadData({ manual: true });
   };
 
   // ---------- View ----------
-  const messages = conflictBanner || errorBanner || statusNotice ? (
+  const messages = conflictBanner || errorBanner || statusNotice || missingTicker ? (
     <>
       {conflictBanner && <Notice tone="warn">{conflictBanner}</Notice>}
       {errorBanner && <Notice tone="danger">{errorBanner}</Notice>}
       {statusNotice && <Notice tone="ok">{statusNotice}</Notice>}
+      {missingTicker && <Notice tone="info">{missingTicker} has no current proposal.</Notice>}
     </>
   ) : null;
 
@@ -831,7 +931,7 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
       <tr key={p.id} {...rowAction(() => openProposal(p, past), `Review ${p.ticker}, ${p.exchange}`, p.id === paneProposal?.id)}>
         {selectable && !past && (
           <td className="desk-pick">
-            {p.status === 'decided' && (
+            {p.status === 'decided' && !batchByProposal.has(p.id) && (
               <input
                 type="checkbox"
                 className="plain-check"
@@ -850,7 +950,12 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
           <Status of={ACTIONS[p.action]} fallback={p.action} />
           {isRegulatoryProposal(p) && <span className="desk-reg" title="Official regulatory exclusion: the ratio must be 0%">Regulatory</span>}
         </td>
-        <td><Change from={p.current_ratio_pct} to={p.proposed_ratio_pct} /></td>
+        <td>
+          <Change from={p.current_ratio_pct} to={decision?.ratio_pct ?? p.proposed_ratio_pct} />
+          {decision && parseDecimalRatio(decision.ratio_pct) !== parseDecimalRatio(p.proposed_ratio_pct) && (
+            <span className="desk-was">proposed {formatRatioPct(p.proposed_ratio_pct)}</span>
+          )}
+        </td>
         <td><Status of={PROPOSAL_STATUS[p.status]} fallback={p.status} /></td>
         <td className="num wide">{prob === null ? <span className="muted">Unavailable</span> : `${(prob * 100).toFixed(2)}%`}</td>
         <td className="wide nowrap">
@@ -932,8 +1037,13 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
   };
 
   const canDecidePane = Boolean(
-    paneProposal && role === 'maker' && accessToken && (paneProposal.status === 'proposed' || paneProposal.status === 'decided') && !(pane?.kind === 'proposal' && pane.exact)
+    paneProposal && role === 'maker' && accessToken && (paneProposal.status === 'proposed' || paneProposal.status === 'decided') && !(pane?.kind === 'proposal' && pane.exact) && !batchByProposal.has(paneProposal.id)
   );
+  const canReopenPane = Boolean(
+    paneProposal && canMakerAct && paneProposal.status === 'rejected' && !proposals.some((p) => p.ticker === paneProposal.ticker && p.revision > paneProposal.revision)
+  );
+  // Made on a policy that has been replaced: it can only be discarded.
+  const outdated = Boolean(paneBatch && paneBatch.status === 'draft' && latestCallPolicyId && paneBatch.base_policy_id !== latestCallPolicyId);
   const ownBatch = Boolean(paneBatch && session?.actor?.user_id && paneBatch.maker_id === session.actor.user_id);
   const detailReady = Boolean(paneBatch && batchDetails[paneBatch.id] && !batchDetailLoading[paneBatch.id] && !batchDetailErrors[paneBatch.id]);
   const canReviewPane = Boolean(paneBatch && canCheckerAct && paneBatch.status === 'submitted' && !ownBatch);
@@ -943,7 +1053,7 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
       <Button
         onClick={() => {
           setDrafts(({ [keyOf(paneProposal)]: _dropped, ...rest }) => rest);
-          setPane(null);
+          closePane();
         }}
       >
         Cancel
@@ -952,6 +1062,8 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
         Save decision
       </Button>
     </>
+  ) : paneProposal && canReopenPane ? (
+    <Button variant="primary" busy={inFlight} onClick={() => void handleReopen(paneProposal)}>Decide again</Button>
   ) : paneBatch && canReviewPane ? (
     <>
       <Button variant="danger" disabled={inFlight} onClick={() => void handleReviewBatch(paneBatch, 'reject')}>Reject batch</Button>
@@ -965,7 +1077,10 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
       </Button>
     </>
   ) : paneBatch && canMakerAct && paneBatch.status === 'draft' ? (
-    <Button variant="primary" busy={inFlight} onClick={() => void handleSubmitBatch(paneBatch)}>Submit batch</Button>
+    <>
+      <Button disabled={inFlight} onClick={() => void handleDiscardBatch(paneBatch)}>Discard batch</Button>
+      {!outdated && <Button variant="primary" busy={inFlight} onClick={() => void handleSubmitBatch(paneBatch)}>Submit batch</Button>}
+    </>
   ) : paneBatch && isPolicy && role !== 'visitor' ? (
     <Button disabled={inFlight || !canExport(paneBatch)} onClick={() => void handleExportBatch(paneBatch)}>Export policy</Button>
   ) : null;
@@ -976,7 +1091,11 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
         id="desk-tabs"
         label="Risk Desk"
         value={tab}
-        onChange={setTab}
+        onChange={(next) => {
+          setTab(next);
+          closePane(false);
+          setMissingTicker(null);
+        }}
         tabs={[{ value: 'proposals', label: 'Proposals' }, { value: 'batches', label: 'Batches' }, { value: 'history', label: 'History' }]}
       />
       <div className="desk-tools">
@@ -1064,7 +1183,7 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
       </div>
 
       {(paneProposal || paneBatch) && (
-        <ReviewPane title={paneProposal ? 'Proposal review' : 'Batch review'} onClose={() => setPane(null)} message={messages} footer={paneFooter}>
+        <ReviewPane title={paneProposal ? 'Proposal review' : 'Batch review'} onClose={() => closePane()} message={messages} footer={paneFooter}>
           {paneProposal && form && (
             <ProposalReview
               proposal={paneProposal}
@@ -1077,6 +1196,8 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
               error={draftError}
               role={role}
               canDecide={canDecidePane}
+              inBatch={batchByProposal.get(paneProposal.id) ?? null}
+              onOpenBatch={openBatch}
               busy={inFlight}
               peers={current.filter((p) => p.exchange === paneProposal.exchange).length}
               scorecardSize={secTickers?.size ?? 0}
@@ -1092,6 +1213,7 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
               error={batchDetailErrors[paneBatch.id] ?? null}
               policies={policies}
               canReview={canReviewPane}
+              outdated={outdated}
               ownBatch={ownBatch && paneBatch.status === 'submitted'}
               note={reviewReasons[paneBatch.id] ?? ''}
               onNote={(text) => setReviewReasons((prev) => ({ ...prev, [paneBatch.id]: text }))}

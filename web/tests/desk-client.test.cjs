@@ -911,9 +911,14 @@ for (const check of ['button', 'handler']) {
     await attemptBlocked(0);
     refresh.resolve(page([proposal]));
     await harness.settle();
+    // The answer to the save gets lost: the desk reads itself again, and stays closed until that works.
+    refresh = createDeferred();
     button('Save decision').props.onClick();
     await harness.settle();
     assert.equal(mutations.length, 1);
+    await attemptBlocked();
+    refresh.reject(new harness.MockDeskApiError(503, 'Still offline'));
+    await harness.settle();
     await attemptBlocked();
 
     refresh = createDeferred();

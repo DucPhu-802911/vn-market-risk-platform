@@ -200,6 +200,9 @@ export interface CallPageResponse {
   status_counts?: Record<'now' | 'stress', Partial<Record<CallStatus, number>>> | null;
   call_ltv_pct?: number | null;
   force_sell_ltv_pct?: number | null;
+  /** The stress of the list: sessions at the daily price limit, in % by exchange. */
+  stress_sessions?: number | null;
+  stress_drop_pct?: Record<string, number> | null;
   job_id: string | null;
   job_status: string | null;
 }

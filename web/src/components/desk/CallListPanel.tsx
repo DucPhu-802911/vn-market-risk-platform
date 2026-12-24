@@ -24,6 +24,8 @@ export interface CallListPanelProps {
   workspaceId: string;
   session: DeskSession | null;
   refreshToken?: number;
+  /** Version just approved: its list is on the way, whatever the last answer was. */
+  awaitingVersion?: number | null;
   onSnapshotLoaded?: (info: {
     snapshotId: string | null;
     policyId: string | null;
@@ -57,11 +59,24 @@ const BASIS: Record<string, { label: string; tip: string }> = {
   },
 };
 
+const DATA_MODES: Record<string, string> = {
+  full_market_live: 'Real prices and volumes',
+  eod_close_proxy: 'Closing prices, volume estimated',
+};
+
 const statusCounts = (c: Partial<Record<CallStatus, number>>): string =>
   (['FORCE_SELL', 'MARGIN_CALL', 'DATA_MISSING', 'OK'] as const)
     .filter((s) => s !== 'DATA_MISSING' || c[s])
     .map((s) => `${(c[s] ?? 0).toLocaleString('en-US')} ${s === 'OK' ? 'OK' : CALL_STATUS[s].label.toLowerCase()}`)
     .join(', ');
+
+/** `one session at the daily price limit (HOSE −7%, HNX −10%)`, from the figures the list was made with. */
+const stressText = (page: CallPageResponse | null): string | null => {
+  const drops = Object.entries(page?.stress_drop_pct ?? {}).filter(([ex]) => ex === 'HOSE' || ex === 'HNX');
+  if (!page?.stress_sessions || drops.length === 0) return null;
+  const sessions = page.stress_sessions === 1 ? 'one session' : `${page.stress_sessions} sessions in a row`;
+  return `${sessions} at the daily price limit (${drops.map(([ex, pct]) => `${ex} −${pct}%`).join(', ')})`;
+};
 
 const vnd = (n: number): string => Math.round(n).toLocaleString('en-US');
 
@@ -87,6 +102,7 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
   workspaceId,
   session,
   refreshToken = 0,
+  awaitingVersion = null,
   onSnapshotLoaded,
   onExportRegistered,
   onWorkspaceRetired,
@@ -222,14 +238,15 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
     void loadCalls();
   }, [loadCalls, refreshToken]);
 
-  // Poll gently while the server reports HTTP 202 recomputing
+  // Poll gently until the list of the new policy is there. A failed check does not stop the next one.
+  const isRecomputing = callPage?.status === 'recomputing' || awaitingVersion !== null;
   useEffect(() => {
-    if (callPage?.status !== 'recomputing') return;
+    if (!isRecomputing) return;
     const timer = window.setInterval(() => {
       void loadCalls();
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [callPage?.status, loadCalls]);
+  }, [isRecomputing, loadCalls]);
 
   const { pricedRows, missingRows } = useMemo(() => {
     const ok: CallRow[] = [];
@@ -299,7 +316,6 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
     }
   };
 
-  const isRecomputing = callPage?.status === 'recomputing';
   const basis = callPage?.ltv_basis ? BASIS[callPage.ltv_basis] ?? { label: words(callPage.ltv_basis).toLowerCase(), tip: 'As reported by the desk service.' } : null;
   const onMarket = callPage?.ltv_basis === 'market_collateral';
   const overCount = pricedRows.filter((r) => overLimit(r) > 0).length;
@@ -308,6 +324,7 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
   const limits = callPage?.call_ltv_pct && callPage.force_sell_ltv_pct
     ? ` Margin call from ${callPage.call_ltv_pct}%, force sell from ${callPage.force_sell_ltv_pct}%.`
     : '';
+  const stress = stressText(callPage);
   const loadMore = () => {
     if (shown + MORE_ROWS > pricedRows.length && callPage?.next_cursor) void loadCalls({ append: true, cursor: callPage.next_cursor });
     setShown((n) => n + MORE_ROWS);
@@ -323,7 +340,7 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
           {basis && <span>LTV is <Term tip={basis.tip + limits}>{basis.label}</Term></span>}
           {!isRecomputing && (['now', 'stress'] as const).map((when) => counts?.[when] && (
             <span key={when} data-testid={`calls-count-${when}`}>
-              {when === 'now' ? 'Now' : 'After the stress'}: {statusCounts(counts[when])}
+              {when === 'now' ? 'Now' : stress ? <Term tip={`Every stock falls by ${stress}.`}>After the stress</Term> : 'After the stress'}: {statusCounts(counts[when])}
             </span>
           ))}
           {!isRecomputing && pricedRows.length > 0 && (
@@ -331,7 +348,7 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
               <Term tip={OVER_TIP}>Over approved limit</Term>: <b>{overCount.toLocaleString('en-US')}</b> of {allLoaded ? '' : 'the first '}{plural(pricedRows.length, 'account')}
             </span>
           )}
-          {callPage?.data_mode && <span className="muted">Data mode {callPage.data_mode}</span>}
+          {callPage?.data_mode && <span className="muted">{DATA_MODES[callPage.data_mode] ?? words(callPage.data_mode)}</span>}
         </div>
         <div className="desk-buttons">
           {isStaleOffline && <span data-testid="calls-stale-badge"><StatusLabel tone="warn">STALE · OFFLINE</StatusLabel></span>}
@@ -348,6 +365,13 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
           </Button>
         </div>
       </div>
+
+      {!isRecomputing && stress && (
+        <p className="desk-sub-note" data-testid="calls-stress-note">
+          <b>The stress</b> is {stress}. This list has its own simulated book: the shares were fixed when it was made and cover both exchanges.
+          The Stress Test page builds another one from the Scorecard stocks each day, so its loans and call counts are different.
+        </p>
+      )}
 
       {errorBanner && callPage && (
         <div className="desk-messages"><Notice tone="warn" title={isStaleOffline ? 'Showing the last loaded data.' : undefined}>{errorBanner}</Notice></div>
@@ -377,9 +401,12 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
 
       {isRecomputing ? (
         <div data-testid="call-recomputing-banner">
-          <StateBlock kind="waiting" title={`Recomputing the call list for Policy v${callPage?.policy_version ?? '?'}`}>
-            Rows of the previous policy are hidden until the new list is ready. This page checks every 5 seconds.{' '}
-            <span className="muted">Job {callPage?.job_status ?? 'queued'}{callPage?.job_id ? `, ${shortId(callPage.job_id)}` : ''} (HTTP 202).</span>
+          <StateBlock kind="waiting" title={`Recomputing the call list for Policy v${awaitingVersion ?? callPage?.policy_version ?? '?'}`}>
+            {callPage?.job_status === 'failed'
+              ? 'The last attempt failed. It is tried again within the hour; the page keeps checking.'
+              : 'This usually takes about three minutes. The new list opens here by itself, with new proposals and a new memo draft.'}{' '}
+            Rows of the previous policy are hidden until then.
+            {callPage?.job_id && <span className="muted"> Job {callPage.job_status ?? 'queued'}, {shortId(callPage.job_id)}.</span>}
           </StateBlock>
         </div>
       ) : !callPage ? (

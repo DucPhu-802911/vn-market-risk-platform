@@ -3349,7 +3349,7 @@ def build_deterministic_memo(ctx: MemoContext) -> MemoGenerationResult:
         )
         s3_lines.append("- Phân bổ theo sàn" + partial_note + ": " + "; ".join(ex_bits) + ".")
     elif calls.get("total_accounts"):
-        s3_lines.append("- Phân bổ theo sàn: chưa có dữ liệu sàn của tài khoản trong ảnh chụp gọi ký quỹ (chưa xác định).")
+        s3_lines.append("- Phân bổ theo sàn: không tách được, vì một tài khoản có thể giữ cổ phiếu của nhiều sàn.")
     if calls["has_previous_session"] and calls.get("delta_margin_call_count") is None:
         s3_lines.append(
             "- Biến động so với phiên trước: chưa so sánh được số tài khoản gọi ký quỹ, giải chấp và thiếu hụt "

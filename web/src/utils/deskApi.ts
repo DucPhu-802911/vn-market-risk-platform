@@ -540,6 +540,34 @@ export function submitBatch(
   });
 }
 
+export function discardBatch(
+  workspaceId: string,
+  batchId: string,
+  body: { expected_revision: number },
+  accessToken: string,
+  idempotencyKey: string
+): Promise<BatchRow> {
+  return deskRequest<BatchRow>(`/api/desk/workspaces/${workspaceId}/batches/${batchId}/discard`, {
+    method: 'POST',
+    headers: buildAuthHeaders(accessToken, idempotencyKey),
+    body: JSON.stringify(body),
+  });
+}
+
+export function reopenProposal(
+  workspaceId: string,
+  proposalId: string,
+  body: { expected_revision: number },
+  accessToken: string,
+  idempotencyKey: string
+): Promise<ProposalRow> {
+  return deskRequest<ProposalRow>(`/api/desk/workspaces/${workspaceId}/proposals/${proposalId}/reopen`, {
+    method: 'POST',
+    headers: buildAuthHeaders(accessToken, idempotencyKey),
+    body: JSON.stringify(body),
+  });
+}
+
 export function reviewBatch(
   workspaceId: string,
   batchId: string,

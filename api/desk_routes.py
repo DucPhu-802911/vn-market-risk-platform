@@ -716,6 +716,14 @@ def _call_thresholds_pct() -> tuple[float, float]:
     return round(float(stress["call_ltv"]) * 100, 4), round(float(stress["force_sell_ltv"]) * 100, 4)
 
 
+@lru_cache(maxsize=1)
+def _call_stress() -> tuple[int, dict[str, float]]:
+    """The stress every call list row carries, from the same two config files the nightly run uses."""
+    calls = yaml.safe_load(_DESK_WORKFLOW_CONFIG_PATH.read_text(encoding="utf-8"))["calls"]
+    bands = load_risk_config()["price_bands"]
+    return int(calls["stress_sessions"]), {ex: round(float(band) * 100, 4) for ex, band in bands.items()}
+
+
 @desk_router.get("/workspaces/{workspace_id}/calls")
 def get_calls(
     request: Request,
@@ -764,6 +772,7 @@ def get_calls(
     if page.get("next_cursor") is not None:
         page["next_cursor"] = encode_cursor(page["next_cursor"])
     page["call_ltv_pct"], page["force_sell_ltv_pct"] = _call_thresholds_pct()
+    page["stress_sessions"], page["stress_drop_pct"] = _call_stress()
     payload = CallPage.model_validate(page).model_dump(mode="json")
     return _json_response(payload, status_code=202 if payload["status"] == "recomputing" else 200)
 

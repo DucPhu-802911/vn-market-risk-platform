@@ -17,6 +17,8 @@ export const BatchReview: React.FC<{
   policies: PolicyVersionRow[];
   /** Signed in as checker, submitted, and made by someone else. */
   canReview: boolean;
+  /** A draft made on a policy that has been replaced since. */
+  outdated: boolean;
   /** Signed in as checker but the batch is their own. */
   ownBatch: boolean;
   note: string;
@@ -27,7 +29,7 @@ export const BatchReview: React.FC<{
   secTickers?: ReadonlySet<string>;
   onOpenTicker?: (ticker: string) => void;
   onReload: () => void;
-}> = ({ batch: b, detail, loading, error, policies, canReview, ownBatch, note, onNote, busy, exportHint, secTickers, onOpenTicker, onReload }) => {
+}> = ({ batch: b, detail, loading, error, policies, canReview, outdated, ownBatch, note, onNote, busy, exportHint, secTickers, onOpenTicker, onReload }) => {
   const name = batchName(b, policies);
   const base = policies.find((p) => p.id === b.base_policy_id);
   return (
@@ -38,8 +40,13 @@ export const BatchReview: React.FC<{
         <Status of={BATCH_STATUS[b.status]} fallback={b.status} />
       </div>
       {b.status === 'invalidated'
-        ? <Notice tone="neutral">New proposals replaced the ones in this batch, so it can no longer be approved.</Notice>
+        ? <Notice tone="neutral">This batch is closed: its maker discarded it, or newer proposals or a newer policy replaced it. It is kept for the record.</Notice>
         : <Steps at={STEP[b.status]} failed={b.status === 'rejected'} />}
+      {outdated && (
+        <Notice tone="warn" title="This draft can no longer be submitted.">
+          A newer policy was approved after it was made. Discard it; the decisions are kept and can go into a new batch.
+        </Notice>
+      )}
 
       <dl className="desk-facts">
         <div><dt>Changes policy</dt><dd>{base ? `v${base.version}` : shortId(b.base_policy_id)}</dd></div>

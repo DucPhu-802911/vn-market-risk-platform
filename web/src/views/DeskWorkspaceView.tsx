@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Layout, Layouts, Responsive } from 'react-grid-layout';
 import { DeskLogin, type DeskPhase } from '../components/DeskLogin';
 import { SCREEN_TITLES } from '../components/nav';
@@ -189,6 +189,8 @@ export const DeskWorkspaceView: React.FC<DeskWorkspaceViewProps> = ({
   const [refreshToken, setRefreshToken] = useState<number>(0);
   const [callRefreshToken, setCallRefreshToken] = useState<number>(0);
   const [auditRefreshToken, setAuditRefreshToken] = useState<number>(0);
+  /** Goes up when the list of a new policy arrives: proposals, memo and audit changed with it. */
+  const [recomputedToken, setRecomputedToken] = useState<number>(0);
   const [sessionRetrySignal, setSessionRetrySignal] = useState<number>(0);
   const [rotationNotice, setRotationNotice] = useState<string | null>(null);
   const [sessionExports, setSessionExports] = useState<ExportReceipt[]>([]);
@@ -210,6 +212,15 @@ export const DeskWorkspaceView: React.FC<DeskWorkspaceViewProps> = ({
     status: 'ready',
     asOf: null,
   });
+
+  const callStatusRef = useRef(callMeta.status);
+  useEffect(() => {
+    if (callStatusRef.current === 'recomputing' && callMeta.status === 'ready' && callMeta.snapshotId) {
+      markDeskOverviewDirty();
+      setRecomputedToken((n) => n + 1);
+    }
+    callStatusRef.current = callMeta.status;
+  }, [callMeta.status, callMeta.snapshotId]);
 
   useEffect(() => {
     if (session) onSessionPublished?.(session);
@@ -263,9 +274,9 @@ export const DeskWorkspaceView: React.FC<DeskWorkspaceViewProps> = ({
 
   const handlePhase = useCallback((name: DeskPhase, message?: string) => setPhase({ name, message }), []);
 
+  // Decisions, batches and memos leave the call list as it is; only an approval changes it.
   const handleDataChanged = useCallback(() => {
     markDeskOverviewDirty();
-    setCallRefreshToken((n) => n + 1);
     setAuditRefreshToken((n) => n + 1);
   }, []);
 
@@ -358,7 +369,7 @@ export const DeskWorkspaceView: React.FC<DeskWorkspaceViewProps> = ({
         <ProposalsPanel
           workspaceId={workspaceId}
           session={session}
-          refreshToken={refreshToken}
+          refreshToken={refreshToken + recomputedToken}
           latestCallSnapshotId={callMeta.snapshotId}
           latestCallPolicyId={callMeta.policyId}
           latestCallStatus={callMeta.status}
@@ -385,6 +396,7 @@ export const DeskWorkspaceView: React.FC<DeskWorkspaceViewProps> = ({
           workspaceId={workspaceId}
           session={session}
           refreshToken={refreshToken + callRefreshToken}
+          awaitingVersion={callMeta.status === 'recomputing' ? callMeta.policyVersion : null}
           onSnapshotLoaded={setCallMeta}
           onExportRegistered={handleExportRegistered}
           onWorkspaceRetired={(activeId) => void handleWorkspaceRetired(activeId)}
@@ -399,7 +411,7 @@ export const DeskWorkspaceView: React.FC<DeskWorkspaceViewProps> = ({
         <AuditPanel
           workspaceId={workspaceId}
           session={session}
-          refreshToken={refreshToken + auditRefreshToken}
+          refreshToken={refreshToken + auditRefreshToken + recomputedToken}
           sessionExports={sessionExports}
           onPoliciesLoaded={handlePoliciesLoaded}
         />
@@ -413,7 +425,7 @@ export const DeskWorkspaceView: React.FC<DeskWorkspaceViewProps> = ({
         <MemoPanel
           workspaceId={workspaceId}
           session={session}
-          refreshToken={refreshToken}
+          refreshToken={refreshToken + recomputedToken}
           proposalsAsOf={proposalsAsOf}
           callsAsOf={callMeta.asOf}
           onDataChanged={handleDataChanged}

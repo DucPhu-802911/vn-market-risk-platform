@@ -17,6 +17,7 @@ import {
   fetchPolicySnapshot,
 } from '../../utils/deskApi';
 
+import { auditSummary } from '../../utils/deskState';
 import { fmtDate, plural } from '../../utils/display';
 import { Button, Notice, Segmented, Skeleton, StateBlock, StatusLabel, Table } from '../ui';
 import { Change, fmtStamp, shortId, words } from './parts';
@@ -38,23 +39,6 @@ interface PolicyDiffRow {
   exchange: string;
   oldRatio: number | null;
   newRatio: number | null;
-}
-
-/** Ids are shortened and timestamps made readable; the full text is in the cell's tooltip. */
-function showValue(value: unknown): string {
-  if (value === null || value === undefined) return 'none';
-  if (typeof value === 'object') return JSON.stringify(value);
-  const text = String(value);
-  if (/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(text)) return shortId(text);
-  if (/^\d{4}-\d{2}-\d{2}T/.test(text)) return fmtStamp(text);
-  if (/^[0-9a-f]{32,}$/i.test(text)) return `${text.slice(0, 12)}…`;
-  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? fmtDate(text) : text.replace(/_/g, ' ');
-}
-
-function summarizeState(state: Record<string, unknown> | null): string {
-  if (!state) return '—';
-  const entries = Object.entries(state).slice(0, 3);
-  return entries.length ? entries.map(([k, v]) => `${words(k).toLowerCase()} ${showValue(v)}`).join(', ') : '—';
 }
 
 const ROLES: Record<string, string> = { maker: 'Maker', checker: 'Checker', system: 'System', maintenance: 'Maintenance', visitor: 'Visitor' };
@@ -371,7 +355,7 @@ export const AuditPanel: React.FC<AuditPanelProps> = ({
       </td>
       <td className="mid-w" title={ev.actor_id}>{ROLES[ev.actor_role] ?? ev.actor_role}</td>
       <td className="desk-long mid-w">{ev.reason ? ev.reason : <span className="muted">—</span>}</td>
-      <td className="desk-long mid-w muted" title={count > 1 ? undefined : JSON.stringify(ev.after_state)}>{count > 1 ? 'Same change for each' : summarizeState(ev.after_state)}</td>
+      <td className="desk-long mid-w muted" title={count > 1 ? undefined : JSON.stringify(ev.after_state)}>{count > 1 ? 'Same change for each' : auditSummary(ev.action, ev.after_state)}</td>
     </tr>
   );
 
@@ -407,7 +391,7 @@ export const AuditPanel: React.FC<AuditPanelProps> = ({
           <>
             <Table data-testid="audit-log-table">
               <thead>
-                <tr><th>Time (Vietnam)</th><th>Action</th><th>Item</th><th className="mid-w">By</th><th className="mid-w">Reason</th><th className="mid-w">New state</th></tr>
+                <tr><th>Time (Vietnam)</th><th>Action</th><th>Item</th><th className="mid-w">By</th><th className="mid-w">Reason</th><th className="mid-w">Result</th></tr>
               </thead>
               <tbody>
                 {groupEvents(events).map((group) =>
