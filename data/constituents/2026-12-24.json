@@ -1,0 +1,44 @@
+{
+  "snapshot_date": "2026-12-24",
+  "source": "ssi_iboard",
+  "endpoints": {
+    "VN30": "https://iboard-query.ssi.com.vn/stock/group/VN30"
+  },
+  "constituents": {
+    "VN30": [
+      "ACB",
+      "BID",
+      "BSR",
+      "CTG",
+      "FPT",
+      "GAS",
+      "GVR",
+      "HDB",
+      "HPG",
+      "LPB",
+      "MBB",
+      "MCH",
+      "MSN",
+      "MWG",
+      "SAB",
+      "SHB",
+      "SSB",
+      "SSI",
+      "STB",
+      "TCB",
+      "TCX",
+      "VCB",
+      "VHM",
+      "VIB",
+      "VIC",
+      "VJC",
+      "VNM",
+      "VPB",
+      "VPL",
+      "VRE"
+    ]
+  },
+  "counts": {
+    "VN30": 30
+  }
+}
