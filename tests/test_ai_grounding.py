@@ -42,6 +42,12 @@ def test_only_the_bad_sentence_goes() -> None:
     assert "75%" not in out.answer and "Tỷ lệ hiện tại là 30%." in out.answer and "32.95" in out.answer
 
 
+def test_a_heading_goes_with_everything_under_it() -> None:
+    answer = "Có, nên giảm về 0%.\n- Rủi ro:\n- Điểm rủi ro là 32.95.\n- Cơ sở pháp lý:\n- Theo khoản 77.\n- Quan điểm:\n- Thắt chặt."
+    out = check(answer, FACTS)
+    assert out.passed and "Cơ sở pháp lý" not in out.answer and "Rủi ro:" in out.answer and "Quan điểm:\n- Thắt chặt." in out.answer
+
+
 def test_the_answer_itself_must_be_verified() -> None:
     assert not check("Rủi ro là 77. Điểm là 32.95.", FACTS).passed
     assert not check("Có. Điểm là 77, hạng 55, tỷ lệ 44 và mức giảm 99.", FACTS).passed  # too little would be left
