@@ -184,6 +184,7 @@ export interface AiChatResponse {
   guard_passed: boolean;
   checked_numbers: string[];
   rejected_numbers: string[];
+  dropped_sentences?: number;
 }
 
 export type AiChatResult =
@@ -227,6 +228,7 @@ export async function runAiChat(question: string, ticker: string | null, history
         guard_passed: body.guard_passed === true,
         checked_numbers: Array.isArray(body.checked_numbers) ? body.checked_numbers : [],
         rejected_numbers: Array.isArray(body.rejected_numbers) ? body.rejected_numbers : [],
+        dropped_sentences: body.dropped_sentences ?? 0,
       },
     };
   } catch (err) {
@@ -301,7 +303,7 @@ export interface AgentResponse {
   steps: AgentStep[];
   citations: AgentCitation[];
   stop_reason: string;
-  guard: { passed: boolean; checked: string[]; rejected: string[]; repaired: boolean };
+  guard: { passed: boolean; checked: string[]; rejected: string[]; repaired: boolean; dropped?: number };
   tokens: { prompt_tokens: number; output_tokens: number; total_tokens: number; estimated_context_tokens: number };
   latency_ms: number;
 }

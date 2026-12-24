@@ -13,9 +13,10 @@ import re
 import time
 from typing import Any, Awaitable, Dict, List, Optional, Set
 
-from brief.llm_summary import extract_numeric_tokens, gemini_model_chain, verify_numeric_grounding
+from brief.llm_summary import extract_numeric_tokens, gemini_model_chain
 from rag.agent import _numbers_from, answer_language, with_history
 from rag.fallback import is_english, render_fallback
+from rag.grounding import check, rewrite_request, verify
 from rag.jsonlog import log_event, new_request_id
 from rag.llm import LLMError
 from rag.tokens import estimate_tokens
@@ -305,17 +306,14 @@ async def _repair_chair_memo(
         from autogen_core.models import SystemMessage, UserMessage
 
         prompt = (
-            f"Your previous committee memo contained ungrounded numbers not found verbatim in tool data: "
-            f"{rejected}. Rewrite the memo keeping the same language and '-' bullets, copying every number "
-            f"with its EXACT decimals from the tool outputs (no rounding, no calculations, no numbered lists).\n\n"
-            f"Previous memo:\n{answer}"
+            f"{rewrite_request(rejected)}\n\nPrevious memo:\n{answer}"
         )
         res = await client.create([SystemMessage(content=_CHAIR_PROMPT), UserMessage(content=prompt, source="user")])
         txt = _strip_marker(str(getattr(res, "content", "") or ""))
         if txt:
-            ok, _, _ = verify_numeric_grounding(txt, allowed)
-            if ok:
-                return txt
+            second = check(txt, allowed, min_share=0.4)
+            if second.passed:
+                return second.answer
     except Exception:
         return None
     return None
@@ -434,7 +432,7 @@ async def run_autogen_committee(
         allowed.extend(extract_numeric_tokens(f"{c['citation']} {c.get('doc_number') or ''} [{c['ref']}]"))
         allowed.append(str(c["ref"]))
 
-    passed, checked, rejected = verify_numeric_grounding(answer, allowed)
+    answer, passed, checked, rejected, dropped = check(answer, allowed)
     repaired = False
     if answer and not passed and time.perf_counter() < deadline:
         repair_client = model_client
@@ -448,7 +446,7 @@ async def run_autogen_committee(
                     _repair_chair_memo(repair_client, answer, rejected, allowed), deadline - time.perf_counter())
                 if fixed:
                     answer = fixed
-                    passed, checked, rejected = verify_numeric_grounding(answer, allowed)
+                    passed, checked, rejected = verify(answer, allowed)
                     repaired = True
                     for t in reversed(turns):
                         if t["agent"] == "Risk_Committee_Chair":
@@ -469,7 +467,8 @@ async def run_autogen_committee(
         reason = "time_budget" if timed_out else "official" if contradicted else "guard" if answer else "empty"
         answer = render_fallback(question, results, reason)
         source = "time_budget_fallback" if timed_out else "guard_fallback"
-        passed, checked, _ = verify_numeric_grounding(answer, allowed)
+        passed, checked, _ = verify(answer, allowed)
+        dropped = 0
     if official:
         answer = f"{official}\n{answer}"
 
@@ -485,7 +484,7 @@ async def run_autogen_committee(
         "steps": steps,
         "citations": citations,
         "stop_reason": "time_budget" if timed_out else str(getattr(task_result, "stop_reason", "answered") or "answered"),
-        "guard": {"passed": passed, "checked": checked, "rejected": rejected, "repaired": repaired},
+        "guard": {"passed": passed, "checked": checked, "rejected": rejected, "repaired": repaired, "dropped": dropped},
         "tokens": {**usage, "estimated_context_tokens": est_ctx},
         "latency_ms": total_ms,
     }

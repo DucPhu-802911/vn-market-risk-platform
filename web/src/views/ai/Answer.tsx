@@ -111,6 +111,7 @@ export const Answer: React.FC<{ entry: TranscriptEntry; onAskAgain?: () => void 
           )}
           <footer>
             <span className="muted">{writer(e)}</span>
+            {Boolean(g?.dropped) && <span className="muted">{plural(g?.dropped ?? 0, 'sentence')} left out: a number was not in the data</span>}
             {g && (
               <StatusLabel tone={g.passed ? 'ok' : 'danger'} icon={g.passed ? <CircleCheck size={16} /> : <ShieldAlert size={16} />}>
                 {g.passed ? `${plural(g.checked.length, 'number')} checked` : `${g.rejected.length} of ${plural(g.checked.length, 'number')} not in the data`}
