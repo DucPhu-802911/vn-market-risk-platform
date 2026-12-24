@@ -1,7 +1,7 @@
 {
-  "generated_at_utc": "2026-12-23T12:41:27Z",
+  "generated_at_utc": "2026-12-24T09:27:38Z",
   "mode": "incremental",
-  "as_of": "2026-12-23",
+  "as_of": "2026-12-24",
   "lookback_days": 30,
   "all_tickers": false,
   "source": "cafef_corporate_actions",
@@ -9,9 +9,9 @@
   "since": "2018-01-01",
   "max_rps": 1.0,
   "max_pages": 5,
-  "tickers_requested": 133,
+  "tickers_requested": 130,
   "tickers_with_actions": 667,
-  "fetched_live_pages": 133,
+  "fetched_live_pages": 130,
   "new_rows": 0,
   "total_rows": 5868,
   "unique_tickers": 667,
@@ -121,5 +121,5 @@
       }
     ]
   },
-  "crawl_seconds": 134.3
+  "crawl_seconds": 131.4
 }

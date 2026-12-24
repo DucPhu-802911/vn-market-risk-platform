@@ -3,17 +3,17 @@
   "data_mode": "ohlcv_live",
   "universe_name": "HOSE_HNX_100",
   "output_path": "data/vn_market_ohlcv.csv.gz",
-  "output_bytes": 3201417,
+  "output_bytes": 3216668,
   "requested_range": [
     "2020-01-01",
     "2026-12-05"
   ],
   "date_range": [
     "2020-01-02",
-    "2026-12-23"
+    "2026-12-24"
   ],
-  "rows": 177936,
-  "trading_sessions": 1740,
+  "rows": 178008,
+  "trading_sessions": 1741,
   "symbols_requested": 103,
   "symbols_kept": 103,
   "equities_kept": 100,
@@ -2411,19 +2411,58 @@
     }
   },
   "last_incremental_update": {
-    "ran_at_utc": "2026-12-23T09:25:13Z",
-    "eod_cutoff_date": "2026-12-23",
-    "window_start": "2026-11-07",
-    "window_end": "2026-12-23",
-    "stored_last_date": "2026-12-22",
-    "new_last_date": "2026-12-23",
-    "rows_before": 177833,
-    "rows_after": 177936,
+    "ran_at_utc": "2026-12-24T09:28:58Z",
+    "eod_cutoff_date": "2026-12-24",
+    "window_start": "2026-11-08",
+    "window_end": "2026-12-24",
+    "stored_last_date": "2026-12-23",
+    "new_last_date": "2026-12-24",
+    "rows_before": 177936,
+    "rows_after": 178008,
     "status_counts": {
-      "appended": 103
+      "appended": 72,
+      "unchanged": 30,
+      "ended": 1
     },
     "rejected": {},
     "rescaled": {},
-    "seconds": 77.9
+    "dq_issues": [],
+    "missing_last_session": [],
+    "expected_missing": {
+      "BVS": "suspended_transfer",
+      "CAP": "suspended_transfer",
+      "CEO": "suspended_transfer",
+      "DHT": "suspended_transfer",
+      "DP3": "suspended_transfer",
+      "DTD": "suspended_transfer",
+      "DVM": "suspended_transfer",
+      "DXP": "suspended_transfer",
+      "HGM": "suspended_transfer",
+      "HUT": "suspended_transfer",
+      "IDC": "suspended_transfer",
+      "IDV": "suspended_transfer",
+      "L14": "suspended_transfer",
+      "L18": "suspended_transfer",
+      "LAS": "suspended_transfer",
+      "LHC": "suspended_transfer",
+      "MBS": "suspended_transfer",
+      "NTP": "suspended_transfer",
+      "PLC": "suspended_transfer",
+      "PSD": "suspended_transfer",
+      "PVB": "suspended_transfer",
+      "PVC": "suspended_transfer",
+      "PVI": "suspended_transfer",
+      "PVS": "suspended_transfer",
+      "SHS": "suspended_transfer",
+      "SLS": "suspended_transfer",
+      "TMB": "suspended_transfer",
+      "TNG": "suspended_transfer",
+      "VC3": "suspended_transfer",
+      "VCS": "suspended_transfer",
+      "HNXINDEX": "index_ended"
+    },
+    "corrections_added": 0,
+    "unconfirmed_adjustments": [],
+    "seconds": 80.3
   }
 }
