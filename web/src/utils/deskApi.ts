@@ -240,6 +240,23 @@ function validateResponse(path: string, method: string, body: unknown): void {
   if (!valid) throw new DeskApiError(503, 'Desk API returned an invalid response.', { isNetworkError: true });
 }
 
+/** A read that the host's gateway dropped (502/504, or no answer at all) is asked once more; a write never is. */
+async function fetchWithRetry(url: string, init: RequestInit & { signal: AbortSignal }): Promise<Response> {
+  const again = async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 800));
+    return fetch(url, init);
+  };
+  if ((init.method ?? 'GET').toUpperCase() !== 'GET') return fetch(url, init);
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch (err) {
+    if (init.signal.aborted) throw err;
+    return again();
+  }
+  return res.status === 502 || res.status === 504 ? again() : res;
+}
+
 /**
  * Bounded JSON HTTP client for Task 4/5 `/api/desk/*` endpoints.
  *
@@ -264,7 +281,7 @@ export async function deskRequest<T>(path: string, init?: RequestInit, timeoutMs
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const res = await fetch(normalizeUrl(path), {
+    const res = await fetchWithRetry(normalizeUrl(path), {
       ...init,
       headers,
       cache: 'no-store',
