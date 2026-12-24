@@ -18,9 +18,10 @@ from data_loader import validate_price_frame
 from ingestion.client import check_price_discrepancy
 from risk.config import load_risk_config, load_universe_config
 from risk.loan_book import generate_synthetic_loan_book
-from risk.metrics import compute_point_in_time_metrics
+from risk.metrics import compute_point_in_time_metrics, live_universe_label
 from risk.scoring import compute_risk_scores, map_risk_tier
 from risk.stress_test import run_custom_stress_test
+from risk.venues import index_ended_on, venue_on
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 BUNDLE_PATH = PROJECT_ROOT / "web" / "public" / "data" / "dashboard_bundle.json"
@@ -211,21 +212,25 @@ def test_dashboard_bundle_matches_data_contract_and_fastapi() -> None:
         for row in bundle["scorecard"][:5]:
             tk_data = json.loads((tickers_dir / f"{row['ticker']}.json").read_text(encoding="utf-8"))
             assert tk_data["ticker"] == row["ticker"]
-            assert tk_data["price_series"][-1]["time"] == meta["as_of_date"]
+            assert tk_data["price_series"][-1]["time"] == row["last_trade_date"]  # earlier than the session while suspended
             assert 0 < len(tk_data["ohlcv_recent"]) <= 250
             assert {"open", "high", "low", "close", "volume"} <= set(tk_data["ohlcv_recent"][-1])
             assert tk_data["risk_history"] and "risk_score" in tk_data["risk_history"][-1]
     if meta["data_mode"] == "ohlcv_live":
         assert meta["project_name"] == "VN Market Risk Platform"
-        assert meta["universe_name"] == "VN100 (HOSE + HNX)"
-        assert meta["exchanges"] == ["HOSE", "HNX"]
+        exchanges = ["HOSE"] + [ex for ex in ("HNX",) if venue_on(ex, meta["as_of_date"]) == ex]
+        assert meta["universe_name"] == live_universe_label(exchanges)
+        assert meta["exchanges"] == exchanges
         assert meta["total_tickers"] == 100 and len(bundle["scorecard"]) == 100
-        assert {r["exchange"] for r in bundle["scorecard"]} == {"HOSE", "HNX"}
+        assert {r["exchange"] for r in bundle["scorecard"]} == set(exchanges)
         assert [i["code"] for i in bundle["market_overview"]["indices"]] == ["VNINDEX", "VN30", "HNXINDEX", "VN100_EW"]
         for code in ("VNINDEX", "VN30", "HNXINDEX"):
             # Full daily history; a handful of source-side index gaps (e.g. early Jan 2020) are left unfilled.
-            assert len(bundle["price_series"][code]) >= meta["date_range"]["trading_days"] - 5
-            assert bundle["price_series"][code][-1]["time"] == meta["as_of_date"]
+            ended = index_ended_on(code)
+            last = min(meta["as_of_date"], ended.isoformat()) if ended else meta["as_of_date"]
+            assert bundle["price_series"][code][-1]["time"] == last
+            missing = sum(p["time"] > last for p in bundle["price_series"]["VNINDEX"])
+            assert len(bundle["price_series"][code]) >= meta["date_range"]["trading_days"] - missing - 5
         for row in bundle["scorecard"]:
             for key in ("index_group", "adtv_20d_bn_vnd", "amihud_20d", "vol_ratio_20d", "high_52w_pct"):
                 assert key in row, key

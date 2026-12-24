@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+import re
 import sys
 import time
 from typing import Any
@@ -129,7 +130,7 @@ def test_committee_endpoint_returns_tool_data_when_an_embedding_hangs(monkeypatc
     body = r.json()
     assert r.status_code == 200 and took < 4.0, took
     assert body["source"] == "time_budget_fallback" and body["guard"]["passed"]
-    assert "- L14 (HNX" in body["answer"]
+    assert re.search(r"- L14 \((HNX|HOSE)", body["answer"])  # HOSE from 2026-12-28
 
 
 def test_committee_endpoint_504_when_the_index_does_not_load(monkeypatch: pytest.MonkeyPatch) -> None:

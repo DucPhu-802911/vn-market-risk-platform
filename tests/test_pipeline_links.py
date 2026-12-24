@@ -464,7 +464,8 @@ def test_sync_columns_match_supabase_schema_and_bundle() -> None:
     assert "enable row level security" in sql
     assert "grant select, insert, update on public.margin_risk_scorecard to service_role" in sql
     bundle = json.loads((REPO_ROOT / "web/public/data/dashboard_bundle.json").read_text(encoding="utf-8"))
-    scalar_keys = {k for k, v in bundle["scorecard"][0].items() if not isinstance(v, (list, dict))}
+    rows = bundle["scorecard"]
+    scalar_keys = {k for k in rows[0] if not any(isinstance(r.get(k), (list, dict)) for r in rows)}
     assert scalar_keys <= set(sync_to_supabase.SCORECARD_COLUMNS)
 
 

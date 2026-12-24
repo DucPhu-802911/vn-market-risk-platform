@@ -79,5 +79,5 @@ def test_gold_matches_web_bundle_scorecard() -> None:
     assert as_of.strftime("%Y-%m-%d") == bundle["meta"]["as_of_date"]
     latest = scored.loc[scored["date"] == as_of].set_index("ticker")["risk_score"]
     for row in bundle["scorecard"]:
-        assert latest[row["ticker"]] == pytest.approx(row["risk_score"], abs=1e-6)
+        assert latest[row["ticker"]] == pytest.approx(row["risk_score"], abs=0.005 + 1e-6)  # the bundle keeps two decimals
     assert len(alerts) == len(bundle["alerts"])
