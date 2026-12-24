@@ -46,6 +46,24 @@ test('call pages must bind ready rows to a snapshot and policy', async () => {
   await assert.rejects(api.fetchCalls('workspace'), /invalid|malformed/i);
 });
 
+test('a read dropped by the gateway is asked once more; a write is not', async () => {
+  const page = { items: [], next_cursor: null, limit: 100, workspace_id: 'ws1' };
+  for (const drop of [() => new Response('Bad Gateway', { status: 502 }), () => { throw new TypeError('Failed to fetch'); }]) {
+    let calls = 0;
+    const api = loadClient(async () => (++calls === 1 ? drop() : Response.json(page)));
+    assert.equal((await api.fetchBatches('ws1')).items.length, 0);
+    assert.equal(calls, 2);
+  }
+  let reads = 0;
+  const down = loadClient(async () => { reads += 1; return new Response('Bad Gateway', { status: 502 }); });
+  await assert.rejects(down.fetchBatches('ws1'), (error) => error.status === 502);
+  assert.equal(reads, 2);
+  let writes = 0;
+  const post = loadClient(async () => { writes += 1; return new Response('Bad Gateway', { status: 502 }); });
+  await assert.rejects(post.deskRequest('/api/desk/session', { method: 'POST' }), (error) => error.status === 502);
+  assert.equal(writes, 1);
+});
+
 test('caller cancellation aborts the bounded request', async () => {
   const caller = new AbortController();
   caller.abort();
