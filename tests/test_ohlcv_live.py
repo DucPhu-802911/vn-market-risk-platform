@@ -312,7 +312,9 @@ def test_unusual_signals_volume_spike_and_52w() -> None:
     spike = _unusual_signal(pd.Series({**base, "vol_ratio_20d": 3.4}), 3.0)
     assert spike["signal"] == "VOLUME_SPIKE" and "3.4x" in spike["detail"]
     assert _unusual_signal(pd.Series({**base, "is_52w_high": True}), 3.0)["signal"] == "52W_HIGH"
-    assert _unusual_signal(pd.Series({**base, "is_52w_low": True}), 3.0)["signal"] == "52W_LOW"
+    assert _unusual_signal(pd.Series({**base, "is_52w_low": True, "change_1d_pct": -1.2}), 3.0)["signal"] == "52W_LOW"
+    # Flat at the low of the day before: not a new low
+    assert _unusual_signal(pd.Series({**base, "is_52w_low": True, "change_1d_pct": 0.0}), 3.0) is None
     # Floor-limit dominates a simultaneous volume spike
     assert _unusual_signal(pd.Series({**base, "vol_ratio_20d": 5.0, "is_floor_close": True}), 3.0)["signal"] == "FLOOR_LIMIT_HIT"
     # Close-only proxy rows (no real volume column) never fabricate a VOLUME_SPIKE
