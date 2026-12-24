@@ -43,7 +43,7 @@ This platform answers all three every trading day, at **$0/month** infrastructur
 - **Daily market data pipeline:** GitHub Actions incremental OHLCV refresh (CafeF primary, VNDirect cross-check and gap fill, overlap-verified splicing, corporate-action rescaling) feeding a Databricks Unity Catalog Bronze/Silver/Gold Medallion job with DQ quarantine and exchange price-band auditing, plus daily upsert to Supabase Postgres.
 - **Quantitative margin risk & stress engine:** 6-factor point-in-time risk scorecard (`A–E` tiers, 0–50% suggested margin ratios), real ADTV/Amihud liquidity metrics, exchange-aware floor-limit detection (`HOSE ±7%`, `HNX ±10%`), a 5,000-account synthetic loan-book stress test (including a 2022–2023 crash replay), and zero-look-ahead monthly walk-forward validation.
 - **Analytics workspace & reporting:** React/TypeScript workspace (margin cuts first, an explanation for every risk level, OHLC candles, movable panels, `/` command bar, dark theme, phone layout), a 7-section morning broker brief with GitHub Pages archive, and a Power BI kit (M queries + DAX).
-- **Regulation RAG & multi-framework AI agents:** Qdrant vector search over 622 chunks (574 from 10 regulation documents, 48 from internal methodology docs) of Vietnamese securities regulations (`gemini-embedding-001`, BM25 fallback), three agent runtimes sharing the same 5 tools (custom ReAct, LangChain/LangGraph ReAct, and an AutoGen 3-agent Margin Risk Committee), a value-level numeric anti-hallucination guard, and an MCP server (`mcp_server.py`).
+- **Regulation RAG & multi-framework AI agents:** Qdrant vector search over 622 chunks (574 from 10 regulation documents, 48 from internal methodology docs) of Vietnamese securities regulations (`gemini-embedding-001`, BM25 fallback), three agent runtimes sharing the same 7 tools (custom ReAct, LangChain/LangGraph ReAct, and an AutoGen 3-agent Margin Risk Committee), a value-level numeric anti-hallucination guard, and an MCP server (`mcp_server.py`).
 
 ---
 
@@ -145,7 +145,7 @@ Details: [`docs/architecture.md`](docs/architecture.md) · [`docs/data_contract.
 | **Medallion pipeline** | `databricks/`, `.github/workflows/` | `bronze.raw_ohlcv` → `silver.fact_ohlcv_daily` + `silver.dq_quarantine` (OHLC envelope, non-positive prices, band breaches flagged and kept) → `gold.margin_risk_daily`. The pandas core in `databricks/ohlcv_medallion.py` is shared by Spark, local runs and the tests, so Gold matches the web bundle exactly. |
 | **Risk workspace** | `web/` (React + Vite + TypeScript) | `react-grid-layout`, a `cmdk` `/` palette, `lightweight-charts` candlesticks and volume, and a `@tanstack/react-table` scorecard. Per-ticker history loads lazily from `data/tickers/{TICKER}.json`. The `AI` tab supports four modes: **ReAct**, **LangChain**, **AutoGen · Committee** (3-agent deliberation transcript), and **Q&A**, displaying tool traces, citations and the Guard Ledger. |
 | **Serving & deployment** | `scripts/build_dashboard_data.py`, `api/main.py`, `render.yaml` | Static `dashboard_bundle.json` (0.65 MiB, 0.09 MiB gzip, 2026-12-22 build) and 100 per-ticker files, served from a Render static site. FastAPI exposes `/api/bundle`, `/api/stress-test`, `/api/health`, `/api/ai/chat`, `/api/ai/agent` (`engine=custom\|langchain`), `/api/ai/committee` and `/api/rag/search`. A `Dockerfile` and `docker-compose.yml` (API + Qdrant) run the same service locally. |
-| **Regulation RAG + AI agents** | `rag/`, `scripts/build_rag_*.py`, `scripts/eval_*.py`, `mcp_server.py` | Legal-structure chunking (622 chunks), `gemini-embedding-001` vectors in Qdrant, BM25 fallback, token budgeting, three agent runtimes over 5 shared tools (`rag/agent.py` custom ReAct, `rag/langchain_agent.py` LangChain/LangGraph ReAct, `rag/autogen_committee.py` AutoGen 3-agent committee), numeric grounding guard, offline retrieval evaluation in CI and an MCP server. |
+| **Regulation RAG + AI agents** | `rag/`, `scripts/build_rag_*.py`, `scripts/eval_*.py`, `mcp_server.py` | Legal-structure chunking (622 chunks), `gemini-embedding-001` vectors in Qdrant, BM25 fallback, token budgeting, three agent runtimes over 7 shared tools (`rag/agent.py` custom ReAct, `rag/langchain_agent.py` LangChain/LangGraph ReAct, `rag/autogen_committee.py` AutoGen 3-agent committee), numeric grounding guard, offline retrieval evaluation in CI and an MCP server. |
 | **Supabase + Power BI kit** | `supabase/schema.sql`, `databricks/sync_to_supabase.py`, `powerbi/` | The last Databricks task upserts the daily Gold scorecard and alerts into Supabase Postgres. Row Level Security keeps the public key out, and the secret key is stored in a Databricks secret scope. Power BI M queries and point-in-time DAX measures read those tables. |
 
 ---
@@ -227,13 +227,13 @@ The marginability model forecasts `newly_added_next` — which currently-margina
 
 ## 🤖 AI Risk Agents & Regulation RAG (`rag/`)
 
-The `AI` tab answers questions that combine live market-risk data with Vietnamese securities regulations, using six shared tools (`get_scorecard`, `top_risk`, `run_stress_test`, `get_alerts`, `get_risk_desk`, `search_regulations`) and a value-level numeric guard. Three orchestration runtimes are available in the API and UI:
+The `AI` tab answers questions that combine live market-risk data with Vietnamese securities regulations, using seven shared tools (`get_market`, `get_scorecard`, `top_risk`, `run_stress_test`, `get_alerts`, `get_risk_desk`, `search_regulations`) and a value-level numeric guard. Three orchestration runtimes are available in the API and UI:
 
 | Runtime | Implementation | Endpoint | How it works |
 |---|---|---|---|
 | **Custom ReAct** | `rag/agent.py` | `POST /api/ai/agent` (`engine="custom"`) | Native Gemini function-calling loop (max 6 steps, 38 s / 12k-token budget, pinned model per run, 1 repair turn). |
-| **LangChain / LangGraph ReAct** | `rag/langchain_agent.py` | `POST /api/ai/agent` (`engine="langchain"`) | Wraps the 5 `ToolBox` functions as Pydantic-validated LangChain `StructuredTool`s in a LangGraph `StateGraph` ReAct loop (`ToolNode` + `tools_condition`) with `ChatGoogleGenerativeAI`, model fallback chain, 32 s run budget and 1 guard repair turn. |
-| **AutoGen 3-Agent Committee** | `rag/autogen_committee.py` | `POST /api/ai/committee` | `autogen-agentchat` `RoundRobinGroupChat` with three roles: `Quant_Risk_Analyst` (4 risk/stress tools) → `Compliance_Officer` (`search_regulations`) → `Risk_Committee_Chair` (synthesizes committee memo, verified by the numeric guard), via Gemini's OpenAI-compatible endpoint, 45 s run budget. |
+| **LangChain / LangGraph ReAct** | `rag/langchain_agent.py` | `POST /api/ai/agent` (`engine="langchain"`) | Wraps the 7 `ToolBox` functions as Pydantic-validated LangChain `StructuredTool`s in a LangGraph `StateGraph` ReAct loop (`ToolNode` + `tools_condition`) with `ChatGoogleGenerativeAI`, model fallback chain, 32 s run budget and 1 guard repair turn. |
+| **AutoGen 3-Agent Committee** | `rag/autogen_committee.py` | `POST /api/ai/committee` | `autogen-agentchat` `RoundRobinGroupChat` with three roles: `Quant_Risk_Analyst` (6 market and risk tools) → `Compliance_Officer` (`search_regulations`) → `Risk_Committee_Chair` (synthesizes committee memo, verified by the numeric guard), via Gemini's OpenAI-compatible endpoint, 45 s run budget. |
 
 ```mermaid
 flowchart TD
@@ -289,7 +289,7 @@ The live agent evaluation used 10 mixed data and regulation questions on the Gem
 - LangChain, LangGraph and AutoGen modules are imported lazily on request so `/api/health` and cold starts stay lightweight; full-stack process RSS with FastAPI + Qdrant + LangGraph + AutoGen loaded is ~160 MB (within Render's 512 MB free tier).
 - The numeric guard reads tool outputs value by value. Scanning a JSON dump once hid a "200%" behind an escaped newline; a regression test now covers that case.
 - Logs are structured JSON with `request_id`, tool, latency and token counts.
-- The same five tools are exposed to Claude Desktop or Cursor through an **MCP server** (`mcp_server.py`).
+- Six of these tools (all but the Risk Desk) are exposed to Claude Desktop or Cursor through an **MCP server** (`mcp_server.py`).
 
 ## Measured Quantitative Results (real HOSE + HNX OHLCV, 2020-01-02 to 2026-12-22)
 

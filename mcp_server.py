@@ -57,6 +57,12 @@ def _box() -> ToolBox:
 
 
 @mcp.tool()
+def get_market() -> Dict[str, Any]:
+    """Indices, rising and falling stocks and sector changes in the latest session."""
+    return _box().get_market()
+
+
+@mcp.tool()
 def get_scorecard(ticker: str) -> Dict[str, Any]:
     """Point-in-time margin-risk scorecard of one HOSE/HNX ticker (score 0-100, tier A-E, margin ratio, drivers)."""
     return _box().get_scorecard(ticker)
