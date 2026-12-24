@@ -18,6 +18,8 @@ import type {
 } from '../types/desk';
 
 const DESK_TIMEOUT_MS = 15_000;
+/** The free host is slow while the page still loads: on 24 Dec 2026 a memo was saved after the page had given up at 15 s. */
+const WRITE_TIMEOUT_MS = 45_000;
 /** Drafting a memo reads the whole session and may ask the AI. */
 const DRAFT_TIMEOUT_MS = 90_000;
 
@@ -265,7 +267,9 @@ async function fetchWithRetry(url: string, init: RequestInit & { signal: AbortSi
  * - Retains caller-provided `Idempotency-Key` headers verbatim across retries.
  * - Never falls back to simulated write successes when offline or unavailable.
  */
-export async function deskRequest<T>(path: string, init?: RequestInit, timeoutMs = DESK_TIMEOUT_MS): Promise<T> {
+export async function deskRequest<T>(path: string, init?: RequestInit, limitMs?: number): Promise<T> {
+  const writes = (init?.method ?? 'GET').toUpperCase() !== 'GET';
+  const timeoutMs = limitMs ?? (writes ? WRITE_TIMEOUT_MS : DESK_TIMEOUT_MS);
   const headers = new Headers(init?.headers ?? undefined);
   if (!headers.has('Accept')) {
     headers.set('Accept', 'application/json');
@@ -335,7 +339,9 @@ export async function deskRequest<T>(path: string, init?: RequestInit, timeoutMs
       init?.signal?.aborted
         ? 'Desk API request cancelled.'
         : aborted
-        ? 'Desk API request timed out. Retrying will keep your draft safely.'
+        ? writes
+          ? 'Desk API request timed out. It may have gone through: press Refresh to see, or send it again (nothing is saved twice).'
+          : 'Desk API request timed out. Please try again.'
         : 'Desk workflow API unreachable (offline or network error).',
       { isNetworkError: true }
     );
