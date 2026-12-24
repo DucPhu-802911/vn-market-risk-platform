@@ -7,6 +7,7 @@ import {
   type DeskSession,
   type ExportReceipt,
   formatLtvExact,
+  formatLtvPct,
 } from '../../types/desk';
 import {
   DeskApiError,
@@ -18,7 +19,7 @@ import {
 import { mergeCallRows } from '../../utils/deskState';
 import { fmtDate, plural } from '../../utils/display';
 import { Button, Notice, Skeleton, StateBlock, StatusLabel, Table, Term, Tone } from '../ui';
-import { shortId, words } from './parts';
+import { words } from './parts';
 
 export interface CallListPanelProps {
   workspaceId: string;
@@ -86,7 +87,7 @@ const OVER_TIP = 'Loan minus approved lending value (market value times the appr
 
 const Ltv: React.FC<{ value: number | null }> = ({ value }) => (
   <span title={value === null ? undefined : `Exact ratio ${formatLtvExact(value)}`}>
-    {value === null || !Number.isFinite(value) ? '—' : `${(value * 100).toFixed(1)}%`}
+    {value === null || !Number.isFinite(value) ? '—' : formatLtvPct(value)}
   </span>
 );
 
@@ -406,7 +407,7 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
               ? 'The last attempt failed. It is tried again within the hour; the page keeps checking.'
               : 'This usually takes about three minutes. The new list opens here by itself, with new proposals and a new memo draft.'}{' '}
             Rows of the previous policy are hidden until then.
-            {callPage?.job_id && <span className="muted"> Job {callPage.job_status ?? 'queued'}, {shortId(callPage.job_id)}.</span>}
+            {callPage?.job_id && <span className="muted" title={callPage.job_id}> The job is {callPage.job_status ?? 'queued'}.</span>}
           </StateBlock>
         </div>
       ) : !callPage ? (

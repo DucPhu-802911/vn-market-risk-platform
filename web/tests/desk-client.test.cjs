@@ -1070,6 +1070,9 @@ test('reasons and audit events are sentences without feed codes, ids or revision
   assert.equal(board, 'Trading restricted, as shown on the SSI price board');
   assert.equal(late, 'Late filing: Nhắc nhở chậm CBTT Báo cáo thường niên năm 2024');
   assert.equal(official, 'Margin is not allowed: on the full list of stocks without margin published by HNX');
+  assert.equal(
+    formatProposalReasons([{ code: 'model_remove', message: 'Model ineligibility probability 0.808152 >= 0.8; remove from marginable list.', p_ineligible_next: '0.808152', threshold: '0.8' }])[0].text,
+    'Ineligibility probability 80.8% reaches the 80% limit: remove from the marginable list');
   const id = '4eddd022-1111-4111-8111-111111111111';
   assert.equal(auditSummary('batch_approved', { status: 'approved', revision: 3, policy_id: id, policy_version: 7, job_id: id }),
     'Policy v7 is current; the call list is being rebuilt');
@@ -1088,4 +1091,19 @@ test('a discarded batch and a reopened proposal are accepted answers, anything e
   const bad = loadClient(async () => Response.json({ ok: true }));
   await assert.rejects(bad.discardBatch('ws', 'b', { expected_revision: 1 }, 't', 'k'), /invalid/i);
   await assert.rejects(bad.reopenProposal('ws', 'p', { expected_revision: 1 }, 't', 'k'), /invalid/i);
+});
+
+test('an LTV just under a limit is not rounded up to it', () => {
+  const filename = path.resolve(__dirname, '../src/types/desk.ts');
+  const { outputText } = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const exports = {};
+  vm.runInNewContext(outputText, { exports, require: () => ({}) }, { filename });
+  const { formatLtvPct } = exports;
+  assert.equal(formatLtvPct(0.6997), '69.97%');
+  assert.equal(formatLtvPct(0.69996), '69.996%');
+  assert.equal(formatLtvPct(0.7), '70.0%');
+  assert.equal(formatLtvPct(0.7034), '70.3%');
+  assert.equal(formatLtvPct(0.75555556), '75.6%');
 });

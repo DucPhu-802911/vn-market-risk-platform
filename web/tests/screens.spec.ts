@@ -112,3 +112,34 @@ test('the collapsed menu stays collapsed after a reload', async ({ page }) => {
   await expect(page.locator('.topbar')).toBeVisible();
   expect(await width()).toBeLessThan(open);
 });
+
+test('no table is cut off beside the menu on a laptop', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.addInitScript(() => localStorage.clear());
+  const cut = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('main .table-wrap')]
+        .filter((e) => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1)
+        .map((e) => `${e.closest('[data-panel-id]')?.getAttribute('data-panel-id')} ${e.scrollWidth}>${e.clientWidth}`)
+    );
+  for (const path of ['/scorecard', '/validation', '/marginability', '/stress-test', '/pipeline']) {
+    await page.goto(path);
+    await expect(page.locator('main table').first()).toBeVisible();
+    expect(await cut(), path).toEqual([]);
+  }
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Demo workspace' }).click();
+  await page.getByText('Compact Monitor').click();
+  await expect(page.locator('[data-panel-id="indices"] table')).toBeVisible();
+  await expect.poll(cut).toEqual([]);
+});
+
+test('the failed-check filter says how many rows it shows, in words', async ({ page }) => {
+  await page.goto('/pipeline');
+  const panel = page.locator('[data-panel-id="pipe_quarantine"]');
+  const filter = panel.getByLabel('Failed check');
+  await expect(filter).not.toContainText(/ohlc envelope/i);
+  await filter.selectOption({ index: 1 });
+  const rows = await panel.locator('tbody tr').count();
+  await expect(panel).toContainText(new RegExp(`${rows} of (the newest )?\\d+`));
+});

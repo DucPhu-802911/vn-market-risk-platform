@@ -47,6 +47,9 @@ const DECIDED_BY: Record<string, string> = {
   primary_metric: 'Higher PR-AUC',
 };
 
+/** Left out where the panel is narrow; maximize it or open Marginability for every figure. */
+const EXTRA: Partial<Record<keyof MarginabilityModelMetric, true>> = { pooled_pr_auc: true, macro_roc_auc: true, macro_recall_at_k: true, pooled_brier_score: true };
+
 function fmt(v: number | null | undefined, kind: 'auc' | 'pct' | 'x' | 'brier'): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return '—';
   if (kind === 'pct') return `${(v * 100).toFixed(1)}%`;
@@ -73,12 +76,12 @@ const ModelTable: React.FC<{ models: MarginabilityModelMetric[]; highlight: stri
 }) => {
   const best = bestByColumn(models);
   return (
-    <Table data-testid={testId} className="table mlst-table">
+    <Table data-testid={testId} className="table stacked mlst-table">
       <thead>
         <tr>
           <th>Model or rule</th>
           {METRIC_COLUMNS.map((c) => (
-            <th key={c.key} className="num"><Term tip={c.tip}>{c.label.replace('@K', `@${k}`)}</Term></th>
+            <th key={c.key} className={c.key in EXTRA ? 'num mlst-extra' : 'num'}><Term tip={c.tip}>{c.label.replace('@K', `@${k}`)}</Term></th>
           ))}
         </tr>
       </thead>
@@ -89,7 +92,7 @@ const ModelTable: React.FC<{ models: MarginabilityModelMetric[]; highlight: stri
             {METRIC_COLUMNS.map((c) => {
               const v = m[c.key] as number | null;
               const isBest = typeof v === 'number' && best[c.key] === v;
-              return <td key={c.key} className="num" data-best={isBest || undefined} title={isBest ? 'Best in this column' : undefined}>{fmt(v, c.kind)}</td>;
+              return <td key={c.key} className={c.key in EXTRA ? 'num mlst-extra' : 'num'} data-label={c.label.replace('@K', `@${k}`)} data-best={isBest || undefined} title={isBest ? 'Best in this column' : undefined}>{fmt(v, c.kind)}</td>;
             })}
           </tr>
         ))}

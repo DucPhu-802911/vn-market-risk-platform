@@ -321,6 +321,14 @@ export function formatVnd(amount: number | null | undefined): string {
   return `VND ${Math.round(amount).toLocaleString('en-US')}`;
 }
 
+/** One decimal, more when rounding would show a whole limit that is not reached: 69.97%, not 70.0% beside OK. */
+export function formatLtvPct(value: number): string {
+  const pct = value * 100;
+  const reaches = (digits: number) => Number(pct.toFixed(digits)) === Math.ceil(pct) && pct < Math.ceil(pct) - 1e-9;
+  const digits = [1, 2, 3].find((d) => !reaches(d)) ?? 4;
+  return `${pct.toFixed(digits)}%`;
+}
+
 export function formatLtvExact(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—';
   const rounded = Number(value.toFixed(8));

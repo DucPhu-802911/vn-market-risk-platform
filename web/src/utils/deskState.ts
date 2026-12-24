@@ -1,4 +1,5 @@
 import { fmtScore } from './format';
+import { fmtDate } from './display';
 import { featureName } from './modelFeatures';
 import type {
   BatchRow,
@@ -220,6 +221,22 @@ function regulatoryText(reason: ProposalReason): string | null {
   return `Margin is not allowed: ${LIST_KINDS[kind]} published by ${exchange}`;
 }
 
+/** The model rules as sentences with percentages; the stored messages hold raw probabilities. */
+function modelRuleText(code: string, reason: ProposalReason): string | null {
+  const r = reason as Record<string, unknown>;
+  const pct = (key: string) => {
+    const v = Number(r[key] ?? NaN);
+    return Number.isFinite(v) ? `${Number((v * 100).toFixed(1))}%` : null;
+  };
+  const p = pct('p_ineligible_next');
+  const limit = pct('threshold');
+  if (!p || !limit) return null;
+  if (code === 'model_remove') return `Ineligibility probability ${p} reaches the ${limit} limit: remove from the marginable list`;
+  if (code === 'model_cut_cap' && r.cut_cap_ratio_pct != null) return `Ineligibility probability ${p} reaches the ${limit} limit: margin of ${r.cut_cap_ratio_pct}% at most`;
+  if (code === 'restore' && r.suggested_margin_ratio != null) return `Ineligibility probability ${p} is under the ${limit} limit and the level is ${r.risk_tier ?? 'better'}: back to ${r.suggested_margin_ratio}%`;
+  return null;
+}
+
 /** What an audit event changed, in words. Ids, revisions and hashes stay in the tooltip. */
 export function auditSummary(action: string, after: Record<string, unknown> | null): string {
   if (!after) return '—';
@@ -243,6 +260,16 @@ export function auditSummary(action: string, after: Record<string, unknown> | nu
     case 'proposal_refresh_completed': return `${count('row_count', 'proposal') ?? 'Proposals'} checked`;
     case 'call_snapshot_published': return `Call list with ${count('row_count', 'account') ?? 'its accounts'}`;
     case 'desk_job_succeeded': return 'Finished';
+    case 'desk_run_published': return `Proposals and scores from the ${fmtDate(String(after.as_of ?? ''))} close`;
+    case 'batch_exported': return `Policy v${after.policy_version ?? '?'} and its call list exported`;
+    case 'calls_exported': return `Call list for policy v${after.policy_version ?? '?'} exported`;
+    case 'memo_submitted': return 'Waiting for the checker';
+    case 'memo_approved': return 'Approved';
+    case 'memo_rejected': return 'Sent back to the maker';
+    case 'memo_edited': return 'Text changed by the maker';
+    case 'memo_published': return 'New draft';
+    case 'memo_superseded': return 'Replaced by a newer memo';
+    case 'policy_bootstrapped': return 'Starting policy';
     case 'desk_job_failed': return `Failed after ${count('attempts', 'attempt') ?? 'its attempts'}`;
     case 'workspace_retired': return 'Replaced by a fresh demo workspace';
     default: break;
@@ -285,7 +312,7 @@ export function formatProposalReasons(
     const sourceUrl = isSafeHttpUrl(reason.source_url);
 
     let text = '';
-    const official = code === 'regulatory' ? regulatoryText(reason) : null;
+    const official = code === 'regulatory' ? regulatoryText(reason) : modelRuleText(code, reason);
     if (official) {
       text = official;
     } else if (reason.label && String(reason.label).trim()) {

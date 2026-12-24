@@ -24,3 +24,4 @@
   .val-canvas { height: 220px; }
   .val-method > div { grid-template-columns: minmax(0, 1fr); }
 }
+[data-panel-id='val_exchange'] :is(td, th) { padding-inline: 9px; }

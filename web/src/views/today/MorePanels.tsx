@@ -19,7 +19,7 @@ export const IndicesPanel: React.FC<{ bundle: DashboardBundle; symbols: string[]
     <>
       <Table>
         <thead>
-          <tr><th>On chart</th><th>Index</th><th className="num">Last</th><th className="num">1 day</th><th className="num">Year to date</th></tr>
+          <tr><th><span className="sr-only">On chart</span></th><th>Index</th><th className="num">Last</th><th className="num">1 day</th><th className="num"><abbr title="Year to date">YTD</abbr></th></tr>
         </thead>
         <tbody>
           {indices.map((i) => {

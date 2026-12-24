@@ -304,7 +304,7 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
               title="Accounts"
               level="supporting"
               autoHeight
-              subtitle={`${fmtInt(s.force_sell_accounts)} force-sell, ${fmtInt(s.margin_call_accounts)} margin call, ${fmtInt(s.ok_accounts)} OK`}
+              subtitle={`${fmtInt(s.force_sell_accounts)} force-sell, ${fmtInt(s.margin_call_accounts)} margin call, ${fmtInt(s.ok_accounts)} OK. Amounts in mn VND.`}
               info={`Status today, before any shock. Room is the collateral after margin ratios minus the loan; ${plural(s.haircut_breach_accounts, 'account')} ${s.haircut_breach_accounts === 1 ? 'has' : 'have'} borrowed more than the ratios allow.`}
             >
               <div className="book-filters">
@@ -320,8 +320,8 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
                 <Table className="table stacked">
                   <thead>
                     <tr>
-                      <th>Account</th><th>Status</th><th className="num">LTV</th><th className="num">Loan (mn VND)</th><th className="num">Collateral (mn VND)</th>
-                      <th className="num">Cash (mn VND)</th><th className="num">After ratios (mn VND)</th><th className="num">Room (mn VND)</th><th className="num">Positions</th><th>Largest</th>
+                      <th>Account</th><th>Status</th><th className="num">LTV</th><th className="num">Loan</th><th className="num">Collateral</th>
+                      <th className="num">Cash</th><th className="num">After ratios</th><th className="num">Room</th><th className="num">Positions</th><th>Largest</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -430,9 +430,9 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
                   </tbody>
                 </Table>
               </Panel>
-              <Panel id="book_tiers" title="By risk level" level="supporting" autoHeight>
+              <Panel id="book_tiers" title="By risk level" level="supporting" autoHeight subtitle="Amounts in mn VND">
                 <Table className="table stacked">
-                  <thead><tr><th>Level</th><th className="num">Positions</th><th className="num">Market value (mn VND)</th><th className="num">After ratio (mn VND)</th><th className="num">Share</th></tr></thead>
+                  <thead><tr><th>Level</th><th className="num">Positions</th><th className="num">Market value</th><th className="num">After ratio</th><th className="num">Share</th></tr></thead>
                   <tbody>
                     {c.by_tier.map((t) => (
                       <tr key={t.tier}>

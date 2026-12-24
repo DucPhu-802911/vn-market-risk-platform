@@ -25,6 +25,8 @@ const COLUMNS_KEY = 'vn_scorecard_columns_v1';
 const OFF_BY_DEFAULT: VisibilityState = {
   company_name: false, change_5d_pct: false, beta_120d: false, vol_ratio_20d: false, floor_streak: false,
 };
+/** Also off on a laptop next to the menu, where the last columns would be cut. Sector has its own filter. */
+const OFF_ON_LAPTOP: VisibilityState = { sector: false, vol_20d: false };
 
 function loadColumns(): VisibilityState {
   try {
@@ -33,7 +35,7 @@ function loadColumns(): VisibilityState {
   } catch {
     // storage blocked or not JSON
   }
-  return OFF_BY_DEFAULT;
+  return window.innerWidth < 1400 ? { ...OFF_BY_DEFAULT, ...OFF_ON_LAPTOP } : OFF_BY_DEFAULT;
 }
 
 const signedScore = (v: number) => minus(`${v > 0 ? '+' : ''}${fmtScore(v)}`);

@@ -32,6 +32,7 @@
 .desk-section, .desk-list, .desk-batches { container-type: inline-size; }
 @container (max-width: 1040px) { .desk .wide, .panel .wide { display: none; } }
 @container (max-width: 950px) { .mid-w { display: none; } }
+@media (min-width: 900px) { @container (max-width: 790px) { .mlst-extra { display: none; } } }
 @container (max-width: 620px) {
   .desk-section .table th, .desk-section .table td { padding-inline: 8px; }
   .desk-calls .desk-pair .desk-arrow { display: none; }
@@ -263,6 +264,7 @@ textarea.memo-editor { min-height: 150px; line-height: 1.5; field-sizing: conten
   .desk-calls .desk-pair > * { display: block; width: max-content; }
   .desk-calls .status { margin: 2px 0; padding-inline: 6px; font-size: 13px; }
   .desk-calls td { font-size: 14px; }
+  .desk-new { display: block; margin-left: 0; }
   .desk-calls .desk-pair > span:only-child { width: 62px; white-space: normal; }
   .desk-time { white-space: normal; }
   .desk-section .table th { white-space: normal; }
