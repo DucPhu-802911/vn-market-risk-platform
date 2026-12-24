@@ -69,14 +69,10 @@ _COMPLIANCE_PROMPT = (
     "(Decision 87/QD-UBCK, Circular 120/2020/TT-BTC, Circular 121/2020/TT-BTC, HOSE 352/QD-SGDHCM, HNX rules)."
 )
 
-_CHAIR_PROMPT = (
+_CHAIR_RULES = (
     "You are Risk_Committee_Chair. Synthesize the quantitative tool data from Quant_Risk_Analyst and legal passages "
     "from Compliance_Officer into a concise Margin Committee Memo (under 170 words, plain text and '-' bullets only). "
-    "Match the user's request language strictly: English request -> 100% English memo (even if legal passages are in "
-    "Vietnamese); Vietnamese request -> 100% Vietnamese memo. Structure: "
-    "- Quantitative risk findings, "
-    "- Regulatory basis with [ref] citations (and note any amendment/status caveat), "
-    "- Operational margin stance (maintain / tighten / monitor). "
+    "{language} "
     "If a ticker has regulatory_ineligible=true it is on the exchange's official non-marginable list: state that first, "
     "with margin ratio 0% and its [ref], whatever its tier. "
     "If the Risk Desk proposes a cut or removal, the stance must say so and take a position on it. "
@@ -86,6 +82,40 @@ _CHAIR_PROMPT = (
     "39.75 to 39.7; never compute sums/differences; never use numbered lists like 1. 2. 3.). "
     "End your response with the exact token COMMITTEE_DECISION_FINAL on its own line."
 )
+
+_CHAIR_LANGUAGE = {
+    True: ("Write the whole memo in English, even where the legal passages are in Vietnamese. Use these three headings: "
+           "'- Risk findings:', '- Regulatory basis:' with [ref] citations (and any amendment/status caveat), "
+           "'- Margin stance:' (maintain / tighten / monitor)."),
+    False: ("Viết toàn bộ biên bản bằng tiếng Việt có dấu, kể cả khi dữ liệu và các lượt trước bằng tiếng Anh. Dùng đúng ba "
+            "đề mục: '- Rủi ro định lượng:', '- Cơ sở pháp lý:' kèm trích dẫn [ref] (và lưu ý sửa đổi, hiệu lực nếu có), "
+            "'- Quan điểm về ký quỹ:' (giữ nguyên / thắt chặt / theo dõi)."),
+}
+
+
+def _chair_prompt(english: bool) -> str:
+    return _CHAIR_RULES.replace("{language}", _CHAIR_LANGUAGE[english])
+
+
+_VN_WORD_RE = re.compile(r"[À-ỹ]")  # no IGNORECASE: it makes "ſ" match every s
+_FIELD_NAME_RE = re.compile(r"\b[a-z]+(?:_[a-z0-9]+)+\b")
+
+
+def _form_request(memo: str, english: bool) -> Optional[str]:
+    """What to ask the chair to rewrite when the memo is in the wrong language or shows raw field names."""
+    words = [w for w in re.findall(r"[^\W\d_]{2,}", memo)]
+    accented = sum(1 for w in words if _VN_WORD_RE.search(w)) / max(len(words), 1)
+    fields = list(dict.fromkeys(_FIELD_NAME_RE.findall(memo)))
+    wrong_language = accented > 0.4 if english else accented < 0.25
+    asks = []
+    if wrong_language:
+        asks.append(f"The memo must be in {'English' if english else 'Vietnamese, with accents'}.")
+    if fields:
+        asks.append(f"Say these field names in plain words: {', '.join(fields[:10])}.")
+    if not asks:
+        return None
+    return " ".join(asks) + " Write it again with the same figures, meaning and citations, every figure copied exactly."
+
 
 _WINDOW_KEY_RE = re.compile(r"_(\d{1,3})d\b")
 
@@ -215,6 +245,7 @@ async def _run_team_once(
     quant_tools: List[Any],
     compliance_tools: List[Any],
     max_messages: int,
+    english: bool = False,
 ) -> Any:
     from autogen_agentchat.agents import AssistantAgent
     from autogen_agentchat.conditions import MaxMessageTermination, TextMentionTermination
@@ -240,7 +271,7 @@ async def _run_team_once(
     chair = AssistantAgent(
         name="Risk_Committee_Chair",
         model_client=model_client,
-        system_message=_CHAIR_PROMPT,
+        system_message=_chair_prompt(english),
     )
 
     termination = TextMentionTermination(DECISION_MARKER) | MaxMessageTermination(max_messages)
@@ -299,16 +330,17 @@ def _format_turn_content(agent: str, raw: str) -> str:
 async def _repair_chair_memo(
     client: Any,
     answer: str,
-    rejected: List[str],
+    request: str,
     allowed: List[str],
+    english: bool,
 ) -> Optional[str]:
     try:
         from autogen_core.models import SystemMessage, UserMessage
 
         prompt = (
-            f"{rewrite_request(rejected)}\n\nPrevious memo:\n{answer}"
+            f"{request}\n\nPrevious memo:\n{answer}"
         )
-        res = await client.create([SystemMessage(content=_CHAIR_PROMPT), UserMessage(content=prompt, source="user")])
+        res = await client.create([SystemMessage(content=_chair_prompt(english)), UserMessage(content=prompt, source="user")])
         txt = _strip_marker(str(getattr(res, "content", "") or ""))
         if txt:
             second = check(txt, allowed, min_share=0.4)
@@ -338,6 +370,7 @@ async def run_autogen_committee(
     budget_s = TOTAL_BUDGET_S if budget_s is None else budget_s
     toolbox.start_run(budget_s)
     user_text = with_history(question, history) + (f"\n(Scope: ticker {ticker.upper()})" if ticker else "") + toolbox.market_notice() + f"\n({answer_language(question)})"
+    english = is_english(question)
     allowed: List[str] = extract_numeric_tokens(user_text)
     steps: List[Dict[str, Any]] = []
     models_used: List[str] = []
@@ -354,7 +387,7 @@ async def run_autogen_committee(
         models_used.append(getattr(model_client, "model", None) or "custom_autogen_model")
         try:
             task_result = await bounded(
-                _run_team_once(model_client, user_text, quant_tools, compliance_tools, max_messages),
+                _run_team_once(model_client, user_text, quant_tools, compliance_tools, max_messages, english),
                 deadline - time.perf_counter(),
             )
         except asyncio.TimeoutError:
@@ -373,7 +406,7 @@ async def run_autogen_committee(
             client = _make_gemini_openai_client(api_key, cand)
             try:
                 task_result = await bounded(
-                    _run_team_once(client, user_text, quant_tools, compliance_tools, max_messages),
+                    _run_team_once(client, user_text, quant_tools, compliance_tools, max_messages, english),
                     remaining,
                 )
                 models_used = [cand]
@@ -404,7 +437,7 @@ async def run_autogen_committee(
     steps, allowed = list(steps), list(allowed)
     results = list(toolbox.results)
     flagged = toolbox.official_tickers(question, ticker)
-    official = toolbox.official_notice(flagged, is_english(question))
+    official = toolbox.official_notice(flagged, english)
     citations = list(toolbox.citations)
 
     # Extract per-agent text turns & token usage from AutoGen TaskResult.messages
@@ -434,7 +467,8 @@ async def run_autogen_committee(
 
     answer, passed, checked, rejected, dropped = check(answer, allowed)
     repaired = False
-    if answer and not passed and time.perf_counter() < deadline:
+    form = _form_request(answer, english) if chair_turn else None
+    if answer and (not passed or form) and time.perf_counter() < deadline:
         repair_client = model_client
         owned_client = False
         if repair_client is None and api_key and active_model:
@@ -443,7 +477,9 @@ async def run_autogen_committee(
         if repair_client is not None:
             try:
                 fixed = await bounded(
-                    _repair_chair_memo(repair_client, answer, rejected, allowed), deadline - time.perf_counter())
+                    _repair_chair_memo(repair_client, answer,
+                                       " ".join(filter(None, (None if passed else rewrite_request(rejected), form))),
+                                       allowed, english), deadline - time.perf_counter())
                 if fixed:
                     answer = fixed
                     passed, checked, rejected = verify(answer, allowed)
@@ -453,7 +489,7 @@ async def run_autogen_committee(
                             t["content"] = fixed
                             break
             except asyncio.TimeoutError:
-                pass  # the unrepaired memo is replaced below
+                pass  # a memo with bad numbers is replaced below; one with only a wrong form is kept
             finally:
                 if owned_client:
                     try:
