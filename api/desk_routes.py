@@ -1724,8 +1724,10 @@ def edit_memo(
         FIXED_MEMO_SECTION_TITLES,
         _scrub_diagnostics,
         _strip_valid_citation_markers,
+        arrange_notes,
         bound_measure_values_from_sections,
         figure_statement_changes,
+        refused_notes,
         validate_memo_output,
     )
 
@@ -1767,12 +1769,22 @@ def edit_memo(
                              "memo_baseline_unavailable")
     # Figures are system-generated: a statement carrying a figure must stay exactly as the guarded
     # generated revision states it (it may be removed or moved, never rewritten); makers edit prose.
-    changed = figure_statement_changes(sections, base_revs[0].get("sections") or [])
+    # Free text becomes a labelled comment below them, so the maker does not need to know the format.
+    baseline = base_revs[0].get("sections") or []
+    sections = arrange_notes(sections, baseline)
+    changed = figure_statement_changes(sections, baseline)
     if changed:
+        refused = [{k: v if _scrub_diagnostics([v], account_ids) else "(an account number)" for k, v in r.items()}
+                   for r in refused_notes(sections, baseline)]
+        first = refused[0]
+        text = first["text"] if len(first["text"]) <= 120 else first["text"][:117].rstrip() + "..."
+        more = f" {len(refused) - 1} more line(s) have the same kind of problem." if len(refused) > 1 else ""
         raise HTTPException(status_code=422, detail={
-            "message": "Statements with figures must be kept verbatim from the generated memo (they may be "
-                       "removed or reordered); add commentary without figures instead.",
+            "message": f"Not saved because of “{first['word']}” in “{text}”. {first['rule']}: those come only from "
+                       f"the data. Take it out and save again. Lines the system wrote can be removed or moved, "
+                       f"not changed.{more}",
             "changed_figure_statements": changed,
+            "refused_comments": refused,
         }, headers=_NO_STORE_HEADERS)
     stored_bindings = bound_measure_values_from_sections(base_revs[0].get("sections") or [], citations)
     # Human maker edits: numeric and citation checks apply, but the uncited prohibition/obligation rule is
