@@ -205,9 +205,9 @@ def _unusual_signal(r: pd.Series, volume_spike_min: float) -> Optional[Dict[str,
             "signal": "VOLUME_SPIKE",
             "detail": f"Volume {vol_ratio:.1f}x its 20D average ({c1d:+.2f}%)",
         }
-    if bool(r.get("is_52w_low", False)):
+    if bool(r.get("is_52w_low", False)) and c1d < 0:  # flat at yesterday's low is not a new low
         return {"ticker": tk, "signal": "52W_LOW", "detail": f"New 52W low ({c1d:+.2f}%); {abs(dd):.1f}% below 52W high"}
-    if bool(r.get("is_52w_high", False)):
+    if bool(r.get("is_52w_high", False)) and c1d > 0:
         return {"ticker": tk, "signal": "52W_HIGH", "detail": f"New 52W high breakout ({c1d:+.2f}%); Vol 20D {v20:.1f}%"}
     if dd <= -25.0:
         return {"ticker": tk, "signal": "DEEP_DRAWDOWN", "detail": f"Drawdown {dd:.1f}% from 52W peak; Vol 20D {v20:.1f}%"}
