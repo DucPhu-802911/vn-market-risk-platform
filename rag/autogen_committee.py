@@ -15,7 +15,7 @@ from typing import Any, Awaitable, Dict, List, Optional, Set, Tuple
 
 from brief.llm_summary import extract_numeric_tokens, gemini_model_chain
 from rag.agent import _numbers_from, answer_language, with_history
-from rag.fallback import is_english, render_fallback
+from rag.fallback import _risk_desk, is_english, render_fallback
 from rag.grounding import check, rewrite_request, verify
 from rag.jsonlog import log_event, new_request_id
 from rag.llm import LLMError
@@ -76,6 +76,7 @@ _CHAIR_RULES = (
     "If the data says a ticker is on the exchange's official non-marginable list, state that first, with margin ratio 0% "
     "and its citation number, whatever its tier. "
     "If the Risk Desk proposes a cut or removal, the stance must say so and take a position on it. "
+    "The committee advises, it does not decide: never write that a proposal is approved unless its status in the data says so. "
     "Answer the user's question in the first sentence. Under the findings use at most five figures, the ones that decide "
     "the question, in one or two sentences, each with its unit right after it: 72.4%, 119.83 tỷ đồng. Citation numbers belong "
     "only to rules of law; a figure from the market data or the Risk Desk never gets one. "
@@ -171,6 +172,22 @@ def _form_request(memo: str, english: bool) -> Optional[str]:
     if not asks:
         return None
     return " ".join(asks) + " Write it again with the same figures, meaning and citations, every figure copied exactly."
+
+
+_PROPOSAL_RE = re.compile(r"đề xuất|cắt giảm|hạ tỷ lệ|loại|proposal|proposed|cut|reduction|removal", re.IGNORECASE)
+_APPROVED_RE = re.compile(r"(?:đã được|được|đã) (?:chấp thuận|phê duyệt|duyệt)|(?:is|are|was|were|been) approved", re.IGNORECASE)
+_NOT_YET_RE = re.compile(r"(?:chưa|không|cần|chờ|nên|phải|sẽ|khi|nếu|đợi|until|once|if|when|unless|not|to be)(?: \w+){0,3} $", re.IGNORECASE)
+
+
+def _claims_approval(memo: str, results: List[Tuple[str, Dict[str, Any]]]) -> bool:
+    """The memo says a proposal is approved while none of the proposals the committee read has that status."""
+    changes = [c for name, r in results if name == "get_risk_desk" for c in r.get("changes") or []]
+    if not changes or any(str(c.get("status")).startswith("approved") for c in changes):
+        return False
+    for sentence in re.split(r"(?<=[.;!?])\s+|\n", memo):
+        if _PROPOSAL_RE.search(sentence) and any(not _NOT_YET_RE.search(sentence[:m.start()]) for m in _APPROVED_RE.finditer(sentence)):
+            return True
+    return False
 
 
 _WINDOW_KEY_RE = re.compile(r"_(\d{1,3})d\b")
@@ -369,6 +386,8 @@ def _format_turn_content(agent: str, raw: str) -> str:
             f"{' (officially non-marginable)' if payload.get('regulatory_ineligible') else ''}, "
             f"vol_20d {payload.get('vol_20d')}%, adtv_20d {payload.get('adtv_20d_bn_vnd')} bn VND."
         )
+    if isinstance(payload.get("changes"), list):
+        return _risk_desk(payload, True).removeprefix("- ")
     if "tickers" in payload and isinstance(payload["tickers"], list):
         top = ", ".join(
             f"{t.get('ticker')} ({t.get('risk_score')}, Tier {t.get('risk_tier')})"
@@ -529,6 +548,8 @@ async def run_autogen_committee(
     answer, passed, checked, rejected, dropped = check(answer, allowed)
     repaired = False
     form = _form_request(answer, english) if chair_turn else None
+    if chair_turn and _claims_approval(answer, results):
+        form = " ".join(filter(None, (form, "No proposal here is approved yet: give its status from the data instead.")))
     if answer and (not passed or form) and time.perf_counter() < deadline:
         repair_client = model_client
         owned_client = False
@@ -560,7 +581,7 @@ async def run_autogen_committee(
 
     source = "autogen_committee"
     contradicted = toolbox.contradicts_official(answer, flagged)
-    if not answer or not passed or contradicted:
+    if not answer or not passed or contradicted or _claims_approval(answer, results):
         reason = "time_budget" if timed_out else "official" if contradicted else "guard" if answer else "empty"
         answer = render_fallback(question, results, reason)
         source = "time_budget_fallback" if timed_out else "guard_fallback"
