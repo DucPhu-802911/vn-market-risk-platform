@@ -56,6 +56,7 @@ def test_the_model_reads_words_and_the_page_keeps_its_summary() -> None:
     assert _spoken(row, True) == {"risk score": 70.95, "20-day volatility (%)": 72.4,
                                   "changes": [{"proposed margin ratio (%)": 0.0, "other (%)": 1}]}
     assert "biến động 20 phiên (%)" in _spoken(row, False)
-    out = _run(f"Có nên giảm tỷ lệ cho vay với {TOP['ticker']} không?", [VIETNAMESE + " Theo Điều 9 [ref], [approved] và [1]."])
+    out = _run(f"Có nên giảm tỷ lệ cho vay với {TOP['ticker']} không?", [VIETNAMESE + " Theo Điều 9 [ref], [approved] và [1]. Tỷ lệ là 0 [%]."])
     assert "[ref]" not in out["answer"] and "[approved]" not in out["answer"] and "[1]" in out["answer"]
+    assert "Tỷ lệ là 0%." in out["answer"]
     assert out["turns"][0]["content"].startswith(f"{TOP['ticker']} (")

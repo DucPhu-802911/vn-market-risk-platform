@@ -77,7 +77,8 @@ _CHAIR_RULES = (
     "and its citation number, whatever its tier. "
     "If the Risk Desk proposes a cut or removal, the stance must say so and take a position on it. "
     "Answer the user's question in the first sentence. Under the findings use at most five figures, the ones that decide "
-    "the question, each in a sentence with its unit (the unit is in brackets after the name). "
+    "the question, in one or two sentences, each with its unit right after it: 72.4%, 119.83 tỷ đồng. Citation numbers belong "
+    "only to rules of law; a figure from the market data or the Risk Desk never gets one. "
     "Strict rules: copy every number VERBATIM with exact decimals from tool outputs (e.g. write 39.75, NEVER round "
     "39.75 to 39.7; never compute sums/differences; never use numbered lists like 1. 2. 3.). "
     "End your response with the exact token COMMITTEE_DECISION_FINAL on its own line."
@@ -143,6 +144,14 @@ def _spoken(obj: Any, english: bool) -> Any:
 
 #: "[ref]" copied from the instructions, or a status in brackets, is not a citation.
 _FAKE_CITATION_RE = re.compile(r"\s*\[(?:ref|[a-z][a-z _]*)\]", re.IGNORECASE)
+
+#: "50.0 [%]", copied from the names of the measures.
+_BRACKET_UNIT_RE = re.compile(r"(?<=\d)\s*\[\s*%\s*\]")
+
+
+def _tidy(memo: str) -> str:
+    return _BRACKET_UNIT_RE.sub("%", _FAKE_CITATION_RE.sub("", memo))
+
 
 _VN_WORD_RE = re.compile(r"[À-ỹ]")  # no IGNORECASE: it makes "ſ" match every s
 _FIELD_NAME_RE = re.compile(r"\b[a-z]+(?:_[a-z0-9]+)+\b")
@@ -508,7 +517,7 @@ async def run_autogen_committee(
         src = getattr(msg, "source", "")
         content = getattr(msg, "content", None)
         if src in agent_names and isinstance(content, str) and content.strip():
-            turns.append({"agent": src, "content": _FAKE_CITATION_RE.sub("", _format_turn_content(src, raw_results.get(content, content)))})
+            turns.append({"agent": src, "content": _tidy(_format_turn_content(src, raw_results.get(content, content)))})
 
     chair_turn = next((t["content"] for t in reversed(turns) if t["agent"] == "Risk_Committee_Chair"), "")
     answer = chair_turn or (turns[-1]["content"] if turns else "")
@@ -533,7 +542,7 @@ async def run_autogen_committee(
                                        " ".join(filter(None, (None if passed else rewrite_request(rejected), form))),
                                        allowed, english), deadline - time.perf_counter())
                 if fixed:
-                    fixed = answer = _FAKE_CITATION_RE.sub("", fixed)
+                    fixed = answer = _tidy(fixed)
                     passed, checked, rejected = verify(answer, allowed)
                     repaired = True
                     for t in reversed(turns):

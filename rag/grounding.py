@@ -68,6 +68,7 @@ def without_bad_sentences(answer: str, allowed: List[str], min_share: float) -> 
     """
     lines: List[str] = []
     dropped, first = 0, True
+    emptied = False  # lines were dropped since the last one kept
     for line in answer.splitlines():
         if not line.strip():
             lines.append(line)
@@ -81,8 +82,13 @@ def without_bad_sentences(answer: str, allowed: List[str], min_share: float) -> 
             else:
                 dropped += 1
             first = False
-        if kept:
-            lines.append(" ".join(kept))
+        if not kept:
+            emptied = True
+            continue
+        if emptied and line.rstrip().endswith(":") and lines and lines[-1].rstrip().endswith(":"):
+            lines.pop()  # everything under the previous heading went
+        emptied = False
+        lines.append(" ".join(kept))
     # A heading whose list is gone says nothing.
     while lines and (not lines[-1].strip() or lines[-1].rstrip().endswith(":")):
         lines.pop()
