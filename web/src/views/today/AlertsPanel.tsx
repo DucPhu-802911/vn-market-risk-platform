@@ -38,6 +38,7 @@ export const AlertsPanel: React.FC<AlertsPanelProps> = ({ bundle, phone, rows, m
       subtitle={phone ? undefined : `${alertCount(bundle)} in ${plural(sessions, 'session')}`}
       actions={<Button variant="link" iconEnd={<ArrowUpRight size={17} />} onClick={onViewAll}>View all</Button>}
       maximizable={!phone}
+      info="A suggested margin comes from the Scorecard. The ratio that applies is decided on the Risk Desk, shown under margin cuts."
       {...frame}
     >
       {phone && (

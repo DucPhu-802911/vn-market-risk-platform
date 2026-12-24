@@ -8,7 +8,7 @@ import {
   Bar, Button, Choice, Drawer, InfoTip, PageHeader, Panel, SearchInput, Segmented, Select, StateBlock, StatusLabel, Term, TierBadge, rowAction,
 } from '../components/ui';
 import { useDeskOverview } from '../utils/deskOverview';
-import { fmtDate, minus, plural } from '../utils/display';
+import { fmtDate, foldText, minus, plural } from '../utils/display';
 import { exportToCsv, fmtInt, fmtNum, fmtPct, fmtScore } from '../utils/format';
 import { useQueryParam } from '../utils/route';
 import { PHONE, useMediaQuery } from '../utils/useMediaQuery';
@@ -176,13 +176,13 @@ export const ScorecardView: React.FC<{ bundle: DashboardBundle; onSelectTicker: 
   const bothExchanges = Object.keys(perExchange).length > 1;
 
   const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = foldText(query.trim());
     return scorecard.filter(
       (r) =>
         (exchange === 'ALL' || r.exchange === exchange) &&
         (tier === 'ALL' || r.risk_tier === tier) &&
         (sector === 'ALL' || r.sector === sector) &&
-        (!q || `${r.ticker} ${r.company_name} ${r.exchange} ${r.index_group ?? ''} ${r.sector} ${r.reasons.join(' ')}`.toLowerCase().includes(q))
+        (!q || foldText(`${r.ticker} ${r.company_name} ${r.exchange} ${r.index_group ?? ''} ${r.sector} ${r.reasons.join(' ')}`).includes(q))
     );
   }, [scorecard, query, exchange, tier, sector]);
 

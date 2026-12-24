@@ -4,7 +4,7 @@ import type { DashboardBundle, MorningBrief } from '../types/market';
 import { StaleNotice } from '../components/StaleNotice';
 import { Button, PageHeader, Panel, Segmented, Select, SplitBar, StatStrip, StateBlock, StatusLabel, Table, Term, rowAction } from '../components/ui';
 import { describeAlert } from '../utils/alertText';
-import { fmtDate, fmtDay, minus, plural, readable } from '../utils/display';
+import { fmtDate, fmtDay, minus, plural, readable, writtenAt } from '../utils/display';
 import { fmtNum } from '../utils/format';
 import { useQueryParam } from '../utils/route';
 import { PHONE, useMediaQuery } from '../utils/useMediaQuery';
@@ -118,7 +118,7 @@ export const BriefView: React.FC<{ bundle: DashboardBundle; onSelectTicker: (tic
                 <div className="brf-guard">
                   <span className="muted">
                     Session of {fmtDate(brief.date)}
-                    {brief.risk_alerts_total !== undefined && `, written ${fmtDay(brief.generated_at)} at ${brief.generated_at.slice(11, 16)} ICT`}
+                    {brief.risk_alerts_total !== undefined && `, ${writtenAt(brief.generated_at)}`}
                   </span>
                   <Status status={brief.status} />
                   <Term

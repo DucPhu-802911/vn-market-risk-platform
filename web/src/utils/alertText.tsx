@@ -18,7 +18,7 @@ export function describeAlert(a: Pick<RiskAlert, 'ticker' | 'alert_type' | 'titl
   const ratio = /Margin cut ([\d.]+%) -> ([\d.]+%)/.exec(a.title);
   if (a.alert_type === 'TIER_DOWNGRADE' && ratio) {
     return {
-      text: <>Margin cut {ratio[1]} <ArrowRight size={18} className="inline-arrow" aria-label="to" /> {ratio[2]}</>,
+      text: <>Suggested margin {ratio[1]} <ArrowRight size={18} className="inline-arrow" aria-label="to" /> {ratio[2]}</>,
       icon: <TriangleAlert {...icon} />,
       tone: ratio[2] === '0%' ? 'danger' : 'warn',
     };

@@ -1,9 +1,10 @@
 import React from 'react';
 import { ArrowUpRight, ChevronRight, ClipboardList, RefreshCw } from 'lucide-react';
+import type { RiskAlert } from '../../types/market';
 import type { ProposalRow, ProposalStatus } from '../../types/desk';
 import { formatRatioPct, parseDecimalRatio } from '../../types/desk';
 import { Button, Notice, Panel, RatioChange, Skeleton, StateBlock, StatusLabel, Table, Term, Tone, rowAction } from '../../components/ui';
-import { fmtDate, fmtDay, plural } from '../../utils/display';
+import { fmtDate, fmtDay, listText, plural } from '../../utils/display';
 import { sessionsBetween } from '../../utils/freshness';
 import { DeskOverview, cutReason, isOpenProposal, loadDeskOverview } from '../../utils/deskOverview';
 
@@ -21,6 +22,7 @@ const STATUS: Record<ProposalStatus, { tone: Tone; label: string }> = {
 
 interface CutsPanelProps {
   desk: DeskOverview;
+  alerts: RiskAlert[];
   marketDate: string;
   holidays?: string[];
   phone: boolean;
@@ -39,7 +41,7 @@ const Change: React.FC<{ p: ProposalRow }> = ({ p }) => (
 
 const retry = () => void loadDeskOverview(true);
 
-export const CutsPanel: React.FC<CutsPanelProps> = ({ desk, marketDate, holidays, phone, maximized, onOpenDesk, frame }) => {
+export const CutsPanel: React.FC<CutsPanelProps> = ({ desk, alerts, marketDate, holidays, phone, maximized, onOpenDesk, frame }) => {
   const ready = desk.phase === 'ready';
   const open = desk.cuts.filter(isOpenProposal).length;
   const closed = desk.cuts.length - open;
@@ -54,6 +56,12 @@ export const CutsPanel: React.FC<CutsPanelProps> = ({ desk, marketDate, holidays
   const more = desk.cuts.length - rows.length;
   // One session behind is normal: the desk works on the previous close.
   const behind = desk.asOf ? sessionsBetween(desk.asOf, marketDate, holidays) : 0;
+
+  // The Scorecard may suggest less for a stock the desk leaves alone; both are on this page, so say it.
+  const onlySuggested = ready
+    ? [...new Set(alerts.filter((a) => a.alert_type === 'TIER_DOWNGRADE' && a.date === desk.asOf?.slice(0, 10)).map((a) => a.ticker))]
+        .filter((t) => !desk.cuts.some((p) => p.ticker === t))
+    : [];
 
   const date = desk.asOf && (
     <Term
@@ -157,7 +165,7 @@ export const CutsPanel: React.FC<CutsPanelProps> = ({ desk, marketDate, holidays
                 <span className="cuts-ratio"><Change p={p} /></span>
                 <ChevronRight size={22} strokeWidth={1.8} />
                 <span className="cuts-why">
-                  {cutReason(p).short}
+                  {p.status === 'proposed' ? cutReason(p).short : cutReason(p).short.replace(/\.$/, '')}
                   {p.status !== 'proposed' && `, ${STATUS[p.status].label.toLowerCase()}`}
                 </span>
               </button>
@@ -169,6 +177,12 @@ export const CutsPanel: React.FC<CutsPanelProps> = ({ desk, marketDate, holidays
         <p className="cuts-more">
           {open === 0 && closed > 0 && `${plural(closed, 'cut')} for this session already decided. `}
           {more > 0 && <Button variant="link" onClick={() => onOpenDesk()}>{plural(more, 'more cut')} on the Risk Desk</Button>}
+        </p>
+      )}
+      {onlySuggested.length > 0 && (
+        <p className="cuts-more" data-testid="cuts-suggested">
+          Risk alerts also show a lower <Term plain tip="The Scorecard compares the stocks on its own list. The Risk Desk rates it against every listed stock and adds the exchanges’ lists, so the two can differ.">Scorecard suggestion</Term>{' '}
+          for {listText(onlySuggested)}. The Risk Desk decides, and proposes no cut there.
         </p>
       )}
     </Panel>
