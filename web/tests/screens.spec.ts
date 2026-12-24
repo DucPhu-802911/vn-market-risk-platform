@@ -128,6 +128,8 @@ test('no table is cut off beside the menu on a laptop', async ({ page }) => {
     expect(await cut(), path).toEqual([]);
   }
   await page.goto('/');
+  const tops = await page.locator('main .stat-strip > *').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2)));
+  expect(Math.max(...tops) - Math.min(...tops), 'the market strip is one line').toBeLessThan(4);
   await page.getByRole('button', { name: 'Demo workspace' }).click();
   await page.getByText('Compact Monitor').click();
   await expect(page.locator('[data-panel-id="indices"] table')).toBeVisible();
@@ -142,4 +144,15 @@ test('the failed-check filter says how many rows it shows, in words', async ({ p
   await filter.selectOption({ index: 1 });
   const rows = await panel.locator('tbody tr').count();
   await expect(panel).toContainText(new RegExp(`${rows} of (the newest )?\\d+`));
+});
+
+test('no alert shows a score that does not pass its own limit', async ({ page }) => {
+  await page.goto('/alerts');
+  await expect(page.locator('main tbody tr').first()).toBeVisible();
+  const wrong = await page.locator('main tbody tr').evaluateAll((rows) =>
+    rows.map((r) => (r as HTMLElement).innerText.replace(/\s+/g, ' ')).filter((t) => {
+      const m = /Risk score ([\d.]+) Above ([\d.]+)/.exec(t);
+      return m !== null && Number(m[1]) <= Number(m[2]);
+    }));
+  expect(wrong).toEqual([]);
 });

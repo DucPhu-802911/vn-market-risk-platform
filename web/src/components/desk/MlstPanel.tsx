@@ -261,7 +261,7 @@ export const MlstPanel: React.FC<MlstPanelProps> = ({ marginability, onSelectTic
               <td className="num">{calibrated ? `${(r.p_ineligible_next * 100).toFixed(1)}%` : r.p_ineligible_next.toFixed(3)}</td>
               <td className="mid-w mlst-reasons">
                 {r.top_reasons.slice(0, 3).map((t) => (
-                  <span key={t.feature}>{featureName(t.feature)} {t.contribution >= 0 ? '+' : ''}{t.contribution.toFixed(3)}</span>
+                  <span key={t.feature}>{featureName(t.feature)} {t.contribution >= 0 ? '+' : '−'}{Math.abs(t.contribution).toFixed(3)}</span>
                 ))}
               </td>
             </tr>
