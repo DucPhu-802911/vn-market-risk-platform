@@ -33,6 +33,7 @@ import {
   canExportApprovedBatch,
   findCurrentProposal,
   hydrateMissingDecisions,
+  newestPerTicker,
   rehydrateCurrentDecisions,
 } from '../../utils/deskState';
 import { fmtDate, plural } from '../../utils/display';
@@ -534,7 +535,7 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
   );
   useEffect(() => onDateLoaded?.(newestDate), [newestDate, onDateLoaded]);
   const current = useMemo(
-    () => proposals.filter((p) => p.status !== 'superseded' && (p.as_of === newestDate || isOpen(p))).sort(byUrgency),
+    () => newestPerTicker(proposals.filter((p) => p.status !== 'superseded' && (p.as_of === newestDate || isOpen(p)))).sort(byUrgency),
     [proposals, newestDate]
   );
   const history = useMemo(() => {
@@ -1056,7 +1057,7 @@ export const ProposalsPanel: React.FC<ProposalsPanelProps> = ({
           closePane();
         }}
       >
-        Cancel
+        {paneDecision && !draft ? 'Close' : 'Cancel'}
       </Button>
       <Button variant="primary" busy={inFlight} disabled={!canMakerAct || (Boolean(paneDecision) && !draft)} onClick={() => void handleSaveDecision(paneProposal, form!)}>
         Save decision

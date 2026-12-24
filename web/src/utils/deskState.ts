@@ -17,6 +17,19 @@ export interface FormattedProposalReason {
   sourceUrl: string | null;
 }
 
+/**
+ * One row per stock: its newest proposal. The refresh after an approval writes a new revision beside the one that was
+ * decided, so counting rows gave 715 proposals for 711 stocks and listed a rejected stock twice.
+ */
+export function newestPerTicker(rows: ProposalRow[]): ProposalRow[] {
+  const newest = new Map<string, ProposalRow>();
+  for (const row of rows) {
+    const seen = newest.get(row.ticker);
+    if (!seen || row.as_of > seen.as_of || (row.as_of === seen.as_of && row.revision > seen.revision)) newest.set(row.ticker, row);
+  }
+  return [...newest.values()];
+}
+
 export function findCurrentProposal(
   rows: ProposalRow[],
   draft: ProposalRow | null

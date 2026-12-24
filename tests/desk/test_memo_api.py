@@ -285,6 +285,18 @@ def test_draft_without_key_creates_deterministic_memo_and_replays(memo_env) -> N
     assert replay.status_code == 200 and replay.json()["memo_id"] == res.json()["memo_id"]
 
 
+def test_draft_answers_at_once_when_the_session_memo_is_already_approved(memo_env, monkeypatch) -> None:
+    client, repo = memo_env
+    memo_id = _draft(client, repo).json()["memo_id"]
+    next(m for m in repo.memos if m["id"] == memo_id)["status"] = "approved"
+    import risk.desk.memo as memo_module
+    monkeypatch.setattr(memo_module, "build_memo_context", lambda *a, **k: pytest.fail("the memo was rebuilt"))
+    res = _draft(client, repo)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["skipped"] is True and body["memo_id"] == memo_id and body["skip_reason"] == "existing_demo_memo_protected"
+
+
 def test_list_and_detail(memo_env) -> None:
     client, repo = memo_env
     memo_id = _draft(client, repo).json()["memo_id"]
