@@ -146,6 +146,10 @@ export const StressTestView: React.FC<StressTestViewProps> = ({ bundle, presetSc
             <b>{fmtInt(book.total_positions)}</b>
           </span>
         </StatStrip>
+        <p className="stress-note">
+          This book is made again every session from the {bundle.scorecard.length} Scorecard stocks. The Call List uses another synthetic
+          book, with stocks from all of HOSE and HNX, so its totals differ.
+        </p>
 
         <CompareScenarios
           scenarios={scenarios}

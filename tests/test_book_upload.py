@@ -299,3 +299,29 @@ def test_export_book_results_csv_rejects_whitespace_prefixed_formula() -> None:
                     }
                 ]
             )
+
+
+def test_an_account_with_a_stock_outside_the_scorecard_is_left_out_whole_and_named() -> None:
+    """Dropping only the row would keep the loan without its collateral and invent a force-sell."""
+    from fastapi.testclient import TestClient
+
+    import api.main as api_main
+
+    client = TestClient(api_main.app)
+    head = "account_id,ticker,quantity,loan_vnd,cash_vnd"
+    mixed = "\n".join([head, "ACC-1,HPG,1000,1000000,0", "ACC-2,HPG,1000,20000000,0", "ACC-2,ZZZZ,9000,1000000,0"])
+    res = client.post("/api/book/analyze", content=mixed.encode(), headers={"Content-Type": "text/csv"})
+    assert res.status_code == 200
+    data = res.json()
+    assert [a["account_id"] for a in data["accounts"]] == ["ACC-1"]
+    assert data["left_out"] == {"accounts": 1, "rows": 2, "tickers": ["ZZZZ"]}
+    assert data["summary"]["force_sell_accounts"] == 0
+
+    alone = "\n".join([head, "ACC-2,HPG,1000,20000000,0", "ACC-2,ZZZZ,9000,1000000,0"])
+    res = client.post("/api/book/analyze", content=alone.encode(), headers={"Content-Type": "text/csv"})
+    assert res.status_code == 422
+    assert "ZZZZ is not in the Scorecard" in str(res.json())
+
+    garbage = "\n".join([head, "ACC-1,HPG,1000,1000000,0", "ACC-2,HP G!,1000,0,0"])
+    res = client.post("/api/book/analyze", content=garbage.encode(), headers={"Content-Type": "text/csv"})
+    assert res.status_code == 422

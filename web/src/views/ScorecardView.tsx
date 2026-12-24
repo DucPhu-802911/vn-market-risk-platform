@@ -7,6 +7,7 @@ import { SuspendedLabel, VenueChangeNotice, isSuspended } from '../components/Ve
 import {
   Bar, Button, Choice, Drawer, InfoTip, PageHeader, Panel, SearchInput, Segmented, Select, StateBlock, StatusLabel, Term, TierBadge, rowAction,
 } from '../components/ui';
+import { EVENT_LABELS } from '../utils/deskState';
 import { useDeskOverview } from '../utils/deskOverview';
 import { fmtDate, foldText, minus, plural } from '../utils/display';
 import { exportToCsv, fmtInt, fmtNum, fmtPct, fmtScore } from '../utils/format';
@@ -57,7 +58,9 @@ const ScoreCell: React.FC<{ row: ScorecardRow }> = ({ row }) => (
   </span>
 );
 
-const Official: React.FC<{ row: ScorecardRow }> = ({ row }) => (
+const Official: React.FC<{ row: ScorecardRow }> = ({ row }) => {
+  const reasons = (row.regulatory?.reason_code ?? '').split('|').flatMap((c) => EVENT_LABELS[c]?.toLowerCase() ?? []);
+  return (
   <Term
     plain
     tip={
@@ -66,13 +69,15 @@ const Official: React.FC<{ row: ScorecardRow }> = ({ row }) => (
           On the official non-marginable list{row.regulatory ? ` of ${row.regulatory.exchange}, announced ${fmtDate(row.regulatory.announce_date)}` : ''}. No margin may be lent
           against it, whatever its score.
         </p>
-        {row.regulatory?.reason_text && <p>{row.regulatory.reason_text}</p>}
+        {reasons.length > 0 && <p>Reason: {reasons.join(', ')}.</p>}
+        {row.regulatory?.reason_text && <p>In the exchange’s words: <span lang="vi">{row.regulatory.reason_text}</span></p>}
       </>
     }
   >
     <StatusLabel tone="danger">Not marginable</StatusLabel>
   </Term>
-);
+  );
+};
 
 interface ColumnMeta {
   align?: 'num' | 'mid';

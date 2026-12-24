@@ -175,7 +175,7 @@ function isSafeHttpUrl(url: unknown): string | null {
   return trimmed.startsWith('https://') || trimmed.startsWith('http://') ? trimmed : null;
 }
 
-const EVENT_LABELS: Record<string, string> = {
+export const EVENT_LABELS: Record<string, string> = {
   loss_after_tax: 'Net loss',
   late_filing: 'Late filing',
   warning: 'Exchange warning',
@@ -184,6 +184,12 @@ const EVENT_LABELS: Record<string, string> = {
   suspension: 'Trading suspended',
   audit_qualified: 'Qualified audit opinion',
   audit_disclaimer: 'Auditor gave no opinion',
+  audit_opinion: 'Audit opinion not clean',
+  delisting_risk: 'May be delisted',
+  tax_violation: 'Tax violation',
+  listing_lt_6m: 'Listed for less than 6 months',
+  cooling_off_6m: 'Waiting 6 months after an earlier exclusion',
+  fund_nav_below_par: 'Fund value below its issue price',
 };
 
 const LIST_KINDS: Record<string, string> = {

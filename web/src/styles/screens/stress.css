@@ -5,6 +5,7 @@
 .stress .stat-strip { padding-left: 23px; font-size: calc(var(--fs-data) + 1.5px); }
 .stress .stat-strip > * { flex: 1 1 auto; gap: clamp(10px, 1.6vw, 26px); }
 .stress .stat-strip b { font-weight: 700; }
+.stress-note { max-width: 90ch; padding: 0 4px; color: var(--ink-3); font-size: var(--fs-small); line-height: 1.4; }
 .stress .stat-strip > * + *::before { margin: 0 clamp(4px, 1.7vw, 27px) 0 0; }
 
 /* Compare scenarios */

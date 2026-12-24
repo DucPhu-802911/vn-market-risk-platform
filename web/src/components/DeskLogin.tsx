@@ -5,7 +5,9 @@ import { LogIn, LogOut, RefreshCw } from 'lucide-react';
 import type { DemoLoginInfo, DeskSession, DeskSessionResponse } from '../types/desk';
 import { API_BASE_URL, wakeApi } from '../utils/apiEngine';
 import { DeskApiError, fetchDeskSession } from '../utils/deskApi';
+import { scrollPage } from '../utils/route';
 import { sharedAuthClient } from '../utils/supabaseAuth';
+import { fmtStamp } from './desk/parts';
 import { Button, Input, Notice, StatusLabel } from './ui';
 
 /** `waking`: the API is on free hosting and may need up to a minute to start. */
@@ -75,6 +77,7 @@ export const DeskLogin: React.FC<DeskLoginProps> = ({
   const [busy, setBusy] = useState<boolean>(false);
   const [initializing, setInitializing] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [renewed, setRenewed] = useState<string | null>(null);
   const [showCustomForm, setShowCustomForm] = useState<boolean>(false);
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
@@ -303,6 +306,7 @@ export const DeskLogin: React.FC<DeskLoginProps> = ({
 
   const handleRefreshSession = async () => {
     setError(null);
+    setRenewed(null);
     const client = getAuthClient(session?.demoLogin);
     if (!client) {
       await bootstrapSession();
@@ -335,6 +339,8 @@ export const DeskLogin: React.FC<DeskLoginProps> = ({
           expiresAt: data.session.expires_at ?? null,
         })
       );
+      const until = data.session.expires_at ? fmtStamp(new Date(data.session.expires_at * 1000).toISOString()) : null;
+      setRenewed(until ? `Session renewed until ${until}.` : 'Session renewed.');
     } catch (err) {
       if (authGenRef.current !== gen) return;
       setError(err instanceof DeskApiError ? err.message : 'Failed to refresh desk session.');
@@ -345,6 +351,9 @@ export const DeskLogin: React.FC<DeskLoginProps> = ({
 
   const handleSignOut = async () => {
     setError(null);
+    setRenewed(null);
+    // The sign-in card comes back at the top of the page.
+    scrollPage(0);
     setBusy(true);
     const demoLogin = sessionRef.current?.demoLogin;
     // Clear local and parent auth immediately before Supabase sign-out or visitor metadata fetch.
@@ -451,6 +460,7 @@ export const DeskLogin: React.FC<DeskLoginProps> = ({
           </span>
           <span className="desk-account-who">{session.actor.email}</span>
           <span className="desk-account-note">{workspaceNote}</span>
+          <span role="status">{renewed}</span>
           <span className="desk-buttons">
             <Button variant="link" icon={<RefreshCw size={15} />} disabled={busy} onClick={() => void handleRefreshSession()}>Renew session</Button>
             <Button variant="link" icon={<LogOut size={15} />} disabled={busy} onClick={() => void handleSignOut()}>Sign out</Button>

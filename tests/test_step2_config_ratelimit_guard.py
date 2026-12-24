@@ -223,3 +223,14 @@ def test_plus_minus_band_is_not_a_negative_number(source: str, answer: str) -> N
     assert verify_numeric_grounding(answer, allowed)[0] is True
     assert verify_numeric_grounding("HNX: -10%.", allowed)[0] is False
     assert verify_numeric_grounding("HNX: +/-9%.", allowed)[0] is False
+
+
+@pytest.mark.parametrize("chg, words", [(-0.86, "declined 0.86%"), (0.5, "advanced 0.50%")])
+def test_the_brief_states_the_direction_once_and_still_passes_its_own_guard(chg: float, words: str) -> None:
+    from brief.llm_summary import _build_deterministic_summary, verify_numeric_grounding
+
+    data = {"indices_summary": [{"code": "VNINDEX", "close": 1605.59, "change_pct": chg}], "breadth": {}, "risk_alerts": []}
+    text = _build_deterministic_summary(data)
+    assert words in text
+    assert verify_numeric_grounding(text, [chg, 1605.59, 0])[0]
+    assert not verify_numeric_grounding(text, [-chg, 1605.59, 0])[0]

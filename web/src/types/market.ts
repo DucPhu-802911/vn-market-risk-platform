@@ -188,7 +188,7 @@ export interface ScorecardRow {
   /** On an exchange's official non-marginable list: the ratio is 0% whatever the score. Absent in older bundles. */
   regulatory_ineligible?: boolean;
   /** The list entry behind `regulatory_ineligible`. */
-  regulatory?: { exchange: string; announce_date: string; reason_text?: string; source_url?: string } | null;
+  regulatory?: { exchange: string; announce_date: string; reason_code?: string; reason_text?: string; source_url?: string } | null;
   reasons: string[];
   pct_ranks: PctRanks;
 }
