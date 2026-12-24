@@ -15,8 +15,9 @@ import json
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from brief.llm_summary import extract_numeric_tokens, verify_numeric_grounding
+from brief.llm_summary import extract_numeric_tokens
 from rag.fallback import is_english, render_fallback
+from rag.grounding import check, rewrite_request, verify
 from rag.jsonlog import log_event, new_request_id
 from rag.llm import ChatModel, LLMError, LLMTimeBudgetError
 from rag.tokens import estimate_tokens
@@ -174,20 +175,18 @@ def run_agent(question: str, toolbox: ToolBox, llm: ChatModel, max_steps: int = 
         allowed.extend(extract_numeric_tokens(f"{c['citation']} {c.get('doc_number') or ''} [{c['ref']}]"))
     allowed.extend(str(c["ref"]) for c in toolbox.citations)
 
-    passed, checked, rejected = verify_numeric_grounding(answer, allowed)
+    answer, passed, checked, rejected, dropped = check(answer, allowed)
     repaired = False
     if answer and not passed:
         contents.append({"role": "model", "parts": [{"text": answer}]})
-        contents.append({"role": "user", "parts": [{"text": (
-            "Your answer contains numbers that do not appear in any tool result: " + ", ".join(rejected[:12]) +
-            ". Rewrite the answer using only numbers present in the tool results (or omit them). Keep the citations.")}]})
+        contents.append({"role": "user", "parts": [{"text": rewrite_request(rejected)}]})
         try:
             resp = llm.generate(contents, TOOL_DECLARATIONS, SYSTEM_PROMPT, allow_tools=False)
             account(resp)
             retry = _text_of(resp.get("parts") or [])
-            ok2, checked2, rejected2 = verify_numeric_grounding(retry, allowed)
-            if retry and ok2:
-                answer, passed, checked, rejected, repaired = retry, True, checked2, rejected2, True
+            second = check(retry, allowed, min_share=0.4)
+            if retry and second.passed:
+                (answer, passed, checked, rejected, dropped), repaired = second, True
         except LLMError:
             pass
     source = "gemini_agent"
@@ -196,7 +195,8 @@ def run_agent(question: str, toolbox: ToolBox, llm: ChatModel, max_steps: int = 
         reason = "official" if contradicted else "guard" if answer else ("time_budget" if stop_reason == "time_budget" else "empty")
         answer = render_fallback(question, toolbox.results, reason)
         source = "time_budget_fallback" if reason == "time_budget" else "guard_fallback"
-        passed, checked, _ = verify_numeric_grounding(answer, allowed)
+        passed, checked, _ = verify(answer, allowed)
+        dropped = 0
     if official:
         answer = f"{official}\n{answer}"
 
@@ -204,7 +204,7 @@ def run_agent(question: str, toolbox: ToolBox, llm: ChatModel, max_steps: int = 
     out = {
         "request_id": rid, "answer": answer, "source": source, "models": models_used, "steps": steps,
         "citations": toolbox.citations, "stop_reason": stop_reason,
-        "guard": {"passed": passed, "checked": checked, "rejected": rejected, "repaired": repaired},
+        "guard": {"passed": passed, "checked": checked, "rejected": rejected, "repaired": repaired, "dropped": dropped},
         "tokens": {**usage, "estimated_context_tokens": estimate_tokens(json.dumps(contents, ensure_ascii=False))},
         "latency_ms": total_ms,
     }

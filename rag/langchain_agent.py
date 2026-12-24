@@ -15,9 +15,10 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from pydantic import BaseModel, Field
 
-from brief.llm_summary import extract_numeric_tokens, gemini_model_chain, verify_numeric_grounding
+from brief.llm_summary import extract_numeric_tokens, gemini_model_chain
 from rag.agent import SYSTEM_PROMPT, _numbers_from, answer_language, with_history
 from rag.fallback import is_english, render_fallback
+from rag.grounding import check, rewrite_request, verify
 from rag.jsonlog import log_event, new_request_id
 from rag.llm import LLMError
 from rag.tokens import estimate_tokens
@@ -340,7 +341,7 @@ def run_langchain_agent(
         allowed.extend(extract_numeric_tokens(f"{c['citation']} {c.get('doc_number') or ''} [{c['ref']}]"))
         allowed.append(str(c["ref"]))
 
-    passed, checked, rejected = verify_numeric_grounding(answer, allowed)
+    answer, passed, checked, rejected, dropped = check(answer, allowed)
     repaired = False
     if (
         answer
@@ -353,17 +354,14 @@ def run_langchain_agent(
             from langchain_core.messages import HumanMessage, SystemMessage
 
             repair_prompt = (
-                f"Your previous answer contained ungrounded numbers not present verbatim in tool outputs: "
-                f"{rejected}. Rewrite the answer keeping the exact same language and meaning, copying every "
-                f"number verbatim with exact decimals from your tool results (no rounding, no new calculations, "
-                f"no numbered lists — use '-' bullets only).\n\nPrevious answer:\n{answer}"
+                f"{rewrite_request(rejected)}\n\nPrevious answer:\n{answer}"
             )
             rep_msg = active_llm.invoke([SystemMessage(content=SYSTEM_PROMPT), HumanMessage(content=repair_prompt)])
             rep_txt = _extract_text(getattr(rep_msg, "content", ""))
             if rep_txt:
-                rep_passed, rep_checked, rep_rejected = verify_numeric_grounding(rep_txt, allowed)
-                if rep_passed:
-                    answer, passed, checked, rejected, repaired = rep_txt, True, rep_checked, rep_rejected, True
+                second = check(rep_txt, allowed, min_share=0.4)
+                if second.passed:
+                    (answer, passed, checked, rejected, dropped), repaired = second, True
         except Exception:
             pass
 
@@ -373,7 +371,8 @@ def run_langchain_agent(
         reason = "official" if contradicted else "guard" if answer else ("time_budget" if stop_reason == "time_budget" else "empty")
         answer = render_fallback(question, toolbox.results, reason)
         source = "time_budget_fallback" if reason == "time_budget" else "guard_fallback"
-        passed, checked, _ = verify_numeric_grounding(answer, allowed)
+        passed, checked, _ = verify(answer, allowed)
+        dropped = 0
     if official:
         answer = f"{official}\n{answer}"
 
@@ -388,7 +387,7 @@ def run_langchain_agent(
         "steps": steps,
         "citations": toolbox.citations,
         "stop_reason": stop_reason,
-        "guard": {"passed": passed, "checked": checked, "rejected": rejected, "repaired": repaired},
+        "guard": {"passed": passed, "checked": checked, "rejected": rejected, "repaired": repaired, "dropped": dropped},
         "tokens": {**usage, "estimated_context_tokens": est_ctx},
         "latency_ms": total_ms,
     }

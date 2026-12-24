@@ -46,6 +46,8 @@ export interface GuardResult {
   passed: boolean;
   checked: string[];
   rejected: string[];
+  /** Sentences the server left out because a number in them is not in the data. */
+  dropped?: number;
 }
 
 function inferWordSign(text: string, start: number): number {

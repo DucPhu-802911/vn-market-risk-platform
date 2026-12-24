@@ -48,7 +48,6 @@ from brief.llm_summary import (  # noqa: E402
     extract_numeric_tokens,
     gemini_generate,
     get_gemini_api_key,
-    verify_numeric_grounding,
 )
 from ingestion.update_ohlcv_incremental import is_data_stale, last_completed_session_date  # noqa: E402
 from rag.fallback import is_english  # noqa: E402
@@ -577,9 +576,18 @@ def build_chat_context(bundle: Dict[str, Any], ticker: Optional[str]) -> Dict[st
     return ctx
 
 
-def _grounded_fallback_answer(ctx: Dict[str, Any]) -> str:
+def _grounded_fallback_answer(ctx: Dict[str, Any], en: bool = True) -> str:
     """Deterministic answer built only from FACTS (used when the LLM answer fails the numeric guard)."""
     b = ctx.get("market_overview", {}).get("breadth", {})
+    if not en:
+        row = ctx.get("ticker_scorecard")
+        if row:
+            text = (f"{row['ticker']}: điểm rủi ro {row.get('risk_score')}, hạng {row.get('risk_tier')}, "
+                    f"tỷ lệ ký quỹ đề xuất {row.get('suggested_margin_ratio')}%.")
+        else:
+            text = "Điểm rủi ro cao nhất: " + ", ".join(
+                f"{r['ticker']} {r.get('risk_score')} (hạng {r.get('risk_tier')})" for r in ctx.get("top_risky_tickers", [])) + "."
+        return f"{text} Phiên {ctx.get('as_of_date')}, điểm rủi ro trung bình của {ctx.get('universe') or UNIVERSE_LABEL} là {b.get('avg_risk_score')}."
     head = (f"As of {ctx.get('as_of_date')}: average {ctx.get('universe') or UNIVERSE_LABEL} risk score "
             f"{b.get('avg_risk_score')}, "
             f"{b.get('high_risk_count')} high-risk tickers.")
@@ -597,6 +605,7 @@ def _grounded_fallback_answer(ctx: Dict[str, Any]) -> str:
 def ai_chat(req: ChatRequest, request: Request) -> Dict[str, Any]:
     """Data-grounded Gemini Q&A. The key stays server-side; every number in the answer is guard-checked."""
     from rag.agent import answer_language, with_history
+    from rag.grounding import check, rewrite_request
 
     api_key = get_gemini_api_key()
     if not api_key:
@@ -629,6 +638,7 @@ def ai_chat(req: ChatRequest, request: Request) -> Dict[str, Any]:
     # complete <= 6-sentence answer instead of a mid-sentence cut (the prompt itself bounds the visible length).
     # Bounded: one model gets <= 9 s and the whole fallback chain <= 30 s, so the browser (45 s timeout)
     # always receives an answer or a clean 502 instead of aborting.
+    t0 = time.perf_counter()
     res = gemini_generate(prompt, system_instruction=_CHAT_SYSTEM, api_key=api_key, max_output_tokens=2048,
                           timeout=9.0, total_budget_s=30.0)
     if not res.get("text"):
@@ -636,15 +646,24 @@ def ai_chat(req: ChatRequest, request: Request) -> Dict[str, Any]:
         code = 429 if status == 429 else 502
         raise HTTPException(status_code=code, detail=_upstream_detail(Exception(f"{status} {res.get('error')}")))
 
-    passed, checked, rejected = verify_numeric_grounding(res["text"], allowed)
-    answer, source = res["text"], "gemini"
+    answer, passed, checked, rejected, dropped = check(res["text"], allowed)
+    left = 30.0 - (time.perf_counter() - t0)
+    if not passed and left > 3.0:
+        again = gemini_generate(f"{prompt}\n\nYOUR EARLIER ANSWER: {answer}\n\n{rewrite_request(rejected)}",
+                                system_instruction=_CHAT_SYSTEM, api_key=api_key, max_output_tokens=2048,
+                                timeout=9.0, total_budget_s=left)
+        second = check(again.get("text") or "", allowed, min_share=0.4)
+        if again.get("text") and second.passed:
+            answer, passed, checked, rejected, dropped = second
+    source = "gemini"
     rows = [with_official_status(r, ctx["as_of_date"]) for r in bundle.get("scorecard", [])]
     flagged = flagged_tickers(req.question, ticker, rows, ctx["as_of_date"])
+    en = is_english(req.question)
     if not passed:
-        answer, source = _grounded_fallback_answer(ctx), "grounded_fallback_guard_rejected"
+        answer, source, dropped = _grounded_fallback_answer(ctx, en), "grounded_fallback_guard_rejected", 0
     elif contradicts(answer, flagged):
-        answer, source = _grounded_fallback_answer(ctx), "grounded_fallback_official_list"
-    official = [notice(tk, reg, is_english(req.question), reg.get("source_url") or "-") for tk, reg in flagged.items()]
+        answer, source, dropped = _grounded_fallback_answer(ctx, en), "grounded_fallback_official_list", 0
+    official = [notice(tk, reg, en, reg.get("source_url") or "-") for tk, reg in flagged.items()]
     answer = "\n".join([*official, answer])
     return {
         "answer": answer,
@@ -657,6 +676,7 @@ def ai_chat(req: ChatRequest, request: Request) -> Dict[str, Any]:
         "guard_passed": passed,
         "checked_numbers": checked,
         "rejected_numbers": rejected,
+        "dropped_sentences": dropped,
         "context": ctx,
     }
 

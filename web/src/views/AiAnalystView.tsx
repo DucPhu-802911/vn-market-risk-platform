@@ -151,7 +151,7 @@ export const AiAnalystView: React.FC<{ bundle: DashboardBundle; onSelectTicker: 
           model: d.model,
           latencyMs: d.latency_ms ?? res.roundTripMs,
           source: d.source,
-          guard: { passed: d.guard_passed, checked: d.checked_numbers, rejected: d.rejected_numbers },
+          guard: { passed: d.guard_passed, checked: d.checked_numbers, rejected: d.rejected_numbers, dropped: d.dropped_sentences },
           note: undefined,
         });
       } else {
@@ -179,7 +179,7 @@ export const AiAnalystView: React.FC<{ bundle: DashboardBundle; onSelectTicker: 
           model: d.models.join(' → ') || null,
           latencyMs: d.latency_ms,
           source: d.source,
-          guard: { passed: d.guard.passed, checked: d.guard.checked, rejected: d.guard.rejected },
+          guard: { passed: d.guard.passed, checked: d.guard.checked, rejected: d.guard.rejected, dropped: d.guard.dropped },
           repaired: d.guard.repaired,
           steps: d.steps,
           citations: d.citations,
@@ -216,7 +216,7 @@ export const AiAnalystView: React.FC<{ bundle: DashboardBundle; onSelectTicker: 
           model: d.models.join(' → ') || null,
           latencyMs: d.latency_ms,
           source: d.source,
-          guard: { passed: d.guard.passed, checked: d.guard.checked, rejected: d.guard.rejected },
+          guard: { passed: d.guard.passed, checked: d.guard.checked, rejected: d.guard.rejected, dropped: d.guard.dropped },
           repaired: d.guard.repaired,
           steps: d.steps,
           citations: d.citations,
