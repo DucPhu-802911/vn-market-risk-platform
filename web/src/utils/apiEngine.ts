@@ -167,6 +167,12 @@ export async function fetchScheduleHealth(): Promise<ScheduleHealth | null> {
 // Server bounds its Gemini fallback chain to 30 s; leave headroom for the network round trip.
 const AI_CHAT_TIMEOUT_MS = 45000;
 
+/** An earlier question on this page with its answer, so that a follow-up is understood. */
+export interface HistoryTurn {
+  question: string;
+  answer: string;
+}
+
 export interface AiChatResponse {
   answer: string;
   source: string;
@@ -188,7 +194,7 @@ export type AiChatResult =
  * POST /api/ai/chat (grounded Gemini Q&A). Only called after `probeApiHealth()` reported
  * `ai_chat_ready`, so static hosts never issue this request. Errors are returned, never thrown or logged.
  */
-export async function runAiChat(question: string, ticker: string | null): Promise<AiChatResult> {
+export async function runAiChat(question: string, ticker: string | null, history: HistoryTurn[] = []): Promise<AiChatResult> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), AI_CHAT_TIMEOUT_MS);
   const t0 = performance.now();
@@ -198,7 +204,7 @@ export async function runAiChat(question: string, ticker: string | null): Promis
       cache: 'no-store',
       signal: controller.signal,
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(ticker ? { question, ticker } : { question }),
+      body: JSON.stringify({ question, history, ...(ticker ? { ticker } : {}) }),
     });
     const isJson = (res.headers.get('content-type') ?? '').includes('application/json');
     const body = isJson ? ((await res.json()) as Partial<AiChatResponse> & { detail?: unknown }) : null;
@@ -305,12 +311,13 @@ export type AgentResult = { ok: true; data: AgentResponse } | { ok: false; error
 export async function runAgent(
   question: string,
   ticker: string | null,
-  engine: 'custom' | 'langchain' = 'custom'
+  engine: 'custom' | 'langchain' = 'custom',
+  history: HistoryTurn[] = []
 ): Promise<AgentResult> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), AI_AGENT_TIMEOUT_MS);
   try {
-    const payload: Record<string, unknown> = { question, engine };
+    const payload: Record<string, unknown> = { question, engine, history };
     if (ticker) payload.ticker = ticker;
     const res = await fetch(`${API_BASE_URL}/api/ai/agent`, {
       method: 'POST',
@@ -365,7 +372,7 @@ export interface CommitteeResponse extends AgentResponse {
 
 export type CommitteeResult = { ok: true; data: CommitteeResponse } | { ok: false; error: string };
 
-export async function runCommittee(question: string, ticker: string | null): Promise<CommitteeResult> {
+export async function runCommittee(question: string, ticker: string | null, history: HistoryTurn[] = []): Promise<CommitteeResult> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), AI_COMMITTEE_TIMEOUT_MS);
   try {
@@ -374,7 +381,7 @@ export async function runCommittee(question: string, ticker: string | null): Pro
       cache: 'no-store',
       signal: controller.signal,
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(ticker ? { question, ticker } : { question }),
+      body: JSON.stringify({ question, history, ...(ticker ? { ticker } : {}) }),
     });
     const isJson = (res.headers.get('content-type') ?? '').includes('application/json');
     const body = isJson ? ((await res.json()) as Partial<CommitteeResponse> & { detail?: unknown }) : null;

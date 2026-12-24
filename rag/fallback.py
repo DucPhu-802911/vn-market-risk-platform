@@ -12,7 +12,7 @@ ToolResult = Tuple[str, Dict[str, Any]]
 QUOTED_PASSAGES = 2   # best-ranked passages quoted in full; the rest are listed by citation
 
 _VIETNAMESE_RE = re.compile(r"[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]", re.IGNORECASE)
-_ENGLISH_RE = re.compile(r"\b(what|which|how|who|when|why|is|are|does|do|can|should|the|of|for|if|please|show|list|assess|review)\b",
+_ENGLISH_RE = re.compile(r"\b(what|which|how|who|when|why|is|are|does|do|can|should|the|of|for|if|please|show|list|assess|review|and|its|compare|explain|tell|analy[sz]e|today|summari[sz]e)\b",
                          re.IGNORECASE)
 
 _HEAD = {
@@ -50,8 +50,8 @@ def _top_risk(r: Dict[str, Any], en: bool) -> str:
     rows = "; ".join(f"{t.get('ticker')} {t.get('risk_score')} ({t.get('risk_tier')}, {t.get('suggested_margin_ratio')}%)"
                      for t in r.get("tickers", []))
     if en:
-        return f"- Highest risk scores (tier, suggested margin), session {r.get('as_of_date')}: {rows or 'none'}."
-    return f"- Điểm rủi ro cao nhất (hạng, ký quỹ đề xuất), phiên {r.get('as_of_date')}: {rows or 'không có'}."
+        return f"- {'Lowest' if r.get('order') == 'lowest' else 'Highest'} risk scores (tier, suggested margin), session {r.get('as_of_date')}: {rows or 'none'}."
+    return f"- Điểm rủi ro {'thấp' if r.get('order') == 'lowest' else 'cao'} nhất (hạng, ký quỹ đề xuất), phiên {r.get('as_of_date')}: {rows or 'không có'}."
 
 
 def _stress(r: Dict[str, Any], en: bool) -> str:
@@ -71,7 +71,21 @@ def _alerts(r: Dict[str, Any], en: bool) -> str:
     return f"- Số cảnh báo trong phiên {r.get('latest_session')}: {r.get('latest_session_count')}. Gần nhất: {rows or 'không có'}."
 
 
-_RENDER = {"get_scorecard": _scorecard, "top_risk": _top_risk, "run_stress_test": _stress, "get_alerts": _alerts}
+_DESK_ACTIONS = {"cut_ratio": ("hạ", "cut"), "remove": ("loại khỏi danh mục", "remove")}
+
+
+def _risk_desk(r: Dict[str, Any], en: bool) -> str:
+    rows = "; ".join(f"{c.get('ticker')} {_DESK_ACTIONS.get(c.get('action'), (c.get('action'),) * 2)[1 if en else 0]} "
+                     f"{c.get('current_ratio_pct')}% -> {c.get('proposed_ratio_pct')}%" for c in r.get("changes", [])[:8])
+    now = (r.get("accounts") or {}).get("now") or {}
+    if en:
+        return (f"- Risk Desk, session {r.get('as_of')}: proposed changes: {rows or 'none'}."
+                + (f" Accounts now in margin call: {now.get('margin_call')}, force sell: {now.get('force_sell')}." if now else ""))
+    return (f"- Risk Desk, phiên {r.get('as_of')}: đề xuất: {rows or 'không có'}."
+            + (f" Tài khoản đang bị gọi ký quỹ: {now.get('margin_call')}, bán giải chấp: {now.get('force_sell')}." if now else ""))
+
+
+_RENDER = {"get_risk_desk": _risk_desk, "get_scorecard": _scorecard, "top_risk": _top_risk, "run_stress_test": _stress, "get_alerts": _alerts}
 
 
 def render_fallback(question: str, results: Sequence[ToolResult], reason: str = "guard") -> str:

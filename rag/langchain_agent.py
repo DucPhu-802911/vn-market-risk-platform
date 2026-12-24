@@ -16,12 +16,12 @@ from typing import Any, Dict, List, Optional, Sequence
 from pydantic import BaseModel, Field
 
 from brief.llm_summary import extract_numeric_tokens, gemini_model_chain, verify_numeric_grounding
-from rag.agent import SYSTEM_PROMPT, _numbers_from
+from rag.agent import SYSTEM_PROMPT, _numbers_from, answer_language, with_history
 from rag.fallback import is_english, render_fallback
 from rag.jsonlog import log_event, new_request_id
 from rag.llm import LLMError
 from rag.tokens import estimate_tokens
-from rag.tools import ToolBox, preview, result_tokens
+from rag.tools import RISK_DESK_DESCRIPTION, ToolBox, preview, result_tokens
 
 MAX_STEPS = 6
 # Wall-clock budget for the whole run (graph + model fallbacks + repair). One Gemini call is capped at
@@ -37,6 +37,11 @@ class _TopRiskArgs(BaseModel):
     n: int = Field(5, description="How many tickers (1-20). Default 5.")
     exchange: str = Field("ALL", description="ALL, HOSE or HNX. Default ALL.")
     sector: Optional[str] = Field(None, description="Optional ICB sector, e.g. Real Estate, Financials.")
+    order: str = Field("highest", description="highest or lowest risk first. Default highest.")
+
+
+class _RiskDeskArgs(BaseModel):
+    ticker: Optional[str] = Field(None, description="Optional: only this ticker's proposal.")
 
 
 class _StressTestArgs(BaseModel):
@@ -99,7 +104,7 @@ def build_langchain_tools(
     allowed: List[str],
     request_id: str,
 ) -> List[Any]:
-    """Wrap the 5 `ToolBox` functions as LangChain `StructuredTool`s with trace & guard capture."""
+    """Wrap the `ToolBox` functions as LangChain `StructuredTool`s with trace & guard capture."""
     from langchain_core.tools import StructuredTool
 
     def _wrap(name: str):
@@ -149,7 +154,7 @@ def build_langchain_tools(
         StructuredTool.from_function(
             func=_wrap("top_risk"),
             name="top_risk",
-            description="Highest-risk tickers today, optionally filtered by exchange (HOSE/HNX) or ICB sector.",
+            description="Tickers by risk score, highest or lowest first, optionally filtered by exchange (HOSE/HNX) or ICB sector.",
             args_schema=_TopRiskArgs,
         ),
         StructuredTool.from_function(
@@ -166,6 +171,12 @@ def build_langchain_tools(
             name="get_alerts",
             description="Active automated risk alerts (tier downgrades, score spikes, volume spikes, high-risk entries).",
             args_schema=_AlertsArgs,
+        ),
+        StructuredTool.from_function(
+            func=_wrap("get_risk_desk"),
+            name="get_risk_desk",
+            description=RISK_DESK_DESCRIPTION,
+            args_schema=_RiskDeskArgs,
         ),
         StructuredTool.from_function(
             func=_wrap("search_regulations"),
@@ -251,13 +262,14 @@ def run_langchain_agent(
     ticker: Optional[str] = None,
     request_id: Optional[str] = None,
     chat_model: Any = None,
+    history: Any = (),
 ) -> Dict[str, Any]:
     """Run the LangChain/LangGraph ReAct agent and verify all output numbers via `verify_numeric_grounding`."""
     rid = request_id or new_request_id()
     t_start = time.perf_counter()
     deadline = t_start + TOTAL_BUDGET_S
     toolbox.start_run(TOTAL_BUDGET_S)
-    user_text = question.strip() + (f"\n(Scope: ticker {ticker.upper()})" if ticker else "") + toolbox.market_notice()
+    user_text = with_history(question, history) + (f"\n(Scope: ticker {ticker.upper()})" if ticker else "") + toolbox.market_notice() + f"\n({answer_language(question)})"
     allowed: List[str] = extract_numeric_tokens(user_text)
     steps: List[Dict[str, Any]] = []
     models_used: List[str] = []

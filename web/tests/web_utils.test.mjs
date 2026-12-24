@@ -160,3 +160,16 @@ test('every model input has a plain name', () => {
   assert.equal(featureName('ev_late_filing_365d'), 'late filing notices in 365 days');
   assert.equal(featureName('new_input'), 'new input');
 });
+
+test('a question names a stock only when it means one', async () => {
+  const src = fs.readFileSync(path.resolve(__dirname, '../src/views/ai/synthesize.ts'), 'utf8').replace(/^import .*$/gm, '');
+  const js = stripTypeScriptTypes(src);
+  const { namedTicker } = await import(`data:text/javascript;base64,${Buffer.from(js, 'utf8').toString('base64')}`);
+  const rows = ['FPT', 'VND', 'CAP', 'DVM', 'VCB'].map((ticker) => ({ ticker }));
+  assert.equal(namedTicker('fpt có rủi ro cao không?', rows), 'FPT');
+  assert.equal(namedTicker('Why did the market fall?', rows), null);
+  assert.equal(namedTicker('Mã nào giao dịch dưới 5 tỷ VND?', rows), null);
+  assert.equal(namedTicker('Is VND risky?', rows), 'VND');
+  assert.equal(namedTicker('does the cap apply?', rows), null);
+  assert.equal(namedTicker('Compare FPT and VCB', rows), null);
+});

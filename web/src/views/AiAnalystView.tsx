@@ -9,7 +9,7 @@ import { fmtNum, fmtScore } from '../utils/format';
 import { verifyNumericGrounding } from '../utils/numericGuard';
 import { PHONE, useMediaQuery } from '../utils/useMediaQuery';
 import { Answer, AiMode, TranscriptEntry } from './ai/Answer';
-import { Intent, classifyQuestion, rankByRisk, synthesize } from './ai/synthesize';
+import { Intent, classifyQuestion, namedTicker, rankByRisk, synthesize } from './ai/synthesize';
 import { scoreFactors } from './security/explain';
 
 /**
@@ -36,7 +36,7 @@ const COMMITTEE_QUERIES: string[] = [
 ];
 
 const MODE_HINT: Record<AiMode, string> = {
-  agent: 'Looks up scores, stress results and regulations.',
+  agent: 'Looks up scores, Risk Desk proposals, stress results and regulations.',
   langchain: 'The same tools, run with LangChain.',
   committee: 'Three roles discuss it: risk, compliance and chair.',
   qa: 'One short answer from the scores.',
@@ -90,9 +90,17 @@ export const AiAnalystView: React.FC<{ bundle: DashboardBundle; onSelectTicker: 
     const q = text.trim();
     if (q.length < 3 || pending || engine === 'probing') return;
     const id = ++seq.current;
-    const intent = presetIntent ?? classifyQuestion(q);
-    // "selected ticker" with no scope -> highest-risk name, both engines.
-    const ticker = scopeTicker ?? (intent === 'factor' ? ranked[0]?.ticker ?? null : null);
+    const named = scopeTicker ?? namedTicker(q, bundle.scorecard);
+    // Without a named stock "why" and "analyse" are no reason to pick one: that made the AI answer about the wrong stock.
+    const intent = presetIntent ?? (classifyQuestion(q) === 'factor' && !named ? 'overview' : classifyQuestion(q));
+    // Only the preset "What drives the score of ...?" stands for the riskiest stock.
+    const ticker = named ?? (presetIntent === 'factor' ? ranked[0]?.ticker ?? null : null);
+    // The last answers of the AI, oldest first, so that "and its beta?" is understood.
+    const history = entries
+      .filter((e) => e.status === 'done' && e.engine === 'live' && e.answer)
+      .slice(0, 3)
+      .reverse()
+      .map((e) => ({ question: e.question, answer: (e.answer ?? '').slice(0, 1500) }));
     const scopeLabel = ticker ?? 'All stocks';
     const askedAt = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
@@ -127,12 +135,12 @@ export const AiAnalystView: React.FC<{ bundle: DashboardBundle; onSelectTicker: 
     /** One model call over the published data. Also the second chance when the agent or the committee fails. */
     const quick = async (note?: string) => {
       if (note) patch(id, { note });
-      let res = await runAiChat(q, ticker);
+      let res = await runAiChat(q, ticker, history);
       if (!res.ok && (res.error === 'Request timed out' || res.error === 'Network error')) {
         // One retry after waking: covers a service that fell asleep since the last probe.
         patch(id, { note: 'No answer yet. Starting the AI service and trying once more.' });
         const woken = await wakeApi();
-        if (woken?.ai_chat_ready) res = await runAiChat(q, ticker);
+        if (woken?.ai_chat_ready) res = await runAiChat(q, ticker, history);
       }
       if (res.ok) {
         const d = res.data;
@@ -155,11 +163,11 @@ export const AiAnalystView: React.FC<{ bundle: DashboardBundle; onSelectTicker: 
       patch(id, {
         note: 'A risk analyst, a compliance officer and a chair are discussing this.',
       });
-      let cr = await runCommittee(q, scopeTicker);
+      let cr = await runCommittee(q, scopeTicker, history);
       if (!cr.ok && (cr.error === 'Request timed out' || cr.error === 'Network error')) {
         patch(id, { note: 'No answer yet. Starting the AI service and trying once more.' });
         const woken = await wakeApi();
-        if (woken?.ai_autogen_ready) cr = await runCommittee(q, scopeTicker);
+        if (woken?.ai_autogen_ready) cr = await runCommittee(q, scopeTicker, history);
       }
       if (cr.ok) {
         const d = cr.data;
@@ -191,12 +199,12 @@ export const AiAnalystView: React.FC<{ bundle: DashboardBundle; onSelectTicker: 
       patch(id, {
         note: 'Looking up scores, stress results and regulations.',
       });
-      let ar = await runAgent(q, scopeTicker, engineParam);
+      let ar = await runAgent(q, scopeTicker, engineParam, history);
       if (!ar.ok && (ar.error === 'Request timed out' || ar.error === 'Network error')) {
         patch(id, { note: 'No answer yet. Starting the AI service and trying once more.' });
         const woken = await wakeApi();
         if (woken && (engineParam === 'langchain' ? woken.ai_langchain_ready : woken.ai_agent_ready)) {
-          ar = await runAgent(q, scopeTicker, engineParam);
+          ar = await runAgent(q, scopeTicker, engineParam, history);
         }
       }
       if (ar.ok) {

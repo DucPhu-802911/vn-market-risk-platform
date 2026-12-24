@@ -39,6 +39,18 @@ export function classifyQuestion(q: string): Intent {
   return 'overview';
 }
 
+/** Tickers that are also everyday words count only in capitals; "5 bn VND" is money. Same rule as the API. */
+const WORD_TICKERS = new Set(['BID', 'CAP', 'CEO', 'GAS']);
+const MONEY = /(\d|(?<![\p{L}\d])(bn|billion|million|m|k|in|tỷ|tỉ|triệu|nghìn|ngàn|bằng))\s*VND(?![\p{L}\d])/giu;
+
+/** The stock a question names, when it names exactly one. */
+export function namedTicker(question: string, scorecard: ScorecardRow[]): string | null {
+  const words = question.replace(MONEY, ' ').match(/[\p{L}\d_]+/gu) ?? [];
+  const named = new Set(words.filter((w) => w === w.toUpperCase() || !WORD_TICKERS.has(w.toUpperCase())).map((w) => w.toUpperCase()));
+  const hits = scorecard.filter((r) => named.has(r.ticker));
+  return hits.length === 1 ? hits[0].ticker : null;
+}
+
 export function rankByRisk(scorecard: ScorecardRow[]): ScorecardRow[] {
   return [...scorecard].sort((a, b) => b.risk_score - a.risk_score);
 }
