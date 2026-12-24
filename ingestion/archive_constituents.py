@@ -227,15 +227,17 @@ def main(
         print(f"::warning::[constituents] Failed to archive SSI iBoard VN30/HNX30 snapshot: {exc} (non-fatal)")
         return 0
 
+    # Only the indices that still exist: HNX30 ended on 2026-12-23.
+    counts = ", ".join(f"{name}={n}" for name, n in res["counts"].items())
     if res["status"] == "UNCHANGED":
         print(
             f"[constituents] Unchanged vs {res['latest_snapshot']} "
-            f"(VN30={res['counts']['VN30']}, HNX30={res['counts']['HNX30']}); skipping write."
+            f"({counts}); skipping write."
         )
     else:
         print(
             f"[constituents] Saved {res['output_path']} "
-            f"(VN30={res['counts']['VN30']}, HNX30={res['counts']['HNX30']}, diff={res['diff']})"
+            f"({counts}, diff={res['diff']})"
         )
     return 0
 

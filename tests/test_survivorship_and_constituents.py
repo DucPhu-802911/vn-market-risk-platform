@@ -489,6 +489,17 @@ def test_constituents_archiver_saves_only_on_change_and_warns_on_error(
     assert "::warning::" in out
     assert not (out_dir / "2027-01-19.json").exists()
 
+    # Runs 5 and 6: HNX30 has ended, so only VN30 is fetched, saved and named in the log
+    for status in ("Saved", "Unchanged"):
+        rc = archive_main(
+            ["--output-dir", str(out_dir), "--date", "2027-01-20"],
+            session=_FakeSession(_Resp(200, vn30_j), _Resp(503, {})),
+            sleep=lambda _s: None,
+        )
+        out = capsys.readouterr().out
+        assert rc == 0
+        assert status in out and "(VN30=30" in out and "HNX30=" not in out
+
 
 def test_daily_ingest_workflow_archives_constituents_safely() -> None:
     from scripts import detect_artifact_changes
