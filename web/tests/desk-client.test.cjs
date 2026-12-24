@@ -999,7 +999,7 @@ async function overviewOver(rows) {
   }).outputText;
   const requests = [];
   const api = {
-    API_BASE_URL: '', DeskApiError: class extends Error {}, useSyncExternalStore: () => null, formatProposalReasons: () => [],
+    ...loadState(), API_BASE_URL: '', DeskApiError: class extends Error {}, useSyncExternalStore: () => null, formatProposalReasons: () => [],
     parseDecimalRatio: Number, parseProbability: Number,
     fetchDeskSession: async () => ({ workspace_id: 'ws', role: 'visitor', demo_login: {} }),
     fetchProposals: async (_ws, { action, cursor, limit }) => {
@@ -1106,4 +1106,12 @@ test('an LTV just under a limit is not rounded up to it', () => {
   assert.equal(formatLtvPct(0.7), '70.0%');
   assert.equal(formatLtvPct(0.7034), '70.3%');
   assert.equal(formatLtvPct(0.75555556), '75.6%');
+});
+
+test('each stock counts once: its newest proposal', () => {
+  const { newestPerTicker } = loadState();
+  const row = (ticker, as_of, revision, status) => ({ id: `${ticker}${as_of}${revision}`, ticker, as_of, revision, status });
+  const rows = [row('VPX', '2026-12-23', 1, 'rejected'), row('VPX', '2026-12-23', 2, 'proposed'), row('PNJ', '2026-12-23', 3, 'proposed'),
+    row('PNJ', '2026-12-22', 9, 'approved'), row('HSL', '2026-12-23', 1, 'proposed')];
+  assert.deepEqual(Array.from(newestPerTicker(rows), (r) => r.id), ['VPX2026-12-232', 'PNJ2026-12-233', 'HSL2026-12-231']);
 });

@@ -46,9 +46,11 @@ const STATUS_TONE: Record<string, Tone> = {
 /** Notes written by the database name records by their id, which says nothing to a reader. */
 const withoutIds = (note: string) => note.replace(/\s*\b(?:memo|run|batch|policy)?\s*[0-9a-f]{8}-[0-9a-f-]{27}/gi, '').trim();
 
-const SKIP_REASONS: Record<string, string> = {
-  existing_demo_memo_protected: 'someone already worked on this memo',
-};
+/** Why the server kept the memo of this session instead of writing a new draft. */
+const keptBecause = (status: string): string =>
+  status === 'approved' ? 'the memo of this session is already approved'
+    : status === 'submitted' ? 'the memo of this session is waiting for the checker'
+      : 'someone already worked on the memo of this session';
 
 /** Splits prose into text runs and clickable `[n]` citation pills (only refs that exist are pills). */
 function renderWithCitations(
@@ -547,7 +549,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
       idemKeys.current.delete(`draft:${workspaceId}`);
       setNotice(
         res.skipped
-          ? `No new draft: ${SKIP_REASONS[res.skip_reason ?? ''] ?? 'the existing memo is protected'}, so it was kept (${res.skip_reason ?? 'protected'}).`
+          ? `No new draft: ${keptBecause(res.memo.status)}, so it was kept. The next session gets a new memo.`
           : res.replayed
             ? 'This request was already handled, so no new draft was made.'
             : null

@@ -405,7 +405,7 @@ export const CallListPanel: React.FC<CallListPanelProps> = ({
           <StateBlock kind="waiting" title={`Recomputing the call list for Policy v${awaitingVersion ?? callPage?.policy_version ?? '?'}`}>
             {callPage?.job_status === 'failed'
               ? 'The last attempt failed. It is tried again within the hour; the page keeps checking.'
-              : 'This usually takes about three minutes. The new list opens here by itself, with new proposals and a new memo draft.'}{' '}
+              : 'This usually takes about three minutes. The new list opens here by itself, with new proposals.'}{' '}
             Rows of the previous policy are hidden until then.
             {callPage?.job_id && <span className="muted" title={callPage.job_id}> The job is {callPage.job_status ?? 'queued'}.</span>}
           </StateBlock>

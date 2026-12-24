@@ -1612,6 +1612,14 @@ def draft_memo(
             "workspace state.",
             "historical_session_unverifiable",
         )
+    # desk_publish_memo never replaces a memo someone worked on: answer that before the slow rebuild.
+    kept = next((m for m in _page_all(repo, "memos", workspace_id, filters={"as_of": as_of}, max_pages=2)
+                 if m.get("status") in {"submitted", "approved"}
+                 or (m.get("status") in {"draft", "rejected"} and m.get("source_kind") == "maker_edit")), None)
+    if kept is not None:
+        return _json_response({"workspace_id": str(workspace_id), "memo_id": str(kept["id"]), "memo": kept,
+                               "revision_id": None, "created": False, "skipped": True, "replayed": True,
+                               "skip_reason": "existing_demo_memo_protected"}, status_code=200)
     _check_memo_policy_cutoff(repo, workspace_id, meta["policy_id"], as_of)
 
     # The session's proposal set = active rows of the snapshot's run (a refresh re-dates every payload

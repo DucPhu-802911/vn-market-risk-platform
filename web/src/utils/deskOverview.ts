@@ -3,7 +3,7 @@ import type { DeskRole, DeskSession, DeskSessionResponse, ProposalRow } from '..
 import { parseDecimalRatio, parseProbability } from '../types/desk';
 import { API_BASE_URL, wakeApi } from './apiEngine';
 import { DeskApiError, fetchDeskSession, fetchProposals } from './deskApi';
-import { formatProposalReasons } from './deskState';
+import { formatProposalReasons, newestPerTicker } from './deskState';
 
 /**
  * Read-only summary of the Risk Desk for Today's Risk and the account button. GET requests only.
@@ -97,7 +97,7 @@ async function read(): Promise<Partial<DeskOverview>> {
       const live = [...rows.values()].filter((p) => p.status !== 'superseded');
       const date = live[0]?.as_of;
       const last = page.items[page.items.length - 1];
-      if (!cursor || !last || (date && last.as_of < date)) return live.filter((p) => p.as_of === date);
+      if (!cursor || !last || (date && last.as_of < date)) return newestPerTicker(live.filter((p) => p.as_of === date));
     }
     // A partial list would give a wrong count, so treat it as a failure.
     throw new DeskApiError(503, 'Too many proposal pages.');

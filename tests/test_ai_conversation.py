@@ -57,6 +57,12 @@ def test_history_is_bounded() -> None:
     assert with_history(" q ") == "q"
 
 
+def test_desk_summary_has_one_row_per_stock() -> None:
+    old = {"ticker": "VPX", "exchange": "HOSE", "as_of": "2026-11-02", "action": "cut_ratio", "status": "rejected", "revision": 1}
+    changes = summarize([*PROPOSALS, old, {**old, "status": "proposed", "revision": 2}], CALLS)["changes"]
+    assert [(c["ticker"], c["status"]) for c in changes] == [("PNJ", "open, waiting for a decision"), ("VPX", "open, waiting for a decision")]
+
+
 def test_agent_knows_the_desk() -> None:
     assert "get_risk_desk" in [t["name"] for t in TOOL_DECLARATIONS]
     desk = _box().call("get_risk_desk", {"ticker": "pnj"})

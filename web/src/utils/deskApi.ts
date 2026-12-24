@@ -18,6 +18,8 @@ import type {
 } from '../types/desk';
 
 const DESK_TIMEOUT_MS = 15_000;
+/** Drafting a memo reads the whole session and may ask the AI. */
+const DRAFT_TIMEOUT_MS = 90_000;
 
 export class DeskApiError extends Error {
   readonly status: number;
@@ -246,7 +248,7 @@ function validateResponse(path: string, method: string, body: unknown): void {
  * - Retains caller-provided `Idempotency-Key` headers verbatim across retries.
  * - Never falls back to simulated write successes when offline or unavailable.
  */
-export async function deskRequest<T>(path: string, init?: RequestInit): Promise<T> {
+export async function deskRequest<T>(path: string, init?: RequestInit, timeoutMs = DESK_TIMEOUT_MS): Promise<T> {
   const headers = new Headers(init?.headers ?? undefined);
   if (!headers.has('Accept')) {
     headers.set('Accept', 'application/json');
@@ -259,7 +261,7 @@ export async function deskRequest<T>(path: string, init?: RequestInit): Promise<
   const cancel = () => controller.abort();
   if (init?.signal?.aborted) cancel();
   init?.signal?.addEventListener('abort', cancel, { once: true });
-  const timer = window.setTimeout(() => controller.abort(), DESK_TIMEOUT_MS);
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const res = await fetch(normalizeUrl(path), {
@@ -718,7 +720,7 @@ export function draftMemo(
     method: 'POST',
     headers: buildAuthHeaders(accessToken, idempotencyKey),
     body: JSON.stringify(body),
-  });
+  }, DRAFT_TIMEOUT_MS);
 }
 
 export function editMemo(

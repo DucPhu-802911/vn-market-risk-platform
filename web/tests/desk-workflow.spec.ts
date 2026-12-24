@@ -2156,7 +2156,7 @@ test('memo_concurrent_edit_conflict_keeps_text_and_never_overwrites', async ({ p
 
   // Draft over a maker-edited memo is skipped by the server and the user is told so.
   await memoPanel.getByRole('button', { name: /Create or refresh draft/ }).click();
-  await expect(memoPanel.getByTestId('memo-notice')).toContainText('existing_demo_memo_protected');
+  await expect(memoPanel.getByTestId('memo-notice')).toContainText('No new draft: ');
 });
 
 test('memo_switching_to_an_unloadable_memo_leaves_nothing_actionable', async ({ page }) => {

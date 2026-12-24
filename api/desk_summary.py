@@ -28,7 +28,14 @@ def _reasons(proposal: Dict[str, Any]) -> List[str]:
 
 
 def summarize(proposals: List[Dict[str, Any]], calls: Dict[str, Any]) -> Dict[str, Any]:
-    live = [p for p in proposals if p.get("status") != "superseded"]
+    newest: Dict[str, Dict[str, Any]] = {}  # a refresh after an approval adds a revision beside the decided one
+    for p in proposals:
+        if p.get("status") == "superseded":
+            continue
+        seen = newest.get(p["ticker"])
+        if seen is None or (str(p["as_of"]), p.get("revision") or 0) > (str(seen["as_of"]), seen.get("revision") or 0):
+            newest[p["ticker"]] = p
+    live = list(newest.values())
     as_of = max((str(p["as_of"]) for p in live), default=None)
     changes = []
     for p in live:
