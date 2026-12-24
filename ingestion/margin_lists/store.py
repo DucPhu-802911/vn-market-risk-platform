@@ -18,6 +18,7 @@ import unicodedata
 import pandas as pd
 import yaml
 
+from ingestion.margin_lists.ocr_text import restore_accents
 from risk.venues import active_venue_changes
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -281,6 +282,12 @@ def normalize_lists_df(df: pd.DataFrame) -> pd.DataFrame:
     bad_methods = set(out["parse_method"]) - set(VALID_PARSE_METHODS)
     if bad_methods:
         raise ValueError(f"Invalid parse_method values: {sorted(bad_methods)}")
+
+    # The reason code is read from the text, so a lost accent would also file the row under the wrong reason.
+    ocr = out["parse_method"] == "ocr"
+    if ocr.any():
+        out.loc[ocr, "reason_text"] = out.loc[ocr, "reason_text"].map(restore_accents)
+        out.loc[ocr, "reason_code"] = out.loc[ocr, "reason_text"].map(classify_reason)
 
     out = out.loc[out["ticker"] != ""].copy()
     out = out.drop_duplicates(
