@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import type { DashboardBundle, FunctionCode, SecuritySubTab, ThemeMode, WorkspacePreset } from './types/market';
 import { TopBar } from './components/TopBar';
@@ -24,6 +24,7 @@ import { AiAnalystView } from './views/AiAnalystView';
 import { DeskWorkspaceView } from './views/DeskWorkspaceView';
 
 const THEME_STORAGE_KEY = 'vn_risk_theme_v1';
+const MENU_STORAGE_KEY = 'vn_risk_menu_v1';
 
 export const App: React.FC = () => {
   const [bundle, setBundle] = useState<DashboardBundle | null>(null);
@@ -38,7 +39,22 @@ export const App: React.FC = () => {
   const selectedTicker = route.ticker ?? lastTicker;
 
   // `null` follows the window width until the user chooses.
-  const [collapseChoice, setCollapseChoice] = useState<boolean | null>(null);
+  const [collapseChoice, setCollapseChoice] = useState<boolean | null>(() => {
+    try {
+      const saved = localStorage.getItem(MENU_STORAGE_KEY);
+      return saved === null ? null : saved === 'collapsed';
+    } catch {
+      return null;
+    }
+  });
+  const chooseCollapsed = (collapsed: boolean) => {
+    setCollapseChoice(collapsed);
+    try {
+      localStorage.setItem(MENU_STORAGE_KEY, collapsed ? 'collapsed' : 'open');
+    } catch {
+      // storage blocked
+    }
+  };
   const narrow = useMediaQuery('(max-width: 1180px)');
   const sidebarCollapsed = collapseChoice ?? narrow;
   const phone = useMediaQuery(PHONE);
@@ -60,7 +76,8 @@ export const App: React.FC = () => {
     return 'classic';
   });
 
-  useEffect(() => {
+  // A layout effect runs before the charts' own effects, so they read the colours of the new theme.
+  useLayoutEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     try {
       localStorage.setItem(THEME_STORAGE_KEY, theme);
@@ -176,10 +193,8 @@ export const App: React.FC = () => {
     setTheme((prev) => (prev === 'classic' ? 'dark' : 'classic'));
   };
 
-  const handleRunQuickStress = () => {
-    const scenario = bundle?.stress_test.scenarios[0]?.id;
-    navigate(screenUrl('STRS', scenario ? { scenario } : {}));
-  };
+  const handleOpenScenario = (scenario: string | undefined) => navigate(screenUrl('STRS', scenario ? { scenario } : {}));
+  const handleRunQuickStress = () => handleOpenScenario(bundle?.stress_test.scenarios[0]?.id);
 
   if (loading) {
     return (
@@ -209,7 +224,7 @@ export const App: React.FC = () => {
     <div className="app-shell">
       <Sidebar
         collapsed={sidebarCollapsed}
-        onToggleCollapsed={() => setCollapseChoice(!sidebarCollapsed)}
+        onToggleCollapsed={() => chooseCollapsed(!sidebarCollapsed)}
         phone={phone}
         open={menuOpen}
         onClose={closeMenu}
@@ -255,6 +270,7 @@ export const App: React.FC = () => {
               resetSignal={riskResetSignal}
               onNavigateFn={handleNavigateFn}
               onOpenDesk={handleOpenDesk}
+              onOpenScenario={handleOpenScenario}
               onSelectTicker={handleSelectTicker}
               onFilterSectorInScorecard={handleFilterSectorInScorecard}
             />

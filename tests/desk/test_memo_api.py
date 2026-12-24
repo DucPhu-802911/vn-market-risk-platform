@@ -447,7 +447,7 @@ def test_edit_cannot_swap_figures_between_measures(memo_env) -> None:
     calls["body"] = calls["body"].replace(original, "0 tài khoản gọi ký quỹ, 1 tài khoản giải chấp")
     r = client.post(f"{base}/edit", json={"sections": sections, "expected_revision": 1}, headers=_h("maker-token"))
     assert r.status_code == 422
-    assert r.json()["detail"]["changed_figure_statements"] == ["early_warning_calls#1"]
+    assert r.json()["detail"]["changed_figure_statements"] == ["early_warning_calls#3"]  # listed below the kept items
 
     # Figure statements are kept verbatim; commentary without figures is free.
     calls["body"] = calls["body"].replace("0 tài khoản gọi ký quỹ, 1 tài khoản giải chấp", original)
@@ -911,8 +911,6 @@ def test_edit_amount_after_a_parenthetical_keeps_its_unit(memo_env) -> None:
     lambda b: b + "\n- Ghi chú: Tổng thiếu hụt ký quỹ bằng không.",
     lambda b: b.replace("- Tổng hợp danh mục", "- Chỉ xét nhóm khách hàng tổ chức. Tổng hợp danh mục"),
     lambda b: "- Ghi chú: Chỉ xét nhóm khách hàng tổ chức.\n" + b,
-    lambda b: "- Ghi chú: Bàn rủi ro sẽ liên hệ khách hàng.\n" + b,  # a note never precedes generated items
-    lambda b: b + "\n- Cần liên hệ khách hàng trong phiên tới.",  # commentary must be a labelled note
     # Round 10: the label must not swallow the first letter of the note; whole-book claims
     lambda b: b + "\n- Ghi chú: Hai tài khoản cần theo dõi thêm.",
     lambda b: b + "\n- Ghi chú: 2 khách hàng cần theo dõi thêm.",
@@ -1252,11 +1250,11 @@ def test_edit_cannot_nest_one_generated_item_under_another(memo_env) -> None:
     calls["body"] = "\n".join([first, "  " + second, *rest])
     r = _edit(client, repo, memo["id"], sections, 1)
     assert r.status_code == 422
-    assert r.json()["detail"]["changed_figure_statements"] == ["early_warning_calls#2"]
+    assert r.json()["detail"]["changed_figure_statements"] == ["early_warning_calls#3"]
 
 
-def test_edit_cannot_continue_a_generated_item_on_the_next_line(memo_env) -> None:
-    """An otherwise valid note written as a continuation line becomes part of the generated statement."""
+def test_a_continuation_line_is_split_off_as_a_note(memo_env) -> None:
+    """A comment typed under a generated item without a bullet is a note, never part of that statement."""
     client, repo = memo_env
     memo = _draft(client, repo).json()["memo"]
     sections = _sections(memo)
@@ -1265,9 +1263,47 @@ def test_edit_cannot_continue_a_generated_item_on_the_next_line(memo_env) -> Non
     note = "Ghi chú: Bàn rủi ro sẽ liên hệ khách hàng trong phiên tới."
     calls["body"] = f"{generated}\n  {note}"
     r = _edit(client, repo, memo["id"], sections, 1)
-    assert r.status_code == 422 and len(r.json()["detail"]["changed_figure_statements"]) == 1
-    calls["body"] = f"{generated}\n- {note}"
-    assert _edit(client, repo, memo["id"], sections, 1).status_code == 200
+    assert r.status_code == 200, r.text
+    assert _calls_section(_sections(repo.memos[0]))["body"] == f"{generated}\n- {note}"
+
+
+@pytest.mark.parametrize("typed", [
+    lambda b: b + "\n\nCần liên hệ khách hàng trong phiên tới.",
+    lambda b: b + "\n- Cần liên hệ khách hàng trong phiên tới.",
+    lambda b: "Cần liên hệ khách hàng trong phiên tới.\n\n" + b,
+    lambda b: b + " Cần liên hệ khách hàng trong phiên tới.",
+    lambda b: b + "\nNote: Cần liên hệ khách hàng trong phiên tới.",
+])
+def test_a_plain_comment_is_saved_as_a_note_below_the_generated_items(memo_env, typed) -> None:
+    """Audit B7: the maker had to know the "Ghi chú: " form and was not told so."""
+    client, repo = memo_env
+    memo = _draft(client, repo).json()["memo"]
+    sections = _sections(memo)
+    calls = _calls_section(sections)
+    generated = calls["body"]
+    calls["body"] = typed(generated)
+    r = _edit(client, repo, memo["id"], sections, 1)
+    assert r.status_code == 200, r.text
+    saved = _calls_section(_sections(repo.memos[0]))["body"].splitlines()
+    assert saved[-1] == "- Ghi chú: Cần liên hệ khách hàng trong phiên tới."
+    assert [ln for ln in saved[:-1]] == [ln for ln in generated.splitlines() if ln.strip()]
+
+
+@pytest.mark.parametrize(("comment", "word"), [
+    ("Cần theo dõi 12 khách hàng.", "12"),
+    ("Tổng nợ vẫn an toàn.", "Tổng"),
+    ("Cần liên hệ hai khách hàng.", "hai khách hàng"),
+])
+def test_a_refused_comment_names_the_word_and_the_rule(memo_env, comment: str, word: str) -> None:
+    client, repo = memo_env
+    memo = _draft(client, repo).json()["memo"]
+    sections = _sections(memo)
+    _calls_section(sections)["body"] += f"\n{comment}"
+    r = _edit(client, repo, memo["id"], sections, 1)
+    detail = r.json()["detail"]
+    assert r.status_code == 422 and repo.memos[0]["revision"] == 1
+    assert detail["refused_comments"][0]["word"] == word
+    assert f"“{word}”" in detail["message"] and "Comments cannot state" in detail["message"]
 
 
 @pytest.mark.parametrize("note, status", [

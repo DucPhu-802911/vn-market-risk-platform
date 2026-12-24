@@ -84,6 +84,8 @@ ALLOWED_RPCS: frozenset[str] = frozenset(
     {
         "desk_refresh_proposals",
         "desk_transition",
+        "desk_discard_batch",
+        "desk_reopen_proposal",
         "desk_read_calls",
         "desk_register_export",
         "desk_publish_run",

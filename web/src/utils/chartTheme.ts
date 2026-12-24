@@ -1,4 +1,4 @@
-import { ColorType, CrosshairMode, LineStyle } from 'lightweight-charts';
+import { ColorType, CrosshairMode, IChartApi, LineStyle } from 'lightweight-charts';
 
 /** Reads a colour from tokens.css, because a canvas cannot use `var(--x)`. */
 export function token(name: string): string {
@@ -40,4 +40,22 @@ export function candleOptions() {
   const up = token('--candle-up');
   const down = token('--candle-down');
   return { upColor: up, wickUpColor: up, borderUpColor: up, downColor: down, wickDownColor: down, borderDownColor: down };
+}
+
+/** Keeps the whole range in view when the width changes: a chart that grows would otherwise keep its old bars. */
+export function refitOnResize(chart: IChartApi, el: HTMLElement): () => void {
+  let width = el.clientWidth;
+  let frame = 0;
+  const ro = new ResizeObserver(() => {
+    if (el.clientWidth === width || el.clientWidth < 20) return;
+    width = el.clientWidth;
+    cancelAnimationFrame(frame);
+    // After the chart's own observer has applied the new size.
+    frame = requestAnimationFrame(() => chart.timeScale().fitContent());
+  });
+  ro.observe(el);
+  return () => {
+    cancelAnimationFrame(frame);
+    ro.disconnect();
+  };
 }

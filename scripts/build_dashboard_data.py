@@ -492,7 +492,7 @@ def _build_ohlcv_recent(ohlcv_long: pd.DataFrame, dates: pd.Index, tickers: List
     return out
 
 
-def _load_quarantine_sample(path: Path, run_date: str, limit: int = 25) -> tuple[List[Dict[str, Any]], int, int]:
+def _load_quarantine_sample(path: Path, run_date: str, limit: int = 200) -> tuple[List[Dict[str, Any]], int, int]:
     """Real OHLC rows rejected by the crawler's validator and repaired from the VNDirect fallback."""
     if not path.exists():
         return [], 0, 0
@@ -1132,7 +1132,7 @@ def build_legacy_dashboard_bundle(
         total_obs=total_obs,
         quarantine_rows=len(dq_quarantine),
         quarantine_repaired=None,
-        quarantine_sample=dq_quarantine[:25],
+        quarantine_sample=dq_quarantine[:200],
         measured_steps=[
             {
                 "step": "silver_transform",

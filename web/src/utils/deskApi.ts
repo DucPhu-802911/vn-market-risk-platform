@@ -227,8 +227,10 @@ function validateResponse(path: string, method: string, body: unknown): void {
           }
           return typeof item.id === 'string';
         });
-    } else if (upperMethod === 'POST' && /\/batches(?:\/[^/]+\/(?:submit|review))?$/.test(route)) {
+    } else if (upperMethod === 'POST' && /\/batches(?:\/[^/]+\/(?:submit|review|discard))?$/.test(route)) {
       valid = hasStrings('id', 'workspace_id', 'maker_id', 'status') && Number.isInteger(body.revision);
+    } else if (upperMethod === 'POST' && /\/proposals\/[^/]+\/reopen$/.test(route)) {
+      valid = hasStrings('id', 'workspace_id', 'ticker', 'status', 'base_policy_id') && Number.isInteger(body.revision);
     } else {
       valid = false;
     }
@@ -534,6 +536,34 @@ export function submitBatch(
   idempotencyKey: string
 ): Promise<BatchRow> {
   return deskRequest<BatchRow>(`/api/desk/workspaces/${workspaceId}/batches/${batchId}/submit`, {
+    method: 'POST',
+    headers: buildAuthHeaders(accessToken, idempotencyKey),
+    body: JSON.stringify(body),
+  });
+}
+
+export function discardBatch(
+  workspaceId: string,
+  batchId: string,
+  body: { expected_revision: number },
+  accessToken: string,
+  idempotencyKey: string
+): Promise<BatchRow> {
+  return deskRequest<BatchRow>(`/api/desk/workspaces/${workspaceId}/batches/${batchId}/discard`, {
+    method: 'POST',
+    headers: buildAuthHeaders(accessToken, idempotencyKey),
+    body: JSON.stringify(body),
+  });
+}
+
+export function reopenProposal(
+  workspaceId: string,
+  proposalId: string,
+  body: { expected_revision: number },
+  accessToken: string,
+  idempotencyKey: string
+): Promise<ProposalRow> {
+  return deskRequest<ProposalRow>(`/api/desk/workspaces/${workspaceId}/proposals/${proposalId}/reopen`, {
     method: 'POST',
     headers: buildAuthHeaders(accessToken, idempotencyKey),
     body: JSON.stringify(body),

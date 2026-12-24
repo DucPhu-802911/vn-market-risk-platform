@@ -2399,28 +2399,89 @@ def _memo_items(body: str) -> list[tuple[str, bool]]:
 # A maker's own words go in labelled notes after the generated items, and say nothing about figures.
 _NOTE_PREFIX_RE = re.compile(r"^ghi\s*chú(?:\s+của\s+bàn\s+rủi\s+ro)?\s*:\s*(?=\S)", re.IGNORECASE | re.UNICODE)
 _NOTE_FORBIDDEN_RE = re.compile(
-    r"(?<!\w)(?:tổng|đều|bằng|toàn\s+bộ|tất\s+cả|không\s+còn|vượt\s+ngưỡng|định\s+giá|đề\s+xuất|danh\s+sách|"
-    r"số\s+lượng|số\s+tiền|giá\s+trị|tỷ|tỉ|triệu|nghìn|ngàn|vnd|vnđ|usd|phần\s+trăm|tăng|giảm|ít\s+nhất|nhiều\s+nhất|"
-    r"duy\s+nhất|chỉ\s+(?:có|còn|xét|gồm|tính)|nhóm|loại\s+trừ|ngoại\s+trừ|trừ\s+(?:các|những)|"
-    r"cả|mọi|toàn|hết|danh\s+mục|thuộc\s+diện|không\s+có|chưa\s+có|giải\s+chấp|bán\s+(?:bắt\s+buộc|xử\s+lý)|"
-    r"gọi\s+ký\s+quỹ|thiếu\s+hụt|ký\s+quỹ|tỷ\s+lệ|dư\s+nợ|cho\s+vay)(?!\w)",
+    r"(?<!\w)(?:tổng|đều|bằng|toàn\s+bộ|tất\s+cả|không\s+còn|vượt\s+ngưỡng|định\s+giá|"
+    r"số\s+lượng|số\s+tiền|tỷ|tỉ|triệu|nghìn|ngàn|vnd|vnđ|usd|phần\s+trăm|tăng|giảm|ít\s+nhất|nhiều\s+nhất|"
+    r"duy\s+nhất|chỉ\s+(?:có|còn|xét|gồm|tính)|loại\s+trừ|ngoại\s+trừ|trừ\s+(?:các|những)|"
+    r"cả|mọi|toàn|hết|thuộc\s+diện|không\s+có|chưa\s+có|giải\s+chấp|bán\s+(?:bắt\s+buộc|xử\s+lý)|"
+    r"gọi\s+ký\s+quỹ|thiếu\s+hụt)(?!\w)",
     re.IGNORECASE | re.UNICODE,
 )
 
 
-def _note_is_figure_free(key: str) -> bool:
+def note_problem(key: str) -> tuple[str, str] | None:
+    """Why a maker's note is refused, as (rule, offending words), or None when it can be saved."""
     body = _NOTE_PREFIX_RE.sub("", key, count=1)
-    masked = _NON_QUANTITY_PHRASE_RE.sub(lambda m: " " * len(m.group(0)), body)
-    return not (
-        _FIGURE_RE.search(body)
-        or _ANY_BOUND_KW_RE.search(body)
-        or _WORD_FIGURE_RE.search(masked)
-        or _MEASURE_QUANTITY_RE.search(masked)
-        or _SCOPE_QUALIFIER_RE.search(masked)
-        or _NOTE_FORBIDDEN_RE.search(masked)
-        or _NORMATIVE_CLAIM_RE.search(body)
-        or any(claim_re.search(body) for _, claim_re, _ in _CLAIM_SUPPORT_TOPICS)
-    )
+    masked = _NON_QUANTITY_PHRASE_RE.sub(lambda m: " " * len(m.group(0)), body)  # same length: spans still match
+    checks: list[tuple[str, re.Pattern[str], str]] = [
+        ("figure", re.compile(r"\d[\d.,]*%?"), body),
+        ("figure", _WORD_FIGURE_RE, masked),
+        ("figure", _MEASURE_QUANTITY_RE, masked),
+        ("measure", _ANY_BOUND_KW_RE, body),
+        ("total_or_scope", _NOTE_FORBIDDEN_RE, masked),
+        ("total_or_scope", _SCOPE_QUALIFIER_RE, masked),
+        ("regulation", _NORMATIVE_CLAIM_RE, body),
+        *(("regulation", claim_re, body) for _, claim_re, _ in _CLAIM_SUPPORT_TOPICS),
+    ]
+    for rule, pattern, text in checks:
+        m = pattern.search(text)
+        if m:
+            return rule, body[m.start():m.end()].strip() or body.strip()
+    return None
+
+
+def _item_lines(body: str) -> list[tuple[list[str], str, bool]]:
+    """``_memo_items`` with the source lines of each item: (lines, key, nested)."""
+    groups: list[list[str]] = []
+    open_item = False
+    for raw_line in _nfc(body).splitlines():
+        if not raw_line.strip():
+            open_item = False
+        elif not open_item or _BULLET_RE.match(raw_line.strip()):
+            groups.append([raw_line])
+            open_item = True
+        else:
+            groups[-1].append(raw_line)
+    return [(lines, key, nested) for lines, (key, nested) in zip(groups, _memo_items(body), strict=True)]
+
+
+def arrange_notes(
+    sections: Sequence[MemoSection], baseline_sections: Sequence[MemoSection | Mapping[str, Any]],
+) -> list[MemoSection]:
+    """Put a maker's own words where the memo allows them: "- Ghi chú: ..." after the generated items.
+
+    The maker types freely: a new line, or text added behind a generated item. Nothing is checked or
+    dropped here; ``figure_statement_changes`` still decides what can be saved.
+    """
+    def _get(sec: Any, key: str) -> Any:
+        return sec.get(key) if isinstance(sec, Mapping) else getattr(sec, key, None)
+
+    baseline: dict[str, dict[str, list[str]]] = {}
+    for sec in baseline_sections:
+        baseline.setdefault(str(_get(sec, "id") or ""), {}).update(
+            {key: lines for lines, key, _ in _item_lines(str(_get(sec, "body") or ""))})
+    out: list[MemoSection] = []
+    for sec in sections:
+        known = baseline.get(sec.id, {})
+        kept: list[str] = []
+        notes: list[str] = []
+        for lines, key, _nested in _item_lines(sec.body):
+            if key in known:
+                kept.extend(lines)
+                continue
+            start = max((k for k in known if key.startswith(k) and not key[len(k):len(k) + 1].isalnum()),
+                        key=len, default=None)
+            if start is not None and not key[len(start):].lstrip().startswith("›"):
+                kept.extend(known[start])
+                text = key[len(start):].lstrip(" .,;:-–—").rstrip()
+            else:
+                text = _BULLET_RE.sub("", " ".join(ln.strip() for ln in lines))
+            if text:
+                text = re.sub(r"^note\s*:\s*", "", text, flags=re.IGNORECASE)
+                notes.append(f"- {text}" if _NOTE_PREFIX_RE.match(text) else f"- Ghi chú: {text}")
+        body = "\n".join([*kept, *notes])
+        out.append(sec if [k for _, k, _ in _item_lines(sec.body)] == [k for _, k, _ in _item_lines(body)]
+                   else sec.model_copy(update={"body": body}))
+    return out
 
 
 def figure_statement_changes(
@@ -2448,11 +2509,34 @@ def figure_statement_changes(
         for idx, (key, nested) in enumerate(_memo_items(str(_get(sec, "body") or "")), start=1):
             if not seen_note and key in allowed.get(sid, set()):
                 continue
-            if not nested and _NOTE_PREFIX_RE.match(key) and _note_is_figure_free(key):
+            if not nested and _NOTE_PREFIX_RE.match(key) and note_problem(key) is None:
                 seen_note = True
                 continue
             changed.append(f"{sid}#{idx}")
     return changed
+
+
+_NOTE_RULES = {
+    "figure": "Comments cannot state a number or a quantity",
+    "measure": "Comments cannot make a statement about the memo's figures",
+    "total_or_scope": "Comments cannot state totals, comparisons or which accounts are meant",
+    "regulation": "Comments cannot state a rule or an obligation without its source",
+}
+
+
+def refused_notes(
+    sections: Sequence[MemoSection], baseline_sections: Sequence[MemoSection | Mapping[str, Any]],
+) -> list[dict[str, str]]:
+    """For each item ``figure_statement_changes`` refuses: the section, the text, the rule and the offending words."""
+    out: list[dict[str, str]] = []
+    by_id = {s.id: s for s in sections}
+    for label in figure_statement_changes(sections, baseline_sections):
+        sid, _, idx = label.rpartition("#")
+        key = _memo_items(by_id[sid].body)[int(idx) - 1][0]
+        text = _NOTE_PREFIX_RE.sub("", key.split(" › ")[-1], count=1)
+        rule, word = note_problem(key) or ("figure", text)
+        out.append({"section": by_id[sid].title, "text": text, "rule": _NOTE_RULES[rule], "word": word})
+    return out
 
 
 def render_memo_markdown(sections: Sequence[MemoSection]) -> str:
@@ -3265,7 +3349,7 @@ def build_deterministic_memo(ctx: MemoContext) -> MemoGenerationResult:
         )
         s3_lines.append("- Phân bổ theo sàn" + partial_note + ": " + "; ".join(ex_bits) + ".")
     elif calls.get("total_accounts"):
-        s3_lines.append("- Phân bổ theo sàn: chưa có dữ liệu sàn của tài khoản trong ảnh chụp gọi ký quỹ (chưa xác định).")
+        s3_lines.append("- Phân bổ theo sàn: không tách được, vì một tài khoản có thể giữ cổ phiếu của nhiều sàn.")
     if calls["has_previous_session"] and calls.get("delta_margin_call_count") is None:
         s3_lines.append(
             "- Biến động so với phiên trước: chưa so sánh được số tài khoản gọi ký quỹ, giải chấp và thiếu hụt "

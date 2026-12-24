@@ -352,8 +352,9 @@ def _build_deterministic_summary(brief_data: Dict[str, Any]) -> str:
     n_alerts = _alert_total(brief_data)
 
     universe = str(brief_data.get("universe_label") or "HNX30")
+    # "declined 0.86%", not "declined -0.86%": the verb already says the direction.
     s1 = (
-        f"{main_idx['code']} {verb} {chg:+.2f}% to {float(main_idx['close']):.2f} with {universe} breadth at "
+        f"{main_idx['code']} {verb} {abs(chg):.2f}% to {float(main_idx['close']):.2f} with {universe} breadth at "
         f"{adv} advancers versus {dec} decliners ({ceil_c} ceiling, {flr} floor hits)."
     )
 

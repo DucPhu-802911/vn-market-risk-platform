@@ -5,6 +5,7 @@
 .stress .stat-strip { padding-left: 23px; font-size: calc(var(--fs-data) + 1.5px); }
 .stress .stat-strip > * { flex: 1 1 auto; gap: clamp(10px, 1.6vw, 26px); }
 .stress .stat-strip b { font-weight: 700; }
+.stress-note { max-width: 90ch; padding: 0 4px; color: var(--ink-3); font-size: var(--fs-small); line-height: 1.4; }
 .stress .stat-strip > * + *::before { margin: 0 clamp(4px, 1.7vw, 27px) 0 0; }
 
 /* Compare scenarios */
@@ -112,8 +113,8 @@
   .stacked tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; padding: 12px 16px; border-top: 1px solid var(--line); }
   .stacked tbody tr.is-clickable:hover { background: var(--surface-hover); }
   .stacked tbody tr.is-selected, .stacked tbody tr.is-selected:hover { background: var(--surface-selected); }
-  .stress .stacked tbody tr > td { display: block; width: auto; height: auto; padding: 0; border: 0; background: none; text-align: left; white-space: normal; }
-  .stress .stacked tbody tr > td:not([data-label]) { grid-column: 1 / -1; }
+  :is(.stress, .desk) .stacked tbody tr > td { display: block; width: auto; height: auto; padding: 0; border: 0; background: none; text-align: left; white-space: normal; }
+  :is(.stress, .desk) .stacked tbody tr > td:not([data-label]) { grid-column: 1 / -1; }
   .stacked td[data-label]::before { content: attr(data-label); display: block; color: var(--ink-3); font-size: var(--fs-note); font-weight: 400; }
   .stress .stacked .stress-size { display: none; }
 

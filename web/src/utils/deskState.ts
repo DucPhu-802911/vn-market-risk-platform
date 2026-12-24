@@ -1,4 +1,5 @@
 import { fmtScore } from './format';
+import { fmtDate } from './display';
 import { featureName } from './modelFeatures';
 import type {
   BatchRow,
@@ -175,6 +176,116 @@ function isSafeHttpUrl(url: unknown): string | null {
   return trimmed.startsWith('https://') || trimmed.startsWith('http://') ? trimmed : null;
 }
 
+export const EVENT_LABELS: Record<string, string> = {
+  loss_after_tax: 'Net loss',
+  late_filing: 'Late filing',
+  warning: 'Exchange warning',
+  control: 'Under exchange control',
+  restriction: 'Trading restricted',
+  suspension: 'Trading suspended',
+  audit_qualified: 'Qualified audit opinion',
+  audit_disclaimer: 'Auditor gave no opinion',
+  audit_opinion: 'Audit opinion not clean',
+  delisting_risk: 'May be delisted',
+  tax_violation: 'Tax violation',
+  listing_lt_6m: 'Listed for less than 6 months',
+  cooling_off_6m: 'Waiting 6 months after an earlier exclusion',
+  fund_nav_below_par: 'Fund value below its issue price',
+};
+
+const LIST_KINDS: Record<string, string> = {
+  full_list: 'on the full list of stocks without margin',
+  addition: 'added to the list of stocks without margin',
+};
+
+/** A disclosure as a sentence: event names and feed fields never reach the page. */
+export function disclosureText(eventType: string, detail: string): string {
+  const type = eventType.trim().toLowerCase();
+  const label = EVENT_LABELS[type] ?? (type ? type.charAt(0).toUpperCase() + type.slice(1).replace(/_/g, ' ') : 'Disclosure');
+  const npat = /(\d{4})Q([1-4])\s+NPAT=\s*(-?[\d.]+)B VND/.exec(detail);
+  if (npat) {
+    const amount = Number(npat[3]);
+    return `${amount < 0 ? 'Net loss' : 'Net result'} of ${Math.abs(amount).toFixed(1)} bn VND in Q${npat[2]} ${npat[1]}`;
+  }
+  if (/adminStatus=|tradingStatus=/.test(detail)) return `${label}, as shown on the SSI price board`;
+  const text = detail.replace(/^[A-Z0-9]{3,10}:\s+/, '').trim();
+  return text ? `${label}: ${text}` : label;
+}
+
+/** An official non-marginable listing in words, from its fields or from the stored message. */
+function regulatoryText(reason: ProposalReason): string | null {
+  const raw = `${String((reason as Record<string, unknown>).list_type ?? '')} ${String(reason.message ?? '')}`;
+  const kind = Object.keys(LIST_KINDS).find((k) => raw.includes(k));
+  if (!kind) return null;
+  const exchange = String((reason as Record<string, unknown>).exchange ?? '') || /non-marginable on (\w+)/.exec(raw)?.[1] || 'the exchange';
+  return `Margin is not allowed: ${LIST_KINDS[kind]} published by ${exchange}`;
+}
+
+/** The model rules as sentences with percentages; the stored messages hold raw probabilities. */
+function modelRuleText(code: string, reason: ProposalReason): string | null {
+  const r = reason as Record<string, unknown>;
+  const pct = (key: string) => {
+    const v = Number(r[key] ?? NaN);
+    return Number.isFinite(v) ? `${Number((v * 100).toFixed(1))}%` : null;
+  };
+  const p = pct('p_ineligible_next');
+  const limit = pct('threshold');
+  if (!p || !limit) return null;
+  if (code === 'model_remove') return `Ineligibility probability ${p} reaches the ${limit} limit: remove from the marginable list`;
+  if (code === 'model_cut_cap' && r.cut_cap_ratio_pct != null) return `Ineligibility probability ${p} reaches the ${limit} limit: margin of ${r.cut_cap_ratio_pct}% at most`;
+  if (code === 'restore' && r.suggested_margin_ratio != null) return `Ineligibility probability ${p} is under the ${limit} limit and the level is ${r.risk_tier ?? 'better'}: back to ${r.suggested_margin_ratio}%`;
+  return null;
+}
+
+/** What an audit event changed, in words. Ids, revisions and hashes stay in the tooltip. */
+export function auditSummary(action: string, after: Record<string, unknown> | null): string {
+  if (!after) return '—';
+  const num = (key: string) => (typeof after[key] === 'number' ? (after[key] as number) : Number(after[key] ?? NaN));
+  const count = (key: string, one: string) => {
+    const n = num(key);
+    return Number.isFinite(n) ? `${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}` : null;
+  };
+  switch (action) {
+    case 'batch_created': return `Draft with ${count('item_count', 'decision') ?? 'its decisions'}`;
+    case 'batch_submitted': return 'Waiting for the checker';
+    case 'batch_approved': return `Policy v${after.policy_version ?? '?'} is current; the call list is being rebuilt`;
+    case 'batch_rejected': return 'Rejected; the policy did not change';
+    case 'batch_discarded': return 'Discarded by its maker; the decisions are kept';
+    case 'batch_invalidated': return 'Closed, because newer proposals or a newer policy replaced it';
+    case 'open_proposals_moved': return `${count('proposals_moved', 'open proposal') ?? 'Open proposals'} moved to the new policy, ${num('batches_closed') || 0} ${num('batches_closed') === 1 ? 'batch' : 'batches'} closed`;
+    case 'proposal_superseded': return 'Replaced by a newer proposal';
+    case 'proposal_carried_over': return 'Still open on the new data date';
+    case 'proposal_reopened': return 'Open again for a new decision';
+    case 'proposal_returned_to_decided': return 'Decided, free for another batch';
+    case 'proposal_refresh_completed': return `${count('row_count', 'proposal') ?? 'Proposals'} checked`;
+    case 'call_snapshot_published': return `Call list with ${count('row_count', 'account') ?? 'its accounts'}`;
+    case 'desk_job_succeeded': return 'Finished';
+    case 'desk_run_published': return `Proposals and scores from the ${fmtDate(String(after.as_of ?? ''))} close`;
+    case 'batch_exported': return `Policy v${after.policy_version ?? '?'} and its call list exported`;
+    case 'calls_exported': return `Call list for policy v${after.policy_version ?? '?'} exported`;
+    case 'memo_submitted': return 'Waiting for the checker';
+    case 'memo_approved': return 'Approved';
+    case 'memo_rejected': return 'Sent back to the maker';
+    case 'memo_edited': return 'Text changed by the maker';
+    case 'memo_published': return 'New draft';
+    case 'memo_superseded': return 'Replaced by a newer memo';
+    case 'policy_bootstrapped': return 'Starting policy';
+    case 'desk_job_failed': return `Failed after ${count('attempts', 'attempt') ?? 'its attempts'}`;
+    case 'workspace_retired': return 'Replaced by a fresh demo workspace';
+    default: break;
+  }
+  if (action.startsWith('decision_') && Number.isFinite(num('ratio_pct'))) return `Margin ratio ${Number(num('ratio_pct').toFixed(2))}%`;
+  const facts = Object.entries(after)
+    .filter(([key, value]) =>
+      !/(^|_)(id|ids|hash|revision|attempts|generation)$/.test(key) &&
+      (typeof value === 'number' || (typeof value === 'string' && !/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value))))
+    .slice(0, 3)
+    .map(([key, value]) => `${key.replace(/_/g, ' ')} ${String(value).replace(/_/g, ' ')}`);
+  if (!facts.length) return '—';
+  const text = facts.join(', ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 export function formatProposalReasons(
   reasons: ProposalReason[] | null | undefined
 ): FormattedProposalReason[] {
@@ -201,16 +312,17 @@ export function formatProposalReasons(
     const sourceUrl = isSafeHttpUrl(reason.source_url);
 
     let text = '';
-    if (reason.label && String(reason.label).trim()) {
+    const official = code === 'regulatory' ? regulatoryText(reason) : modelRuleText(code, reason);
+    if (official) {
+      text = official;
+    } else if (reason.label && String(reason.label).trim()) {
       text = String(reason.label).trim();
     } else if (reason.message && String(reason.message).trim()) {
       text = String(reason.message).trim();
     } else if (reason.reason_text && String(reason.reason_text).trim()) {
       text = String(reason.reason_text).trim();
     } else if (code === 'disclosure') {
-      const evType = reason.event_type ? String(reason.event_type).trim() : 'disclosure';
-      const det = reason.detail ? String(reason.detail).trim() : '';
-      text = det ? `${evType}: ${det}` : evType;
+      text = disclosureText(String(reason.event_type ?? ''), String(reason.detail ?? ''));
     } else if (reason.detail && String(reason.detail).trim()) {
       text = String(reason.detail).trim();
     } else if (reason.text && String(reason.text).trim()) {

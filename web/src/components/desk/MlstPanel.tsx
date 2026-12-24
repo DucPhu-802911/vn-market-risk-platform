@@ -29,6 +29,27 @@ const METRIC_COLUMNS: { key: keyof MarginabilityModelMetric; label: string; tip:
   { key: 'pooled_brier_score', label: 'Brier', kind: 'brier', tip: 'Average squared error of the probabilities. Lower is better.' },
 ];
 
+/** Model and field names of the evaluation in plain words. */
+const MODEL_NAMES: Record<string, string> = {
+  selected_procedure: 'Chosen each period (regression or boosted trees)',
+  tier_rule: 'Simple rule: tier D or E today',
+  published_rule: 'Simple rule: the published eligibility criteria',
+  logistic_regression: 'Logistic regression',
+  hist_gradient_boosting: 'Boosted trees',
+};
+const CALIBRATIONS: Record<string, string> = { prior_odds: 'adjusted to the real share of stocks that lose eligibility' };
+const DATA_MODES: Record<string, string> = {
+  full_market_live: 'prices and volumes of the whole market',
+  eod_close_proxy: 'closing prices, volume estimated',
+};
+const DECIDED_BY: Record<string, string> = {
+  tie_breaker_calibration: 'Too close on PR-AUC, so the more accurate probabilities (lower Brier) won',
+  primary_metric: 'Higher PR-AUC',
+};
+
+/** Left out where the panel is narrow; maximize it or open Marginability for every figure. */
+const EXTRA: Partial<Record<keyof MarginabilityModelMetric, true>> = { pooled_pr_auc: true, macro_roc_auc: true, macro_recall_at_k: true, pooled_brier_score: true };
+
 function fmt(v: number | null | undefined, kind: 'auc' | 'pct' | 'x' | 'brier'): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return '—';
   if (kind === 'pct') return `${(v * 100).toFixed(1)}%`;
@@ -55,23 +76,23 @@ const ModelTable: React.FC<{ models: MarginabilityModelMetric[]; highlight: stri
 }) => {
   const best = bestByColumn(models);
   return (
-    <Table data-testid={testId} className="table mlst-table">
+    <Table data-testid={testId} className="table stacked mlst-table">
       <thead>
         <tr>
           <th>Model or rule</th>
           {METRIC_COLUMNS.map((c) => (
-            <th key={c.key} className="num"><Term tip={c.tip}>{c.label.replace('@K', `@${k}`)}</Term></th>
+            <th key={c.key} className={c.key in EXTRA ? 'num mlst-extra' : 'num'}><Term tip={c.tip}>{c.label.replace('@K', `@${k}`)}</Term></th>
           ))}
         </tr>
       </thead>
       <tbody>
         {models.map((m) => (
           <tr key={m.model} className={m.model === highlight ? 'is-selected' : undefined}>
-            <td>{m.display_name}</td>
+            <td title={m.display_name}>{MODEL_NAMES[m.model] ?? m.display_name}</td>
             {METRIC_COLUMNS.map((c) => {
               const v = m[c.key] as number | null;
               const isBest = typeof v === 'number' && best[c.key] === v;
-              return <td key={c.key} className="num" data-best={isBest || undefined} title={isBest ? 'Best in this column' : undefined}>{fmt(v, c.kind)}</td>;
+              return <td key={c.key} className={c.key in EXTRA ? 'num mlst-extra' : 'num'} data-label={c.label.replace('@K', `@${k}`)} data-best={isBest || undefined} title={isBest ? 'Best in this column' : undefined}>{fmt(v, c.kind)}</td>;
             })}
           </tr>
         ))}
@@ -96,8 +117,8 @@ const MlstEvaluation: React.FC<{ ev: MarginabilityBundle['eval_summary'] }> = ({
       <dl className="mlst-kpis">
         <div>
           <dt>Selected model</dt>
-          <dd className="mlst-name">{sel?.selected_display_name ?? ev.selected_model ?? '—'}</dd>
-          <dd>{semantics}{ev.calibration_method ? `, ${ev.calibration_method}` : ''}</dd>
+          <dd className="mlst-name">{MODEL_NAMES[ev.selected_model ?? ''] ?? sel?.selected_display_name ?? '—'}</dd>
+          <dd>{semantics}{ev.calibration_method ? `, ${CALIBRATIONS[ev.calibration_method] ?? words(ev.calibration_method).toLowerCase()}` : ''}</dd>
         </div>
         <div>
           <dt>PR-AUC</dt>
@@ -142,11 +163,11 @@ const MlstEvaluation: React.FC<{ ev: MarginabilityBundle['eval_summary'] }> = ({
         <div data-testid="mlst-inner-split">
           <h3 className="desk-sub">How the model was chosen</h3>
           <dl className="desk-facts mlst-facts">
-            <div><dt>Decided by</dt><dd>{words(String(sel?.decided_by ?? '—'))}, {words(String(sel?.primary_metric ?? '—')).toLowerCase()}</dd></div>
+            <div><dt>Decided by</dt><dd>{DECIDED_BY[String(sel?.decided_by)] ?? words(String(sel?.decided_by ?? '—'))}</dd></div>
             <div><dt>Training data ends</dt><dd>{fmtDate(inner.inner_cutoff)}</dd></div>
             <div><dt>Training rows</dt><dd>{inner.inner_train_rows?.toLocaleString('en-US') ?? '—'}, {inner.inner_train_positives ?? '—'} lost eligibility</dd></div>
             <div><dt>Validation rows</dt><dd>{inner.inner_val_rows?.toLocaleString('en-US') ?? '—'}, {inner.inner_val_positives ?? '—'} lost eligibility</dd></div>
-            <div><dt>Labels used</dt><dd>{ev.label_maturity_rule}</dd></div>
+            <div><dt>Labels used</dt><dd title={ev.label_maturity_rule}>Only results already published on the day of each test</dd></div>
           </dl>
         </div>
       )}
@@ -208,7 +229,7 @@ export const MlstPanel: React.FC<MlstPanelProps> = ({ marginability, onSelectTic
         />
       </div>
       <p className="desk-sub-note">
-        Data to {fmtDate(marginability!.as_of)}, model {marginability!.model_version}, data mode {marginability!.data_mode}
+        Data to {fmtDate(marginability!.as_of)}, model {marginability!.model_version}, from {DATA_MODES[marginability!.data_mode] ?? words(marginability!.data_mode).toLowerCase()}
       </p>
       <Table data-testid="mlst-scores-table" className="table mlst-scores">
         <thead>
@@ -240,7 +261,7 @@ export const MlstPanel: React.FC<MlstPanelProps> = ({ marginability, onSelectTic
               <td className="num">{calibrated ? `${(r.p_ineligible_next * 100).toFixed(1)}%` : r.p_ineligible_next.toFixed(3)}</td>
               <td className="mid-w mlst-reasons">
                 {r.top_reasons.slice(0, 3).map((t) => (
-                  <span key={t.feature}>{featureName(t.feature)} {t.contribution >= 0 ? '+' : ''}{t.contribution.toFixed(3)}</span>
+                  <span key={t.feature}>{featureName(t.feature)} {t.contribution >= 0 ? '+' : '−'}{Math.abs(t.contribution).toFixed(3)}</span>
                 ))}
               </td>
             </tr>

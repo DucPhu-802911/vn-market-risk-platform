@@ -3,7 +3,7 @@ import { MouseEventParams, TickMarkType, Time, createChart } from 'lightweight-c
 import type { OhlcvBar, PricePoint, RiskHistoryPoint, ThemeMode } from '../../types/market';
 import { Swatch, TradingViewCredit } from '../../components/ui';
 import { Signed } from './Signed';
-import { candleOptions, chartOptions, seriesColor, seriesVar, token } from '../../utils/chartTheme';
+import { candleOptions, chartOptions, refitOnResize, seriesColor, seriesVar, token } from '../../utils/chartTheme';
 import { fmtDate, minus } from '../../utils/display';
 import { fmtNum, fmtScore } from '../../utils/format';
 import { fmtVolume } from './explain';
@@ -120,7 +120,9 @@ export const HistoryChart: React.FC<{ data: HistoryData; label: string; note: st
     const onMove = (param: MouseEventParams) => setTime(param.time ? String(param.time) : null);
     chart.subscribeCrosshairMove(onMove);
     chart.timeScale().fitContent();
+    const stopRefit = refitOnResize(chart, el);
     return () => {
+      stopRefit();
       chart.unsubscribeCrosshairMove(onMove);
       chart.remove();
     };

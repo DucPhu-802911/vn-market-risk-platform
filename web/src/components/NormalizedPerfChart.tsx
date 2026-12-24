@@ -3,7 +3,7 @@ import { IChartApi, ISeriesApi, MouseEventParams, TickMarkType, Time, createChar
 import { ChevronDown, Plus, X } from 'lucide-react';
 import { PricePoint, ThemeMode, TimeframeKey } from '../types/market';
 import { filterSeriesByTimeframe, fmtPct, normalizeSeriesToPct } from '../utils/format';
-import { SERIES_COUNT, chartOptions, seriesColor, seriesVar } from '../utils/chartTheme';
+import { SERIES_COUNT, chartOptions, refitOnResize, seriesColor, seriesVar } from '../utils/chartTheme';
 import { fmtDate, minus } from '../utils/display';
 import { Menu, MenuItem, Segmented, Swatch, TradingViewCredit } from './ui';
 
@@ -148,7 +148,9 @@ export const NormalizedPerfChart: React.FC<NormalizedPerfChartProps> = ({
     chart.timeScale().subscribeVisibleLogicalRangeChange(later);
     const ro = new ResizeObserver(later);
     ro.observe(el);
+    const stopRefit = refitOnResize(chart, el);
     return () => {
+      stopRefit();
       cancelAnimationFrame(frame);
       ro.disconnect();
       chart.remove();
@@ -218,25 +220,32 @@ export const NormalizedPerfChart: React.FC<NormalizedPerfChartProps> = ({
         })}
         {activeSymbols.length < SERIES_COUNT && left.length > 0 &&
           (adding ? (
-            <select
-              className="input perf-add"
-              autoFocus
-              defaultValue=""
-              aria-label="Add a ticker or index to the chart"
-              onBlur={() => setAdding(false)}
-              onKeyDown={(e) => {
-                if (e.key !== 'Escape') return;
-                e.preventDefault();
-                setAdding(false);
-              }}
-              onChange={(e) => {
-                onChangeSymbols([...activeSymbols, e.target.value]);
-                setAdding(false);
-              }}
-            >
-              <option value="" disabled>Choose…</option>
-              {left.map((o) => <option key={o.code} value={o.code}>{o.code}, {o.label}</option>)}
-            </select>
+            <>
+              <input
+                className="input perf-add"
+                autoFocus
+                list="perf-choices"
+                autoComplete="off"
+                placeholder="Ticker or index"
+                aria-label="Add a ticker or index to the chart"
+                onBlur={() => setAdding(false)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Escape') return;
+                  e.preventDefault();
+                  setAdding(false);
+                }}
+                onChange={(e) => {
+                  // Only a complete code adds a line, so typing FPT never stops at another F.
+                  const typed = e.target.value.trim().toUpperCase();
+                  if (!left.some((o) => o.code === typed)) return;
+                  onChangeSymbols([...activeSymbols, typed]);
+                  setAdding(false);
+                }}
+              />
+              <datalist id="perf-choices">
+                {left.map((o) => <option key={o.code} value={o.code}>{o.label === o.code ? 'Index' : o.label}</option>)}
+              </datalist>
+            </>
           ) : (
             <button type="button" className="perf-compare" onClick={() => setAdding(true)}>
               <Plus size={15} /> Compare

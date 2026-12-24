@@ -116,7 +116,7 @@ export function marginText(row: ScorecardRow): string {
 /** An alert as a sentence. Figures are the ones in the alert's own title. */
 export function alertSentence(a: RiskAlert): { text: string; note?: string } {
   const tier = /([A-E]) -> ([A-E]) \(Margin cut ([\d.]+%) -> ([\d.]+%)\)/.exec(a.title);
-  if (tier) return { text: `Level ${tier[1]} to ${tier[2]}, margin cut from ${tier[3]} to ${tier[4]}`, note: `score ${fmtNum(a.value, 1)}` };
+  if (tier) return { text: `Level ${tier[1]} to ${tier[2]}, suggested margin down from ${tier[3]} to ${tier[4]}`, note: `score ${fmtNum(a.value, 1)}` };
   const jump = /([+-][\d.]+) pts/.exec(a.title);
   if (a.alert_type === 'SCORE_SPIKE_5D' && jump) {
     return { text: `Risk score ${jump[1].startsWith('-') ? 'fell' : 'rose'} ${jump[1].slice(1)} points in 5 sessions` };

@@ -103,6 +103,8 @@ export const PipelineView: React.FC<{ bundle: DashboardBundle }> = ({ bundle }) 
   const state = overall(runs, summary.success_rate_pct, unknown, stale);
   const checks = useMemo(() => [...new Set(sample.map((q) => q.check_name))].sort(), [sample]);
   const rows = sample.filter((q) => check === 'ALL' || q.check_name === check);
+  const newest = summary.total_quarantined > sample.length ? `the newest ${sample.length} of ${fmtInt(summary.total_quarantined)}` : null;
+  const shown = check === 'ALL' ? newest && `Showing ${newest}` : `${rows.length} of ${newest ?? sample.length} shown`;
   const collected = vnTime(audit?.last_incremental_ran_at_utc);
   const built = vnTime(meta.generated_at);
 
@@ -155,7 +157,7 @@ export const PipelineView: React.FC<{ bundle: DashboardBundle }> = ({ bundle }) 
 
         <StatStrip label="Latest run">
           <span>Steps succeeded <b>{summary.success_rate_pct == null ? 'Unknown' : `${summary.success_rate_pct.toFixed(1)}%`}</b></span>
-          <span>Rows processed <b>{fmtInt(summary.total_rows_processed)}</b></span>
+          <span><Term plain tip="Rows kept after the checks. Rows set aside are not in this number.">Rows processed</Term> <b>{fmtInt(summary.total_rows_processed)}</b></span>
           <span>Set aside <b>{fmtInt(summary.total_quarantined)}</b>{!phone && summary.total_repaired != null && <span className="muted">{fmtInt(summary.total_repaired)} repaired</span>}</span>
           <span>Average step <b>{summary.avg_duration_s == null ? 'Unknown' : `${summary.avg_duration_s.toFixed(2)} s`}</b></span>
         </StatStrip>
@@ -209,13 +211,13 @@ export const PipelineView: React.FC<{ bundle: DashboardBundle }> = ({ bundle }) 
             level="supporting"
             autoHeight
             maximizable={!phone}
-            subtitle={summary.total_quarantined > sample.length ? `${sample.length} of ${fmtInt(summary.total_quarantined)} shown` : undefined}
+            subtitle={shown}
             info="Prices that failed a check. They are kept apart from the scores. A repaired row was replaced with the second source’s figures."
             actions={
               checks.length > 1 ? (
                 <Select aria-label="Failed check" value={check} onChange={(e) => setCheck(e.target.value)}>
                   <option value="ALL">All checks</option>
-                  {checks.map((c) => <option key={c} value={c}>{spaced(c)}</option>)}
+                  {checks.map((c) => <option key={c} value={c}>{CHECKS[c] ?? spaced(c)}</option>)}
                 </Select>
               ) : undefined
             }

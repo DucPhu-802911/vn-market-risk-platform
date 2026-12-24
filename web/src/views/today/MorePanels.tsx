@@ -4,7 +4,8 @@ import type { DashboardBundle, FunctionCode, RiskTier } from '../../types/market
 import { Signed } from '../security/Signed';
 import { Button, StateBlock, StatusLabel, Table, Term, TierBadge, rowAction } from '../../components/ui';
 import { fmtBn, fmtInt, fmtNum, fmtPct, fmtScore, signClass } from '../../utils/format';
-import { fmtDate, minus, plural } from '../../utils/display';
+import { fmtDate, minus, plural, readable, writtenAt } from '../../utils/display';
+import { scenarioLabel, scopeLabel, shockText } from '../../utils/stressText';
 
 /** Panels that are off by default and can be added under Customize. */
 
@@ -18,7 +19,7 @@ export const IndicesPanel: React.FC<{ bundle: DashboardBundle; symbols: string[]
     <>
       <Table>
         <thead>
-          <tr><th>On chart</th><th>Index</th><th className="num">Last</th><th className="num">1 day</th><th className="num">Year to date</th></tr>
+          <tr><th><span className="sr-only">On chart</span></th><th>Index</th><th className="num">Last</th><th className="num">1 day</th><th className="num"><abbr title="Year to date">YTD</abbr></th></tr>
         </thead>
         <tbody>
           {indices.map((i) => {
@@ -109,7 +110,7 @@ export const FactorPanel: React.FC<{ bundle: DashboardBundle; onSelectTicker: (t
   );
 };
 
-export const StressPanel: React.FC<{ bundle: DashboardBundle; onNavigate: (fn: FunctionCode) => void }> = ({ bundle, onNavigate }) => {
+export const StressPanel: React.FC<{ bundle: DashboardBundle; onOpenScenario: (id: string) => void }> = ({ bundle, onOpenScenario }) => {
   const { scenarios, book_summary: book } = bundle.stress_test;
   return (
     <>
@@ -124,8 +125,8 @@ export const StressPanel: React.FC<{ bundle: DashboardBundle; onNavigate: (fn: F
         </thead>
         <tbody>
           {scenarios.map((s) => (
-            <tr key={s.id} {...rowAction(() => onNavigate('STRS'), `Open Stress Test, ${s.name}`)}>
-              <td>{s.name}<div className="exchange">Shock {minus(String(s.shock_pct))}%, floor lock {plural(s.floor_lock_days, 'day')}, {s.target_sector}</div></td>
+            <tr key={s.id} {...rowAction(() => onOpenScenario(s.id), `Open Stress Test, ${scenarioLabel(s)}`)}>
+              <td title={s.name}>{scenarioLabel(s)}<div className="exchange">{shockText(s.shock_pct)}{s.replay_window ? ' on average' : ''}, {scopeLabel(s.target_sector).toLowerCase()}{s.floor_lock_days > 0 && `, ${plural(s.floor_lock_days, 'session')} at the floor without buyers`}</div></td>
               <td className="num">{fmtInt(s.accounts_called)}</td>
               <td className="num">{fmtInt(s.accounts_force_sell)}</td>
               <td className="num">{fmtBn(s.shortfall_bn_vnd, 2)}</td>
@@ -148,15 +149,15 @@ export const BriefPanel: React.FC<{ bundle: DashboardBundle; onNavigate: (fn: Fu
   return (
     <div className="brief-card">
       <div className="more-line">
-        <span className="muted">{fmtDate(b.date)}, 07:30</span>
+        <span className="muted">Session of {fmtDate(b.date)}, {writtenAt(b.generated_at)}</span>
         <Term plain tip={ok ? 'Every figure in this text was found in the source data.' : 'Some figures in this text were not found in the source data.'}>
           <StatusLabel tone={ok ? 'ok' : 'danger'} icon={ok ? <CircleCheck size={15} /> : <ShieldAlert size={15} />}>
             {ok ? 'Figures checked' : 'Figures not verified'}
           </StatusLabel>
         </Term>
       </div>
-      <h3>{b.headline}</h3>
-      <p>{b.guarded_summary.text}</p>
+      <h3>{readable(b.headline)}</h3>
+      <p>{readable(b.guarded_summary.text)}</p>
       <div className="more-line">
         <span>
           {b.top_sectors[0] && <>Best sector {b.top_sectors[0].sector} <Signed value={b.top_sectors[0].change_pct} digits={1} /></>}

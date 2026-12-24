@@ -272,6 +272,13 @@ _UNSET: Any = object()
 # ---------------------------------------------------------------------------
 # Core Task 6 interface: build_desk_state
 # ---------------------------------------------------------------------------
+def _workspace_run_is_newer(repo: Any | None, workspace_id: UUID, source_run_id: UUID | None, as_of: date) -> bool:
+    if repo is None or source_run_id is None:
+        return False
+    items = repo.page("desk_runs", workspace_id, cursor=None, limit=1, filters={"id": source_run_id}).get("items") or []
+    return bool(items) and _to_date(str(items[0]["as_of"])[:10]) > as_of
+
+
 def _allow_post_session_approval(source_kind: Any, as_of: date, *, is_recompute: bool) -> bool:
     """Whether a policy approved after ``as_of`` may drive its call list: live state only, never a past session."""
     from risk.desk.contracts import PolicySourceKind, latest_closed_session_vn
@@ -638,10 +645,15 @@ def build_desk_state(
     )
     disclosure_digest = _canonical_sha256(causal_disclosures)
 
-    # Build proposals on daily publish; skip proposal refresh on approval call-recompute / historical jobs.
+    # An approval job rebuilds the proposals too: their "current" ratio comes from the policy it just replaced.
+    # Never for a historical policy, and never behind a newer session the workspace already holds.
+    rebuild_proposals = not historical_policy_only and (
+        job_uuid is None
+        or not _workspace_run_is_newer(active_repo, ws_uuid, resolved_expected_source_run_id, effective_as_of)
+    )
     proposal_drafts = None
     proposal_rows: list[dict[str, Any]] | None = None
-    if not is_recompute:
+    if rebuild_proposals:
         proposal_drafts = build_proposals(
             effective_as_of,
             tiers,
@@ -674,7 +686,7 @@ def build_desk_state(
         "official_ineligible": inelig_records,
         "official_list_coverage": official_list_coverage,
     }
-    if not is_recompute:
+    if rebuild_proposals:
         hash_payload["base_policy_id"] = str(policy_snapshot.version.id)
         hash_payload["proposal_digest"] = _canonical_sha256(proposal_rows)
     else:
@@ -878,7 +890,8 @@ def build_desk_state(
         },
     }
 
-    memo_eligible = job_uuid is None and not historical_policy_only and proposal_rows is not None
+    # A new policy changes the day's figures, so its approval job writes a new memo draft as well.
+    memo_eligible = proposal_rows is not None
     memo_kwargs = dict(
         workspace_id=ws_uuid,
         as_of=call_snapshot.as_of,

@@ -18,7 +18,7 @@ export function describeAlert(a: Pick<RiskAlert, 'ticker' | 'alert_type' | 'titl
   const ratio = /Margin cut ([\d.]+%) -> ([\d.]+%)/.exec(a.title);
   if (a.alert_type === 'TIER_DOWNGRADE' && ratio) {
     return {
-      text: <>Margin cut {ratio[1]} <ArrowRight size={18} className="inline-arrow" aria-label="to" /> {ratio[2]}</>,
+      text: <>Suggested margin {ratio[1]} <ArrowRight size={18} className="inline-arrow" aria-label="to" /> {ratio[2]}</>,
       icon: <TriangleAlert {...icon} />,
       tone: ratio[2] === '0%' ? 'danger' : 'warn',
     };
@@ -61,7 +61,7 @@ export function alertRule(a: RiskAlert, bundle: DashboardBundle): { observed: st
       const level = from && to ? `level ${from} to ${to}` : undefined;
       // E is also given for low turnover, whatever the score. That is the cause when a higher score holds a better level.
       const byTurnover = to === 'E' && (a.value <= a.threshold || bundle.scorecard.some((r) => r.risk_tier !== 'E' && r.risk_score > a.value));
-      if (!byTurnover) return { observed: `Risk score ${fmtScore(a.value)}`, limit: `Above ${trim(a.threshold)}`, level };
+      if (!byTurnover) return { observed: a.value <= a.threshold ? `Risk score just above ${trim(a.threshold)}` : `Risk score ${fmtScore(a.value)}`, limit: `Above ${trim(a.threshold)}`, level };
       const row = a.date === bundle.meta.as_of_date ? bundle.scorecard.find((r) => r.ticker === a.ticker) : undefined;
       return { observed: row ? `Turnover ${fmtNum(row.adtv_20d_bn_vnd, 2)} bn VND a day` : 'Low turnover', limit: 'Lending minimum', level };
     }

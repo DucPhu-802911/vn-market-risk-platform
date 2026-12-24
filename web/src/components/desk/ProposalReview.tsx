@@ -1,10 +1,10 @@
 import React from 'react';
 import { ArrowRight, Lock } from 'lucide-react';
-import type { DecisionRow, DeskRole, ProposalRow } from '../../types/desk';
+import type { BatchRow, DecisionRow, DeskRole, ProposalRow } from '../../types/desk';
 import { formatRatioPct, isRegulatoryProposal, parseDecimalRatio, parseProbability } from '../../types/desk';
-import { Choice, Notice, Select, Textarea, TierBadge } from '../ui';
+import { Button, Choice, Notice, Select, Textarea, TierBadge } from '../ui';
 import { fmtDate } from '../../utils/display';
-import { PROPOSAL_STATUS, Reasons, Status, Steps, TickerLink, reasonOf } from './parts';
+import { PROPOSAL_STATUS, Reasons, Status, Steps, TickerLink, reasonOf, shortId } from './parts';
 
 export interface DecisionDraft {
   choice: 'approve' | 'override';
@@ -16,6 +16,13 @@ export interface DecisionDraft {
 const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' });
 
 export const ALLOWED_RATIOS = ['0', '20', '30', '40', '50'];
+
+/** The same two rules as the database: 0% for an official exclusion, no increase without complete evidence. */
+export function allowedRatios(p: ProposalRow): string[] {
+  if (isRegulatoryProposal(p)) return ['0'];
+  const complete = parseProbability(p.p_ineligible_next) !== null && reasonOf(p, 'evidence_coverage')?.complete === true;
+  return complete ? ALLOWED_RATIOS : ALLOWED_RATIOS.filter((r) => Number(r) <= parseDecimalRatio(p.current_ratio_pct));
+}
 
 const STEP: Record<ProposalRow['status'], number> = {
   proposed: 0, decided: 0, submitted: 1, rejected: 1, approved: 3, exported: 3, superseded: 0,
@@ -73,15 +80,20 @@ export const ProposalReview: React.FC<{
   role: DeskRole;
   /** Signed in as maker and the proposal can still be decided. */
   canDecide: boolean;
+  /** The draft or submitted batch this proposal is in. */
+  inBatch: BatchRow | null;
+  onOpenBatch: (id: string) => void;
   busy: boolean;
   /** Tickers of the same exchange on the desk, and tickers in the Scorecard. */
   peers: number;
   scorecardSize: number;
   known: boolean;
   onOpenTicker?: (ticker: string) => void;
-}> = ({ proposal: p, decision, draft, onDraft, error, role, canDecide, busy, peers, scorecardSize, known, onOpenTicker }) => {
+}> = ({ proposal: p, decision, draft, onDraft, error, role, canDecide, inBatch, onOpenBatch, busy, peers, scorecardSize, known, onOpenTicker }) => {
   const isCut = parseDecimalRatio(p.proposed_ratio_pct) < parseDecimalRatio(p.current_ratio_pct);
-  const override = draft.choice === 'override';
+  const ratios = allowedRatios(p);
+  const official = isRegulatoryProposal(p);
+  const override = draft.choice === 'override' && ratios.length > 0;
   return (
     <>
       <div className="desk-pane-head">
@@ -112,10 +124,13 @@ export const ProposalReview: React.FC<{
       )}
       {canDecide ? (
         <div className="desk-form" data-testid="override-editor">
-          {isRegulatoryProposal(p) && (
+          {official && (
             <Notice tone="danger" icon={<Lock size={18} />}>
-              Official regulatory exclusion: the ratio must be 0%. The database rejects any higher override.
+              Official regulatory exclusion: the exchange does not allow margin on this stock, so the only possible ratio is 0%.
             </Notice>
+          )}
+          {!official && ratios.length < ALLOWED_RATIOS.length && (
+            <Notice tone="warn">The evidence is incomplete, so the ratio cannot go above the current {formatRatioPct(p.current_ratio_pct)}.</Notice>
           )}
           <div role="radiogroup" aria-label="Maker decision">
             <Choice type="radio" name="desk-decision" checked={!override} disabled={busy} label="Accept proposal" onChange={() => onDraft({ ...draft, choice: 'approve' })} />
@@ -125,7 +140,7 @@ export const ProposalReview: React.FC<{
             <div className="field desk-ratio">
               <label htmlFor="desk-new-ratio">New margin ratio</label>
               <Select id="desk-new-ratio" value={draft.ratio} disabled={busy} onChange={(e) => onDraft({ ...draft, ratio: e.target.value })}>
-                {ALLOWED_RATIOS.map((r) => <option key={r} value={r}>{r}%</option>)}
+                {ratios.map((r) => <option key={r} value={r}>{r}%</option>)}
               </Select>
             </div>
           )}
@@ -144,6 +159,11 @@ export const ProposalReview: React.FC<{
           </div>
           <p className="desk-lock"><Lock size={20} strokeWidth={1.8} aria-hidden="true" /> A different reviewer must approve this batch.</p>
         </div>
+      ) : inBatch && role === 'maker' ? (
+        <p className="desk-saved">
+          In {inBatch.status} batch {shortId(inBatch.id)}. {inBatch.status === 'draft' ? 'Discard that batch to change this decision.' : 'The checker decides next.'}{' '}
+          <Button variant="link" onClick={() => onOpenBatch(inBatch.id)}>Open batch</Button>
+        </p>
       ) : (
         !decision && (
           <p className="desk-saved">

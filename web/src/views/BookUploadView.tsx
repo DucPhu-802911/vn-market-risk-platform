@@ -7,7 +7,7 @@ import {
 } from '../components/ui';
 import { analyzeLoanBook, BookAccountRow, BookAnalysisResponse, BookValidationRowError } from '../utils/apiEngine';
 import { BOOK_TEMPLATE_CSV, buildSafeCsv, downloadCsvFile } from '../utils/csvSafety';
-import { fmtDate, minus, plural } from '../utils/display';
+import { fmtDate, listText, minus, plural } from '../utils/display';
 import { fmtInt, fmtNum } from '../utils/format';
 import { scenarioLabel, scopeLabel, sessions } from '../utils/stressText';
 import { useApiHealth } from '../utils/useApiHealth';
@@ -28,7 +28,7 @@ const MAX_ROWS = 500;
 
 const COLUMNS: { name: string; text: string; example: string }[] = [
   { name: 'account_id', text: 'Your account code. Repeat it once per stock held.', example: 'DEMO-0001' },
-  { name: 'ticker', text: 'Stock code on HOSE or HNX.', example: 'HPG' },
+  { name: 'ticker', text: 'Stock code. It must be in the Scorecard, which has the prices and scores.', example: 'HPG' },
   { name: 'quantity', text: 'Number of shares.', example: '20000' },
   { name: 'loan_vnd', text: 'Margin loan in VND for this row.', example: '180000000' },
   { name: 'cash_vnd', text: 'Cash held, in VND. Optional.', example: '25000000' },
@@ -40,6 +40,12 @@ const STATUS: Record<AccountStatus, { label: string; tone: Tone }> = {
   OK: { label: 'OK', tone: 'ok' },
 };
 
+/** Accounts that hold a stock without a score are left out whole; the API says which. */
+type Analysis = BookAnalysisResponse & { left_out?: { accounts: number; rows: number; tickers: string[] } };
+
+// The last result, so visiting another page does not lose it. Memory of this tab only: a reload clears it.
+let kept: { fileName: string; result: Analysis } | null = null;
+
 const bn = (vnd: number) => fmtNum(vnd / 1e9, 2);
 const mn = (vnd: number) => minus(fmtNum(vnd / 1e6, 1));
 
@@ -48,8 +54,8 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
   const { state: apiState, retry } = useApiHealth();
   const freshness = useFreshness(bundle.meta);
   const [busy, setBusy] = useState<boolean>(false);
-  const [fileName, setFileName] = useState<string | null>(null);
-  const [result, setResult] = useState<BookAnalysisResponse | null>(null);
+  const [fileName, setFileName] = useState<string | null>(kept?.fileName ?? null);
+  const [result, setResult] = useState<Analysis | null>(kept?.result ?? null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [rowErrors, setRowErrors] = useState<BookValidationRowError[]>([]);
   const [errorCount, setErrorCount] = useState<number>(0);
@@ -75,6 +81,7 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
     setShowAll(false);
     const res = await analyzeLoanBook(csvText);
     setBusy(false);
+    kept = res.ok ? { fileName: label, result: res.data } : null;
     if (!res.ok) {
       setResult(null);
       setErrorMsg(res.error);
@@ -231,7 +238,7 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
                 <Lock size={17} />
                 <span>
                   The file is never stored. It is read in memory, not written to disk or a database, and not logged. Limits: 5 MB and
-                  20,000 rows. Exports refuse cells that a spreadsheet could run as a formula.
+                  20,000 rows. The result stays in this tab until you reload the page. Exports refuse cells that a spreadsheet could run as a formula.
                 </span>
               </p>
             </div>
@@ -279,6 +286,12 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
 
         {result && s && c && (
           <>
+            {result.left_out && result.left_out.accounts > 0 && (
+              <Notice tone="warn" title={`${plural(result.left_out.accounts, 'account')} left out.`}>
+                {result.left_out.accounts === 1 ? 'It holds' : 'They hold'} {listText(result.left_out.tickers.length > 10 ? [...result.left_out.tickers.slice(0, 9), `${result.left_out.tickers.length - 9} more stocks`] : result.left_out.tickers)}, which {result.left_out.tickers.length === 1 ? 'has' : 'have'} no price and score here.
+                Only the {bundle.scorecard.length} stocks in the Scorecard do. Every other account is below.
+              </Notice>
+            )}
             <StatStrip label="Book summary">
               <span><Term plain tip={`Shares and cash. Cash is ${bn(s.total_cash_vnd)} bn VND. After each stock's margin ratio the collateral counts as ${bn(s.total_haircut_collateral_vnd)} bn VND.`}>Collateral</Term> <b>{bn(s.total_collateral_vnd)} bn VND</b></span>
               <span>Margin loans <b>{bn(s.total_loan_vnd)} bn VND</b></span>
@@ -291,7 +304,7 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
               title="Accounts"
               level="supporting"
               autoHeight
-              subtitle={`${fmtInt(s.force_sell_accounts)} force-sell, ${fmtInt(s.margin_call_accounts)} margin call, ${fmtInt(s.ok_accounts)} OK`}
+              subtitle={`${fmtInt(s.force_sell_accounts)} force-sell, ${fmtInt(s.margin_call_accounts)} margin call, ${fmtInt(s.ok_accounts)} OK. Amounts in mn VND.`}
               info={`Status today, before any shock. Room is the collateral after margin ratios minus the loan; ${plural(s.haircut_breach_accounts, 'account')} ${s.haircut_breach_accounts === 1 ? 'has' : 'have'} borrowed more than the ratios allow.`}
             >
               <div className="book-filters">
@@ -307,8 +320,8 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
                 <Table className="table stacked">
                   <thead>
                     <tr>
-                      <th>Account</th><th>Status</th><th className="num">LTV</th><th className="num">Loan (mn VND)</th><th className="num">Collateral (mn VND)</th>
-                      <th className="num">Cash (mn VND)</th><th className="num">After ratios (mn VND)</th><th className="num">Room (mn VND)</th><th className="num">Positions</th><th>Largest</th>
+                      <th>Account</th><th>Status</th><th className="num">LTV</th><th className="num">Loan</th><th className="num">Collateral</th>
+                      <th className="num">Cash</th><th className="num">After ratios</th><th className="num">Room</th><th className="num">Positions</th><th>Largest</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -417,9 +430,9 @@ export const BookUploadView: React.FC<BookUploadViewProps> = ({ bundle, onSelect
                   </tbody>
                 </Table>
               </Panel>
-              <Panel id="book_tiers" title="By risk level" level="supporting" autoHeight>
+              <Panel id="book_tiers" title="By risk level" level="supporting" autoHeight subtitle="Amounts in mn VND">
                 <Table className="table stacked">
-                  <thead><tr><th>Level</th><th className="num">Positions</th><th className="num">Market value (mn VND)</th><th className="num">After ratio (mn VND)</th><th className="num">Share</th></tr></thead>
+                  <thead><tr><th>Level</th><th className="num">Positions</th><th className="num">Market value</th><th className="num">After ratio</th><th className="num">Share</th></tr></thead>
                   <tbody>
                     {c.by_tier.map((t) => (
                       <tr key={t.tier}>

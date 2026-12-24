@@ -1112,7 +1112,8 @@ class CallPage(DeskModel):
     book_id: UUID | None = None
     run_id: UUID | None = None
     data_mode: str | None = None
-    ltv_basis: str = LtvBasis.APPROVED_COLLATERAL.value
+    # None while the list is being recomputed: there is no snapshot yet, so no basis.
+    ltv_basis: str | None = LtvBasis.APPROVED_COLLATERAL.value
     synthetic: bool = True
     items: list[dict[str, Any]] = Field(default_factory=list)
     next_cursor: str | None = None
@@ -1122,6 +1123,9 @@ class CallPage(DeskModel):
     status_counts: dict[Literal["now", "stress"], dict[str, int]] | None = None
     call_ltv_pct: float | None = None
     force_sell_ltv_pct: float | None = None
+    # What "stress" means in the rows: this many sessions at the daily price limit, in % by exchange.
+    stress_sessions: int | None = None
+    stress_drop_pct: dict[str, float] | None = None
     job_id: UUID | None = None
     job_status: str | None = None
 

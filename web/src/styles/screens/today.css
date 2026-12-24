@@ -41,8 +41,9 @@
 .market-slot { position: relative; }
 .market-handle { position: absolute; z-index: 1; inset: 0 auto 0 0; width: 14px; height: auto; margin: 0; background: radial-gradient(var(--ink-3) 1.5px, transparent 2px) center / 5px 6px; }
 .market-date { gap: 5px !important; }
-.market-breadth { flex: 1 1 290px; }
-.market-breadth .split-bar { min-width: 200px; }
+.market-breadth { flex: 1 1 236px; }
+.stat-strip[aria-label="Market"] > * + *::before { margin: 0 clamp(4px, 0.6vw, 16px) 0 clamp(6px, 0.7vw, 26px); }
+.market-breadth .split-bar { min-width: 140px; }
 .stat-strip .market-date { font-size: var(--fs-data); }
 .stat-strip .market-date b { font-size: var(--fs-strong); }
 .market-card { padding: 4px 11px 14px; }
@@ -55,6 +56,7 @@
 .list.alerts-list button { grid-template-columns: 46px 88px minmax(0, 1fr) auto; min-height: 42.4px; padding: 0 3px 0 4px; }
 @container (max-width: 380px) {
   .list.alerts-list button { grid-template-columns: 30px 50px minmax(0, 1fr) auto; }
+  .alerts-list .alert-text { white-space: normal; line-height: 1.25; }
 }
 .alert-icon { display: grid; justify-self: start; }
 .alert-icon[data-tone='danger'] { color: var(--danger-icon); }
@@ -137,3 +139,7 @@ button.factor-cell[aria-pressed='true'] { background: var(--surface-selected); b
   .perf { height: 330px; padding-left: 10px; }
   [data-panel-id='perf_chart'] .panel-header { flex-wrap: wrap; }
 }
+[data-panel-id='indices'] .table :is(td, th) { padding-inline: 7px; }
+[data-panel-id='indices'] .table :is(td, th):first-child { width: 36px; padding-left: 16px; }
+[data-panel-id='indices'] .table :is(td, th):last-child { padding-right: 16px; }
+[data-panel-id='indices'] abbr { text-decoration: none; }

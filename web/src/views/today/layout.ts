@@ -9,7 +9,7 @@ export const PANEL_NAMES: Record<PanelId, { title: string; about: string }> = {
   cuts: { title: 'Margin cuts to review', about: 'Lower ratios proposed on the Risk Desk' },
   market: { title: 'Market line', about: 'Indices, advancing and falling stocks' },
   perf_chart: { title: 'Relative performance', about: 'Indices and tickers on one scale' },
-  alerts: { title: 'Risk alerts', about: 'Margin cuts, score jumps, floor sessions' },
+  alerts: { title: 'Risk alerts', about: 'Lower suggested margins, score jumps, floor sessions' },
   top_risk: { title: 'Highest risk scores', about: 'Tickers with the highest score' },
   indices: { title: 'Indices and tiers', about: 'All indices, year to date, tickers per tier' },
   sectors: { title: 'Sectors', about: 'Change and average risk by sector' },

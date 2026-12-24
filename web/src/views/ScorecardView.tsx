@@ -7,8 +7,9 @@ import { SuspendedLabel, VenueChangeNotice, isSuspended } from '../components/Ve
 import {
   Bar, Button, Choice, Drawer, InfoTip, PageHeader, Panel, SearchInput, Segmented, Select, StateBlock, StatusLabel, Term, TierBadge, rowAction,
 } from '../components/ui';
+import { EVENT_LABELS } from '../utils/deskState';
 import { useDeskOverview } from '../utils/deskOverview';
-import { fmtDate, minus, plural } from '../utils/display';
+import { fmtDate, foldText, minus, plural } from '../utils/display';
 import { exportToCsv, fmtInt, fmtNum, fmtPct, fmtScore } from '../utils/format';
 import { useQueryParam } from '../utils/route';
 import { PHONE, useMediaQuery } from '../utils/useMediaQuery';
@@ -24,6 +25,8 @@ const COLUMNS_KEY = 'vn_scorecard_columns_v1';
 const OFF_BY_DEFAULT: VisibilityState = {
   company_name: false, change_5d_pct: false, beta_120d: false, vol_ratio_20d: false, floor_streak: false,
 };
+/** Also off on a laptop next to the menu, where the last columns would be cut. Sector has its own filter. */
+const OFF_ON_LAPTOP: VisibilityState = { sector: false, vol_20d: false };
 
 function loadColumns(): VisibilityState {
   try {
@@ -32,7 +35,7 @@ function loadColumns(): VisibilityState {
   } catch {
     // storage blocked or not JSON
   }
-  return OFF_BY_DEFAULT;
+  return window.innerWidth < 1400 ? { ...OFF_BY_DEFAULT, ...OFF_ON_LAPTOP } : OFF_BY_DEFAULT;
 }
 
 const signedScore = (v: number) => minus(`${v > 0 ? '+' : ''}${fmtScore(v)}`);
@@ -57,7 +60,9 @@ const ScoreCell: React.FC<{ row: ScorecardRow }> = ({ row }) => (
   </span>
 );
 
-const Official: React.FC<{ row: ScorecardRow }> = ({ row }) => (
+const Official: React.FC<{ row: ScorecardRow }> = ({ row }) => {
+  const reasons = (row.regulatory?.reason_code ?? '').split('|').flatMap((c) => EVENT_LABELS[c]?.toLowerCase() ?? []);
+  return (
   <Term
     plain
     tip={
@@ -66,13 +71,15 @@ const Official: React.FC<{ row: ScorecardRow }> = ({ row }) => (
           On the official non-marginable list{row.regulatory ? ` of ${row.regulatory.exchange}, announced ${fmtDate(row.regulatory.announce_date)}` : ''}. No margin may be lent
           against it, whatever its score.
         </p>
-        {row.regulatory?.reason_text && <p>{row.regulatory.reason_text}</p>}
+        {reasons.length > 0 && <p>Reason: {reasons.join(', ')}.</p>}
+        {row.regulatory?.reason_text && <p>In the exchange’s words: <span lang="vi">{row.regulatory.reason_text}</span></p>}
       </>
     }
   >
     <StatusLabel tone="danger">Not marginable</StatusLabel>
   </Term>
-);
+  );
+};
 
 interface ColumnMeta {
   align?: 'num' | 'mid';
@@ -176,13 +183,13 @@ export const ScorecardView: React.FC<{ bundle: DashboardBundle; onSelectTicker: 
   const bothExchanges = Object.keys(perExchange).length > 1;
 
   const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = foldText(query.trim());
     return scorecard.filter(
       (r) =>
         (exchange === 'ALL' || r.exchange === exchange) &&
         (tier === 'ALL' || r.risk_tier === tier) &&
         (sector === 'ALL' || r.sector === sector) &&
-        (!q || `${r.ticker} ${r.company_name} ${r.exchange} ${r.index_group ?? ''} ${r.sector} ${r.reasons.join(' ')}`.toLowerCase().includes(q))
+        (!q || foldText(`${r.ticker} ${r.company_name} ${r.exchange} ${r.index_group ?? ''} ${r.sector} ${r.reasons.join(' ')}`).includes(q))
     );
   }, [scorecard, query, exchange, tier, sector]);
 

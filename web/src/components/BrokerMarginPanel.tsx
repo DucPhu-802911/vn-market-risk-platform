@@ -1,7 +1,7 @@
 import React from 'react';
 import type { BrokerMarginDebtBundle } from '../types/market';
 import { fmtNum } from '../utils/format';
-import { minus } from '../utils/display';
+import { fmtDate, minus } from '../utils/display';
 import { Bar, Table, rowAction } from './ui';
 
 interface BrokerMarginPanelProps {
@@ -66,7 +66,8 @@ export const BrokerMarginPanel: React.FC<BrokerMarginPanelProps> = ({ data, scor
         </div>
       </div>
       <p className="broker-note">
-        Loans are margin loans plus advances (field {data.metric_field}). {data.source_note} Fetched {data.fetched_at}.
+        <span title={data.source_note}>Loans are margin loans plus advances on share sales, so margin lending alone is smaller.</span>{' '}
+        Source: balance sheets of the brokers on Vietcap IQ, read {fmtDate(data.fetched_at)}.
       </p>
     </div>
   );

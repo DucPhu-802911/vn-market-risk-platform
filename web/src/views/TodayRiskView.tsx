@@ -56,12 +56,13 @@ interface TodayRiskViewProps {
   resetSignal: number;
   onNavigateFn: (fn: FunctionCode) => void;
   onOpenDesk: (ticker?: string) => void;
+  onOpenScenario: (id: string) => void;
   onSelectTicker: (ticker: string) => void;
   onFilterSectorInScorecard: (sector: string) => void;
 }
 
 export const TodayRiskView: React.FC<TodayRiskViewProps> = ({
-  bundle, theme, gridLocked, onToggleGridLock, preset, onSelectPreset, resetSignal, onNavigateFn, onOpenDesk, onSelectTicker,
+  bundle, theme, gridLocked, onToggleGridLock, preset, onSelectPreset, resetSignal, onNavigateFn, onOpenDesk, onOpenScenario, onSelectTicker,
   onFilterSectorInScorecard,
 }) => {
   const phone = useMediaQuery(PHONE);
@@ -194,7 +195,7 @@ export const TodayRiskView: React.FC<TodayRiskViewProps> = ({
     );
     switch (id) {
       case 'cuts':
-        return <CutsPanel desk={desk} marketDate={bundle.meta.as_of_date} holidays={bundle.meta.exchange_holidays} phone={phone} maximized={maximized} onOpenDesk={onOpenDesk} frame={frame} />;
+        return <CutsPanel desk={desk} alerts={bundle.alerts} marketDate={bundle.meta.as_of_date} holidays={bundle.meta.exchange_holidays} phone={phone} maximized={maximized} onOpenDesk={onOpenDesk} frame={frame} />;
       case 'market':
         return (
           <div className="market-slot">
@@ -230,7 +231,7 @@ export const TodayRiskView: React.FC<TodayRiskViewProps> = ({
       case 'factor_matrix':
         return more(null, <FactorPanel bundle={bundle} onSelectTicker={onSelectTicker} />);
       case 'stress':
-        return more(link('Stress Test', 'STRS'), <StressPanel bundle={bundle} onNavigate={onNavigateFn} />);
+        return more(link('Stress Test', 'STRS'), <StressPanel bundle={bundle} onOpenScenario={onOpenScenario} />);
       case 'brief':
         return more(null, <BriefPanel bundle={bundle} onNavigate={onNavigateFn} />);
       case 'broker_debt':

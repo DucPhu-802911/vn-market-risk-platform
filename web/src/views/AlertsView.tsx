@@ -4,13 +4,13 @@ import type { AlertSeverity, DashboardBundle, ExchangeFilter, RiskAlert } from '
 import { StaleNotice } from '../components/StaleNotice';
 import { Button, PageHeader, Panel, SearchInput, Segmented, Select, StatStrip, StateBlock, StatusLabel, rowAction } from '../components/ui';
 import { alertCount, alertRule, describeAlert } from '../utils/alertText';
-import { fmtDate, plural } from '../utils/display';
+import { fmtDate, foldText, plural } from '../utils/display';
 import { useQueryParam } from '../utils/route';
 import { PHONE, useMediaQuery } from '../utils/useMediaQuery';
 import { SEVERITY } from './security/explain';
 
 const TYPES: Record<string, string> = {
-  TIER_DOWNGRADE: 'Margin cut',
+  TIER_DOWNGRADE: 'Lower suggested margin',
   FLOOR_STREAK: 'Floor closes in a row',
   HIGH_RISK_ENTRY: 'Entered high risk',
   SCORE_SPIKE_5D: 'Risk score jump',
@@ -35,13 +35,13 @@ export const AlertsView: React.FC<{ bundle: DashboardBundle; onSelectTicker: (ti
   }, [alerts]);
 
   const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = foldText(query.trim());
     return alerts.filter(
       (a) =>
         (exchange === 'ALL' || exchangeOf.get(a.ticker) === exchange) &&
         (type === 'ALL' || a.alert_type === type) &&
         (severity === 'ALL' || a.severity === severity) &&
-        (!q || `${a.ticker} ${a.sector} ${a.title} ${typeLabel(a.alert_type)}`.toLowerCase().includes(q))
+        (!q || foldText(`${a.ticker} ${a.sector} ${a.title} ${typeLabel(a.alert_type)}`).includes(q))
     );
   }, [alerts, exchangeOf, exchange, type, severity, query]);
 
@@ -108,8 +108,9 @@ export const AlertsView: React.FC<{ bundle: DashboardBundle; onSelectTicker: (ti
             subtitle={cut ? `Newest ${alertCount(bundle)} alerts, ${plural(sessions, 'session')}` : `Last ${plural(sessions, 'session')} with alerts`}
             info={
               <>
-                <p>Rules run on end-of-day data. A stock is compared with its own level five sessions earlier, so one margin cut can appear on several days.</p>
-                <p>Critical means the stock closed at its floor price repeatedly. High is a margin cut or a move into high risk. Medium is worth watching.</p>
+                <p>Rules run on end-of-day data. A stock is compared with its own level five sessions earlier, so one change can appear on several days.</p>
+                <p>A suggested margin comes from the Scorecard. The ratio that applies is decided on the Risk Desk, which can keep it higher or lower.</p>
+                <p>Critical means the stock closed at its floor price repeatedly. High is a lower suggested margin or a move into high risk. Medium is worth watching.</p>
               </>
             }
           >

@@ -25,6 +25,7 @@ MAX_BOOK_ROWS = 20_000
 MAX_REPORTED_ERRORS = 200
 REQUIRED_COLUMNS = ("account_id", "ticker", "quantity", "loan_vnd")
 OPTIONAL_COLUMNS = ("cash_vnd",)
+_TICKER_RE = re.compile(r"^[A-Z0-9]{3,10}$")
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 _FORMULA_PREFIX_RE = re.compile(r"^\s*[=+\-@\t\r]")
 
@@ -63,8 +64,13 @@ def _parse_finite_float(raw: str) -> Optional[float]:
 def parse_and_validate_book_csv(
     raw_bytes: bytes,
     scorecard: Sequence[Dict[str, Any]],
+    unpriced: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """Parse and validate CSV bytes strictly in memory. Raises BookValidationError on any issue."""
+    """Parse and validate CSV bytes strictly in memory. Raises BookValidationError on any issue.
+
+    A well-formed ticker without a score goes to `unpriced` when that list is given; otherwise, and
+    whenever the file has another error, it is an error too.
+    """
     if len(raw_bytes) > MAX_BOOK_BYTES:
         raise BookValidationError(
             f"Upload exceeds maximum size of {MAX_BOOK_BYTES // (1024 * 1024)} MB.",
@@ -120,6 +126,7 @@ def parse_and_validate_book_csv(
         if len(errors) < MAX_REPORTED_ERRORS:
             errors.append({"row": row_no, "field": field, "message": msg})
 
+    without_score: List[Dict[str, Any]] = []
     data_rows_seen = 0
     for row_no, row in enumerate(reader, start=2):
         if not row or all(not cell.strip() for cell in row):
@@ -161,8 +168,11 @@ def parse_and_validate_book_csv(
             add_err(row_no, "ticker", "ticker is required.")
             row_ok = False
         elif ticker not in sc_by_ticker:
-            add_err(row_no, "ticker", f"Unknown ticker '{ticker}' not in active universe.")
             row_ok = False
+            if _TICKER_RE.match(ticker):
+                without_score.append({"row": row_no, "ticker": ticker, "account_id": acc_id})
+            else:
+                add_err(row_no, "ticker", "ticker must be a stock code of 3 to 10 letters or digits.")
 
         qty = _parse_finite_float(qty_s)
         if qty is None or qty <= 0.0:
@@ -196,6 +206,16 @@ def parse_and_validate_book_csv(
                 }
             )
 
+    if without_score and (unpriced is None or total_errors > 0 or not parsed_rows):
+        for item in without_score:
+            add_err(
+                item["row"], "ticker",
+                f"{item['ticker']} has no price and score here. Only the {len(sc_by_ticker)} stocks in the Scorecard do.",
+            )
+        errors.sort(key=lambda e: e["row"])
+    elif unpriced is not None:
+        unpriced.extend(without_score)
+
     if total_errors > 0:
         raise BookValidationError(
             f"Validation failed with {total_errors} error(s) across uploaded rows.",
@@ -227,7 +247,21 @@ def analyze_loan_book_csv(
 
     scorecard: List[Dict[str, Any]] = bundle.get("scorecard", [])
     sc_by_ticker = {str(r["ticker"]).upper(): r for r in scorecard}
-    rows = parse_and_validate_book_csv(raw_bytes, scorecard)
+    unpriced: List[Dict[str, Any]] = []
+    rows = parse_and_validate_book_csv(raw_bytes, scorecard, unpriced)
+    # Without one of its stocks an account would look too risky, so the whole account is left out.
+    left_out = {item["account_id"] for item in unpriced}
+    rows_in_file = len(rows) + len(unpriced)
+    rows = [r for r in rows if r["account_id"] not in left_out]
+    if not rows:
+        raise BookValidationError(
+            "Every account in this file holds a stock without a price and score here.",
+            [
+                {"row": u["row"], "field": "ticker", "message": f"{u['ticker']} is not in the Scorecard."}
+                for u in unpriced[:MAX_REPORTED_ERRORS]
+            ],
+            total_errors=len(unpriced),
+        )
 
     # Aggregate multi-row accounts in memory
     acc_map: Dict[str, Dict[str, Any]] = {}
@@ -519,6 +553,11 @@ def analyze_loan_book_csv(
         },
         "scenarios": scenarios_out,
         "accounts": accounts_out,
+        "left_out": {
+            "accounts": len(left_out),
+            "rows": rows_in_file - len(rows),
+            "tickers": sorted({u["ticker"] for u in unpriced}),
+        },
     }
 
 

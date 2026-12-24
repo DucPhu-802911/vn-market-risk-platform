@@ -31,7 +31,7 @@ export const BATCH_STATUS: Record<BatchStatus, { tone: Tone; label: string }> = 
   approved: { tone: 'ok', label: 'Approved' },
   exported: { tone: 'ok', label: 'Exported' },
   rejected: { tone: 'danger', label: 'Rejected' },
-  invalidated: { tone: 'neutral', label: 'Invalidated' },
+  invalidated: { tone: 'neutral', label: 'Closed' },
 };
 
 export const Status: React.FC<{ of: { tone: Tone; label: string } | undefined; fallback: string }> = ({ of, fallback }) => (

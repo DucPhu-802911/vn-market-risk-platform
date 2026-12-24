@@ -81,10 +81,11 @@ BEGIN
 
     -- A start that raised (for example: Vault secret missing) rolled back its own row; pg_cron still has it.
     INSERT INTO ops.workflow_dispatches (workflow, dispatched_at, cron_run_id, checked_at, ok, error)
-    SELECT coalesce(substring(j.command FROM $re$dispatch_vn_workflow\('([^']+)'$re$), 'unknown'),
+    SELECT CASE WHEN j.command LIKE '%dispatch_queued_desk_refresh%' THEN 'desk_refresh.yml'
+                ELSE coalesce(substring(j.command FROM $re$dispatch_vn_workflow\('([^']+)'$re$), 'unknown') END,
            j.start_time, j.runid, now(), false, left(j.return_message, 200)
     FROM cron.job_run_details j
-    WHERE j.status = 'failed' AND j.command LIKE '%dispatch_vn_workflow%' AND j.start_time > now() - interval '2 days'
+    WHERE j.status = 'failed' AND (j.command LIKE '%dispatch_vn_workflow%' OR j.command LIKE '%dispatch_queued_desk_refresh%') AND j.start_time > now() - interval '2 days'
     ON CONFLICT (cron_run_id) DO NOTHING;
 
     DELETE FROM ops.workflow_dispatches WHERE dispatched_at < now() - interval '30 days';
@@ -93,6 +94,31 @@ BEGIN
 END
 $fn$;
 REVOKE ALL ON FUNCTION ops.check_vn_dispatches() FROM PUBLIC;
+
+-- A checker's approval leaves a queued job in public.desk_jobs. Start its worker within a minute, without needing the
+-- API's own GitHub token. One start per new job, then one retry every 10 minutes for two hours; after that only the
+-- hourly run. Returns NULL when there is nothing to start.
+CREATE OR REPLACE FUNCTION ops.dispatch_queued_desk_refresh()
+RETURNS bigint
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $fn$
+DECLARE
+    v_last timestamptz;
+BEGIN
+    SELECT max(dispatched_at) INTO v_last FROM ops.workflow_dispatches WHERE workflow = 'desk_refresh.yml';
+    IF NOT EXISTS (
+        SELECT 1 FROM public.desk_jobs j
+        WHERE j.kind = 'recompute_calls' AND j.status = 'queued' AND j.attempts < 3
+          AND j.created_at > now() - interval '2 hours'
+          AND (v_last IS NULL OR v_last < j.created_at OR v_last < now() - interval '10 minutes')
+    ) THEN
+        RETURN NULL;
+    END IF;
+    RETURN ops.dispatch_vn_workflow('desk_refresh.yml');
+END
+$fn$;
+REVOKE ALL ON FUNCTION ops.dispatch_queued_desk_refresh() FROM PUBLIC;
 
 -- Read by GET /api/health/schedules. Latest known result per workflow; error texts stay in the database.
 CREATE OR REPLACE FUNCTION public.ops_dispatch_status()
@@ -122,6 +148,10 @@ SELECT cron.schedule('vn-daily-ingest-2', '37 12 * * 1-5', $$SELECT ops.dispatch
 SELECT cron.schedule('vn-phase1-heavy', '17 13 * * 1-5', $$SELECT ops.dispatch_vn_workflow('daily_phase1_heavy.yml')$$);
 SELECT cron.schedule('vn-sandbox-reset', '17 17 * * *', $$SELECT ops.dispatch_vn_workflow('desk_sandbox_reset.yml')$$);
 SELECT cron.schedule('vn-desk-refresh', '23 * * * *', $$SELECT ops.dispatch_vn_workflow('desk_refresh.yml')$$);
+SELECT cron.schedule('vn-desk-queue', '* * * * *', $$SELECT ops.dispatch_queued_desk_refresh()$$);
 SELECT cron.schedule('vn-dispatch-check', '*/10 * * * *', $$SELECT ops.check_vn_dispatches()$$);
+-- vn-desk-queue writes 1,440 rows a day to pg_cron's own log: keep one week.
+SELECT cron.schedule('vn-cron-log-cleanup', '41 18 * * *',
+                     $$DELETE FROM cron.job_run_details WHERE end_time < now() - interval '7 days'$$);
 
 NOTIFY pgrst, 'reload schema';

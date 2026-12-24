@@ -18,6 +18,7 @@ from decimal import Decimal
 from functools import lru_cache
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -72,6 +73,9 @@ from risk.desk.workflow import (
     map_repository_error,
 )
 
+_LOG = logging.getLogger("api.desk")
+
+
 class DeskRoute(APIRoute):
     """Apply no-store to validation errors too; never expose transport internals."""
 
@@ -85,7 +89,10 @@ class DeskRoute(APIRoute):
                 response = JSONResponse(status_code=422, content={"detail": [
                     {"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in exc.errors()
                 ]})
-            except (requests.RequestException, ValidationError):
+            except (requests.RequestException, ValidationError) as exc:
+                # Types and field names only: values may hold account data.
+                fields = [".".join(map(str, e["loc"])) for e in exc.errors()] if isinstance(exc, ValidationError) else []
+                _LOG.error("Desk request failed with %s %s on %s", type(exc).__name__, fields, request.url.path)
                 response = JSONResponse(status_code=503, content={"detail": "Desk service unavailable"})
             except HTTPException as exc:
                 response = JSONResponse(status_code=exc.status_code, content={"detail": exc.detail},
@@ -177,6 +184,12 @@ def _enforce_mutation_rate_limit(
         )
 
 
+def _not_dispatched(job_id: UUID, why: str) -> bool:
+    """Say in the server log why the API did not start the worker; the job stays queued for pg_cron."""
+    _LOG.warning("Desk refresh job %s not started by the API: %s", job_id, why)
+    return False
+
+
 def dispatch_desk_refresh(
     job_id: UUID,
     *,
@@ -189,7 +202,7 @@ def dispatch_desk_refresh(
 
     Returns ``True`` when GitHub Actions accepts the dispatch, or ``False`` when throttled,
     unconfigured, or unreachable. The job is already persisted in ``desk_jobs``, so returning
-    ``False`` never loses work; the hourly recovery cron drains queued jobs.
+    ``False`` never loses work: pg_cron looks for queued jobs every minute (ops/SCHEDULES.md).
     """
     job_uuid = job_id if isinstance(job_id, UUID) else UUID(str(job_id))
     token = (
@@ -202,7 +215,7 @@ def dispatch_desk_refresh(
     )
     ref = os.getenv("DESK_GITHUB_REF", "main").strip() or "main"
     if not token or not repo_slug or not _GITHUB_REPO_RE.fullmatch(repo_slug):
-        return False
+        return _not_dispatched(job_uuid, "DESK_GITHUB_DISPATCH_TOKEN or DESK_GITHUB_REPOSITORY is not set")
 
     cfg = _load_lifecycle_config()
     min_interval = int(cfg.get("dispatch_min_interval_seconds", 600))
@@ -222,10 +235,10 @@ def dispatch_desk_refresh(
                     "p_now": now if now is not None else _utc_now(),
                 },
             )
-        except Exception:  # noqa: BLE001
-            return False
+        except Exception as exc:  # noqa: BLE001
+            return _not_dispatched(job_uuid, f"rate limit check failed ({type(exc).__name__})")
         if not isinstance(quota, dict) or quota.get("allowed") is not True:
-            return False
+            return _not_dispatched(job_uuid, "dispatch limit reached for this workspace")
 
     http = session if session is not None else requests.Session()
     url = f"https://api.github.com/repos/{repo_slug}/actions/workflows/{workflow_file}/dispatches"
@@ -240,9 +253,10 @@ def dispatch_desk_refresh(
             json={"ref": ref, "inputs": {"job_id": str(job_uuid)}},
             timeout=_DISPATCH_TIMEOUT_SECONDS,
         )
-    except Exception:  # noqa: BLE001
-        return False
-    return 200 <= int(getattr(resp, "status_code", 500)) < 300
+    except Exception as exc:  # noqa: BLE001
+        return _not_dispatched(job_uuid, f"GitHub could not be reached ({type(exc).__name__})")
+    status = int(getattr(resp, "status_code", 500))
+    return True if 200 <= status < 300 else _not_dispatched(job_uuid, f"GitHub answered {status}")
 
 
 # ---------------------------------------------------------------------------
@@ -702,6 +716,14 @@ def _call_thresholds_pct() -> tuple[float, float]:
     return round(float(stress["call_ltv"]) * 100, 4), round(float(stress["force_sell_ltv"]) * 100, 4)
 
 
+@lru_cache(maxsize=1)
+def _call_stress() -> tuple[int, dict[str, float]]:
+    """The stress every call list row carries, from the same two config files the nightly run uses."""
+    calls = yaml.safe_load(_DESK_WORKFLOW_CONFIG_PATH.read_text(encoding="utf-8"))["calls"]
+    bands = load_risk_config()["price_bands"]
+    return int(calls["stress_sessions"]), {ex: round(float(band) * 100, 4) for ex, band in bands.items()}
+
+
 @desk_router.get("/workspaces/{workspace_id}/calls")
 def get_calls(
     request: Request,
@@ -750,6 +772,7 @@ def get_calls(
     if page.get("next_cursor") is not None:
         page["next_cursor"] = encode_cursor(page["next_cursor"])
     page["call_ltv_pct"], page["force_sell_ltv_pct"] = _call_thresholds_pct()
+    page["stress_sessions"], page["stress_drop_pct"] = _call_stress()
     payload = CallPage.model_validate(page).model_dump(mode="json")
     return _json_response(payload, status_code=202 if payload["status"] == "recomputing" else 200)
 
@@ -998,6 +1021,48 @@ def review_batch(
             payload["dispatched"] = dispatched
             payload["dispatch_status"] = "dispatched" if dispatched else "queued"
     return _json_response(payload, status_code=200)
+
+
+def _maker_action(repo: Any, name: str, params: dict[str, Any]) -> JSONResponse:
+    try:
+        row = repo.rpc(name, params)
+    except DeskRepositoryError as exc:
+        _raise_http(map_repository_error(exc))
+    if not isinstance(row, dict):
+        raise HTTPException(status_code=503, detail="Desk service unavailable", headers=_NO_STORE_HEADERS)
+    return _json_response(row)
+
+
+@desk_router.post("/workspaces/{workspace_id}/batches/{batch_id}/discard")
+def discard_batch(
+    request: Request,
+    workspace_id: UUID,
+    batch_id: UUID,
+    body: SubmitBatchRequest,
+    authorization: str | None = Header(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> JSONResponse:
+    """The maker closes their own draft; the decisions stay. The database makes a retry harmless."""
+    repo, actor, idem_uuid = _require_mutation_context(request, workspace_id, authorization, idempotency_key)
+    return _maker_action(repo, "desk_discard_batch", {
+        "p_workspace_id": workspace_id, "p_actor_id": actor.user_id, "p_batch_id": batch_id,
+        "p_expected_revision": body.expected_revision, "p_request_id": idem_uuid})
+
+
+@desk_router.post("/workspaces/{workspace_id}/proposals/{proposal_id}/reopen")
+def reopen_proposal(
+    request: Request,
+    workspace_id: UUID,
+    proposal_id: UUID,
+    body: SubmitBatchRequest,
+    authorization: str | None = Header(default=None),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> JSONResponse:
+    """After a rejection the maker can decide the same proposal again."""
+    repo, actor, idem_uuid = _require_mutation_context(request, workspace_id, authorization, idempotency_key)
+    return _maker_action(repo, "desk_reopen_proposal", {
+        "p_workspace_id": workspace_id, "p_actor_id": actor.user_id, "p_proposal_id": proposal_id,
+        "p_expected_revision": body.expected_revision, "p_request_id": idem_uuid})
 
 
 # ---------------------------------------------------------------------------
@@ -1668,8 +1733,10 @@ def edit_memo(
         FIXED_MEMO_SECTION_TITLES,
         _scrub_diagnostics,
         _strip_valid_citation_markers,
+        arrange_notes,
         bound_measure_values_from_sections,
         figure_statement_changes,
+        refused_notes,
         validate_memo_output,
     )
 
@@ -1711,12 +1778,22 @@ def edit_memo(
                              "memo_baseline_unavailable")
     # Figures are system-generated: a statement carrying a figure must stay exactly as the guarded
     # generated revision states it (it may be removed or moved, never rewritten); makers edit prose.
-    changed = figure_statement_changes(sections, base_revs[0].get("sections") or [])
+    # Free text becomes a labelled comment below them, so the maker does not need to know the format.
+    baseline = base_revs[0].get("sections") or []
+    sections = arrange_notes(sections, baseline)
+    changed = figure_statement_changes(sections, baseline)
     if changed:
+        refused = [{k: v if _scrub_diagnostics([v], account_ids) else "(an account number)" for k, v in r.items()}
+                   for r in refused_notes(sections, baseline)]
+        first = refused[0]
+        text = first["text"] if len(first["text"]) <= 120 else first["text"][:117].rstrip() + "..."
+        more = f" {len(refused) - 1} more line(s) have the same kind of problem." if len(refused) > 1 else ""
         raise HTTPException(status_code=422, detail={
-            "message": "Statements with figures must be kept verbatim from the generated memo (they may be "
-                       "removed or reordered); add commentary without figures instead.",
+            "message": f"Not saved because of “{first['word']}” in “{text}”. {first['rule']}: those come only from "
+                       f"the data. Take it out and save again. Lines the system wrote can be removed or moved, "
+                       f"not changed.{more}",
             "changed_figure_statements": changed,
+            "refused_comments": refused,
         }, headers=_NO_STORE_HEADERS)
     stored_bindings = bound_measure_values_from_sections(base_revs[0].get("sections") or [], citations)
     # Human maker edits: numeric and citation checks apply, but the uncited prohibition/obligation rule is

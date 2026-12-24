@@ -200,6 +200,9 @@ export interface CallPageResponse {
   status_counts?: Record<'now' | 'stress', Partial<Record<CallStatus, number>>> | null;
   call_ltv_pct?: number | null;
   force_sell_ltv_pct?: number | null;
+  /** The stress of the list: sessions at the daily price limit, in % by exchange. */
+  stress_sessions?: number | null;
+  stress_drop_pct?: Record<string, number> | null;
   job_id: string | null;
   job_status: string | null;
 }
@@ -316,6 +319,14 @@ export function isRegulatoryProposal(proposal: ProposalRow): boolean {
 export function formatVnd(amount: number | null | undefined): string {
   if (amount === null || amount === undefined || !Number.isFinite(amount)) return '—';
   return `VND ${Math.round(amount).toLocaleString('en-US')}`;
+}
+
+/** One decimal, more when rounding would show a whole limit that is not reached: 69.97%, not 70.0% beside OK. */
+export function formatLtvPct(value: number): string {
+  const pct = value * 100;
+  const reaches = (digits: number) => Number(pct.toFixed(digits)) === Math.ceil(pct) && pct < Math.ceil(pct) - 1e-9;
+  const digits = [1, 2, 3].find((d) => !reaches(d)) ?? 4;
+  return `${pct.toFixed(digits)}%`;
 }
 
 export function formatLtvExact(value: number | null | undefined): string {

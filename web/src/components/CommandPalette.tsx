@@ -14,7 +14,7 @@ import {
   FunctionCode,
   ThemeMode,
 } from '../types/market';
-import { plural } from '../utils/display';
+import { foldText, plural } from '../utils/display';
 import { Signed } from '../views/security/Signed';
 import { NAV_GROUPS, SCREEN_TITLES } from './nav';
 import { TierBadge } from './ui';
@@ -57,6 +57,7 @@ const FUNCTIONS: { code: FunctionCode; title: string; desc: string; icon: React.
 ].map(({ code, icon }) => ({ code, icon, title: SCREEN_TITLES[code], desc: DESCRIPTIONS[code] }));
 
 const FN_CODES = new Set<string>(FUNCTIONS.map((f) => f.code));
+const ACTION_CODES = ['THEME', 'RESET', 'SHOCK'];
 
 /**
  * Ranking on top of cmdk's fuzzy scorer:
@@ -70,11 +71,11 @@ const terminalFilter = (value: string, search: string, keywords?: string[]): num
   const q = search.trim().toUpperCase();
   if (!q) return 1;
   const head = value.split(' ')[0].toUpperCase();
-  if (head === q) return FN_CODES.has(head) ? 1 : 0.99;
+  if (head === q) return FN_CODES.has(head) || ACTION_CODES.includes(head) ? 1 : 0.99;
   if (head.startsWith(q)) return FN_CODES.has(head) ? 0.97 : 0.95;
   // Drop cmdk's long tail of scattered-letter matches (`PDR` -> "DXP Doan Xa Port"): below 0.1 the
   // characters only line up across unrelated words.
-  const fuzzy = defaultFilter(value, search, keywords);
+  const fuzzy = defaultFilter(foldText(value), foldText(search), keywords?.map(foldText));
   return fuzzy >= 0.1 ? fuzzy * 0.9 : 0;
 };
 
@@ -125,6 +126,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     q.length > 0 &&
     !FUNCTIONS.some((f) => f.code.startsWith(q)) &&
     bundle.scorecard.some((r) => r.ticker.startsWith(q));
+  // `SHOCK` + Enter runs the stress test instead of opening a ticker whose letters line up.
+  const actionFirst = q.length > 2 && ACTION_CODES.some((c) => c.startsWith(q)) && !tickerFirst;
 
   const securities = (
     <Command.Group key="securities" value="securities" heading={`Tickers in ${bundle.meta.universe_name}`}>
@@ -172,6 +175,56 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     </Command.Group>
   );
 
+  const actions = (
+    <Command.Group key="actions" heading="Actions" value="actions">
+      <Command.Item
+        value="THEME toggle dark terminal classic light"
+        onSelect={() => {
+          onToggleTheme();
+          onClose();
+        }}
+      >
+        <div className="cmdk-row">
+          {theme === 'classic' ? <Moon size={16} /> : <Sun size={16} />}
+          <span>
+            Switch to {theme === 'classic' ? 'dark' : 'light'} theme
+          </span>
+        </div>
+        <span className="fn-code">THEME</span>
+      </Command.Item>
+
+      <Command.Item
+        value="RESET layout grid default workspace"
+        onSelect={() => {
+          onResetGrid();
+          onClose();
+        }}
+      >
+        <div className="cmdk-row">
+          <RotateCcw size={16} />
+          <span>Reset panel layout</span>
+        </div>
+        <span className="fn-code">RESET</span>
+      </Command.Item>
+
+      {quickScenario && (
+        <Command.Item
+          value={`SHOCK run stress test ${quickScenario.name}`}
+          onSelect={() => {
+            onRunQuickStress();
+            onClose();
+          }}
+        >
+          <div className="cmdk-row">
+            <Flame size={16} />
+            <span>Run stress test: {quickScenario.name}</span>
+          </div>
+          <span className="fn-code">SHOCK</span>
+        </Command.Item>
+      )}
+    </Command.Group>
+  );
+
   return (
     <div
       className="cmdk-overlay"
@@ -196,6 +249,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           <Command.List ref={listRef}>
             <Command.Empty>No ticker, screen or sector matches that. Try a symbol such as SHS.</Command.Empty>
 
+            {actionFirst && actions}
             {tickerFirst ? [securities, functions] : [functions, securities]}
 
             <Command.Group heading="Sectors" value="sectors">
@@ -221,53 +275,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               ))}
             </Command.Group>
 
-            <Command.Group heading="Actions" value="actions">
-              <Command.Item
-                value="THEME toggle dark terminal classic light"
-                onSelect={() => {
-                  onToggleTheme();
-                  onClose();
-                }}
-              >
-                <div className="cmdk-row">
-                  {theme === 'classic' ? <Moon size={16} /> : <Sun size={16} />}
-                  <span>
-                    Switch to {theme === 'classic' ? 'dark' : 'light'} theme
-                  </span>
-                </div>
-                <span className="fn-code">THEME</span>
-              </Command.Item>
-
-              <Command.Item
-                value="RESET layout grid default workspace"
-                onSelect={() => {
-                  onResetGrid();
-                  onClose();
-                }}
-              >
-                <div className="cmdk-row">
-                  <RotateCcw size={16} />
-                  <span>Reset panel layout</span>
-                </div>
-                <span className="fn-code">RESET</span>
-              </Command.Item>
-
-              {quickScenario && (
-                <Command.Item
-                  value={`SHOCK run stress test ${quickScenario.name}`}
-                  onSelect={() => {
-                    onRunQuickStress();
-                    onClose();
-                  }}
-                >
-                  <div className="cmdk-row">
-                    <Flame size={16} />
-                    <span>Run stress test: {quickScenario.name}</span>
-                  </div>
-                  <span className="fn-code">SHOCK</span>
-                </Command.Item>
-              )}
-            </Command.Group>
+            {!actionFirst && actions}
           </Command.List>
 
           <div className="cmdk-footer">

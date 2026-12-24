@@ -43,6 +43,9 @@ const SOURCE_LABELS: Record<string, string> = {
 const STATUS_TONE: Record<string, Tone> = {
   draft: 'neutral', submitted: 'info', approved: 'ok', rejected: 'danger', superseded: 'neutral',
 };
+/** Notes written by the database name records by their id, which says nothing to a reader. */
+const withoutIds = (note: string) => note.replace(/\s*\b(?:memo|run|batch|policy)?\s*[0-9a-f]{8}-[0-9a-f-]{27}/gi, '').trim();
+
 const SKIP_REASONS: Record<string, string> = {
   existing_demo_memo_protected: 'someone already worked on this memo',
 };
@@ -392,11 +395,25 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         setNotice(`No memo was made: ${err.message}`);
         return;
       }
-      if (err.status === 409) {
-        setConflictBanner(
-          `Not saved: the memo changed meanwhile (409). ${err.message} It was reloaded; your unsaved text is kept.`
+      if (label === 'draft' && err.status === 409) {
+        // Nothing was being edited, so there is nothing "unsaved" to speak of.
+        setNotice(
+          err.code === 'calls_recomputing'
+            ? 'No draft yet: the call list is being rebuilt for the new policy. A new draft comes with it in a few minutes.'
+            : `No draft was made (409): ${err.message}`
         );
         void loadList(selectedId);
+        return;
+      }
+      if (err.status === 409) {
+        setConflictBanner(
+          `Not saved: the memo changed meanwhile (409). ${err.message} It was reloaded${label === 'edit' ? '; your unsaved text is kept' : ''}.`
+        );
+        void loadList(selectedId);
+        return;
+      }
+      if (label === 'edit' && err.status === 422 && err.message.startsWith('Not saved')) {
+        setErrorBanner(err.message);
         return;
       }
       const prefix: Record<number, string> = {
@@ -438,7 +455,8 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
 
   // Actions apply only to the memo whose detail is loaded for the current selection.
   const detailReady = memo !== null && memo.id === selectedId;
-  const writable = Boolean(accessToken) && !isStaleOffline;
+  // A timeout does not take the buttons away: a second try is safe (same idempotency key) and the server decides.
+  const writable = Boolean(accessToken);
   const canDraft = writable && (role === 'maker' || role === 'checker');
   // The draft request has no session in its body (the API picks the latest): only allow it once the
   // selection is known — its detail is loaded, or the list loaded successfully and is empty.
@@ -764,6 +782,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
         <div className="memo-layout">
           <article className="memo-body" lang="vi">
             <h3>{memo.title}</h3>
+            <p lang="en" className="muted">This memo is written in Vietnamese.</p>
             {memo.status === 'rejected' && memo.checker_reason && (
               <div lang="en"><Notice tone="warn" title="The checker rejected this memo:">{memo.checker_reason}</Notice></div>
             )}
@@ -818,6 +837,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
             {isMaker && editable && (
               editing ? (
                 <div className="desk-form">
+                  <p>Type your comment on a new line. It is saved as a note (“Ghi chú”) below the lines the system wrote. Comments cannot contain figures or totals.</p>
                   <Input placeholder="Edit note (optional)" aria-label="Edit note" disabled={busy !== null} value={editNote} onChange={(e) => setEditNote(e.target.value)} />
                   <div className="desk-buttons">
                     <Button variant="primary" busy={busy === 'edit'} disabled={busy !== null} onClick={() => void onSaveEdit()}>Save changes</Button>
@@ -862,7 +882,7 @@ export const MemoPanel: React.FC<MemoPanelProps> = ({
                         <span>
                           {SOURCE_LABELS[r.source_kind] ?? r.source_kind} by {r.editor_role}
                           <small title={r.created_at}>{fmtStamp(r.created_at)}</small>
-                          {r.edit_note && <small>“{r.edit_note}”</small>}
+                          {r.edit_note && <small>“{withoutIds(r.edit_note)}”</small>}
                         </span>
                       </li>
                     ))}

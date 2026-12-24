@@ -2588,7 +2588,7 @@ def test_canonical_call_rows_report_exchange_split_as_unavailable() -> None:
     assert ew["by_exchange"] == {} and ew["exchange_attribution"] == "unavailable"
     assert ew["exchange_unattributed_accounts"] == 4
     md = build_deterministic_memo(ctx).rendered_markdown
-    assert "Phân bổ theo sàn: chưa có dữ liệu sàn của tài khoản" in md
+    assert "Phân bổ theo sàn: không tách được" in md
 
 
 def test_partially_attributed_exchange_split_is_labelled_incomplete() -> None:
