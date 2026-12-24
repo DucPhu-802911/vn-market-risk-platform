@@ -369,7 +369,7 @@ export const AuditPanel: React.FC<AuditPanelProps> = ({
           options={[
             { value: 'audit', label: 'Audit log' },
             { value: 'policies', label: `Policy history (${policies.length})` },
-            { value: 'exports', label: `My exports (${sessionExports.length})` },
+            { value: 'exports', label: `Exports by me (${sessionExports.length})` },
           ]}
         />
         <div className="desk-buttons">
