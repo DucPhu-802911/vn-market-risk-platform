@@ -6,7 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-function loadClient(fetch) {
+function loadClient(fetch, window = { setTimeout, clearTimeout }) {
   const filename = path.resolve(__dirname, '../src/utils/deskApi.ts');
   const source = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -19,7 +19,7 @@ function loadClient(fetch) {
       createElement: () => ({ click() {}, remove() {} }),
       body: { appendChild() {} },
     },
-    window: { setTimeout, clearTimeout },
+    window,
   }, { filename });
   return exports;
 }
@@ -1132,4 +1132,15 @@ test('each stock counts once: its newest proposal', () => {
   const rows = [row('VPX', '2026-12-23', 1, 'rejected'), row('VPX', '2026-12-23', 2, 'proposed'), row('PNJ', '2026-12-23', 3, 'proposed'),
     row('PNJ', '2026-12-22', 9, 'approved'), row('HSL', '2026-12-23', 1, 'proposed')];
   assert.deepEqual(Array.from(newestPerTicker(rows), (r) => r.id), ['VPX2026-12-232', 'PNJ2026-12-233', 'HSL2026-12-231']);
+});
+
+test('a save waits longer than a read, and a timed-out save does not claim that nothing happened', async () => {
+  const limits = [];
+  const never = (url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('', 'AbortError'))));
+  const api = loadClient(never, { setTimeout: (fn, ms) => { limits.push(ms); return setTimeout(fn, 5); }, clearTimeout });
+  await assert.rejects(api.fetchBatches('ws1'), (error) => /timed out. Please try again/.test(error.message));
+  await assert.rejects(api.decideProposal('ws1', 'p1', { action: 'approve', expected_revision: 1 }, 'token', 'key'),
+    (error) => error.status === 503 && /may have gone through/.test(error.message));
+  assert.equal(limits.length, 2);
+  assert.ok(limits[1] > limits[0], String(limits));
 });
