@@ -11,7 +11,7 @@ import json
 import os
 import re
 import time
-from typing import Any, Awaitable, Dict, List, Optional, Set
+from typing import Any, Awaitable, Dict, List, Optional, Set, Tuple
 
 from brief.llm_summary import extract_numeric_tokens, gemini_model_chain
 from rag.agent import _numbers_from, answer_language, with_history
@@ -73,11 +73,11 @@ _CHAIR_RULES = (
     "You are Risk_Committee_Chair. Synthesize the quantitative tool data from Quant_Risk_Analyst and legal passages "
     "from Compliance_Officer into a concise Margin Committee Memo (under 170 words, plain text and '-' bullets only). "
     "{language} "
-    "If a ticker has regulatory_ineligible=true it is on the exchange's official non-marginable list: state that first, "
-    "with margin ratio 0% and its [ref], whatever its tier. "
+    "If the data says a ticker is on the exchange's official non-marginable list, state that first, with margin ratio 0% "
+    "and its citation number, whatever its tier. "
     "If the Risk Desk proposes a cut or removal, the stance must say so and take a position on it. "
-    "Never show field names such as regulatory_ineligible or amihud_20d: say it in words, pick the figures that matter "
-    "instead of listing all, and write Vietnamese with its accents. "
+    "Answer the user's question in the first sentence. Under the findings use at most five figures, the ones that decide "
+    "the question, each in a sentence with its unit (the unit is in brackets after the name). "
     "Strict rules: copy every number VERBATIM with exact decimals from tool outputs (e.g. write 39.75, NEVER round "
     "39.75 to 39.7; never compute sums/differences; never use numbered lists like 1. 2. 3.). "
     "End your response with the exact token COMMITTEE_DECISION_FINAL on its own line."
@@ -85,10 +85,10 @@ _CHAIR_RULES = (
 
 _CHAIR_LANGUAGE = {
     True: ("Write the whole memo in English, even where the legal passages are in Vietnamese. Use these three headings: "
-           "'- Risk findings:', '- Regulatory basis:' with [ref] citations (and any amendment/status caveat), "
+           "'- Risk findings:', '- Regulatory basis:' citing the passages by their number, like [1] (and any amendment/status caveat), "
            "'- Margin stance:' (maintain / tighten / monitor)."),
     False: ("Viết toàn bộ biên bản bằng tiếng Việt có dấu, kể cả khi dữ liệu và các lượt trước bằng tiếng Anh. Dùng đúng ba "
-            "đề mục: '- Rủi ro định lượng:', '- Cơ sở pháp lý:' kèm trích dẫn [ref] (và lưu ý sửa đổi, hiệu lực nếu có), "
+            "đề mục: '- Rủi ro định lượng:', '- Cơ sở pháp lý:' trích dẫn theo số của đoạn luật, ví dụ [1] (và lưu ý sửa đổi, hiệu lực nếu có), "
             "'- Quan điểm về ký quỹ:' (giữ nguyên / thắt chặt / theo dõi)."),
 }
 
@@ -96,6 +96,53 @@ _CHAIR_LANGUAGE = {
 def _chair_prompt(english: bool) -> str:
     return _CHAIR_RULES.replace("{language}", _CHAIR_LANGUAGE[english])
 
+
+#: Names the model sees instead of the field names: (English, Vietnamese). Left out: "" in both.
+_LABELS: Dict[str, Tuple[str, str]] = {
+    "risk_score": ("risk score", "điểm rủi ro"),
+    "risk_tier": ("risk tier", "hạng rủi ro"),
+    "prev_tier_5d": ("risk tier 5 days ago", "hạng rủi ro 5 phiên trước"),
+    "score_change_5d": ("score change in 5 days (points)", "điểm rủi ro thay đổi trong 5 phiên (điểm)"),
+    "suggested_margin_ratio": ("margin ratio the score suggests (%)", "tỷ lệ ký quỹ theo điểm rủi ro (%)"),
+    "close": ("closing price (thousand VND)", "giá đóng cửa (nghìn đồng)"),
+    "change_1d_pct": ("price change in the last session (%)", "giá thay đổi trong phiên gần nhất (%)"),
+    "vol_20d": ("20-day volatility (%)", "biến động 20 phiên (%)"),
+    "beta_120d": ("120-day beta", "beta 120 phiên"),
+    "adtv_20d_bn_vnd": ("20-day average trading value (bn VND)", "giá trị giao dịch bình quân 20 phiên (tỷ đồng)"),
+    "max_drawdown_250d": ("largest fall in 250 days (%)", "mức giảm lớn nhất trong 250 phiên (%)"),
+    "floor_streak": ("floor-price sessions in a row", "số phiên giảm sàn liên tiếp"),
+    "floor_days_60d": ("floor-price sessions in 60 days", "số phiên giảm sàn trong 60 phiên"),
+    "days_to_liquidate": ("days needed to sell the position", "số ngày cần để bán hết"),
+    "regulatory_ineligible": ("on the exchange's official non-marginable list", "thuộc danh sách không được ký quỹ của Sở"),
+    "top_risk_drivers": ("main reasons", "nguyên nhân chính"),
+    "as_of_date": ("session", "phiên"), "as_of": ("session", "phiên"),
+    "current_ratio_pct": ("margin ratio now (%)", "tỷ lệ ký quỹ hiện tại (%)"),
+    "proposed_ratio_pct": ("proposed margin ratio (%)", "tỷ lệ ký quỹ đề xuất (%)"),
+    "chance_of_joining_the_official_non_marginable_list_pct":
+        ("chance of joining the official non-marginable list (%)", "xác suất vào danh sách không được ký quỹ (%)"),
+    "accounts_called": ("accounts in margin call", "số tài khoản bị gọi ký quỹ"),
+    "accounts_force_sell": ("accounts in force sell", "số tài khoản bị bán giải chấp"),
+    "shortfall_bn_vnd": ("shortfall (bn VND)", "thiếu hụt (tỷ đồng)"),
+    "amihud_20d": ("", ""), "vol_ratio_20d": ("", ""), "chunk_id": ("", ""), "vector_rank": ("", ""), "context_tokens": ("", ""),
+}
+
+
+def _spoken(obj: Any, english: bool) -> Any:
+    """A tool result with names a reader understands, so that the memo cannot list raw field names."""
+    if isinstance(obj, dict):
+        out: Dict[str, Any] = {}
+        for key, value in obj.items():
+            label = _LABELS.get(str(key), (None, None))[0 if english else 1]
+            if label is None:
+                label = re.sub(r" pct$", " (%)", str(key).replace("_", " "))
+            if label and value is not None:
+                out[label] = _spoken(value, english)
+        return out
+    return [_spoken(v, english) for v in obj] if isinstance(obj, (list, tuple)) else obj
+
+
+#: "[ref]" copied from the instructions, or a status in brackets, is not a citation.
+_FAKE_CITATION_RE = re.compile(r"\s*\[(?:ref|[a-z][a-z _]*)\]", re.IGNORECASE)
 
 _VN_WORD_RE = re.compile(r"[À-ỹ]")  # no IGNORECASE: it makes "ſ" match every s
 _FIELD_NAME_RE = re.compile(r"\b[a-z]+(?:_[a-z0-9]+)+\b")
@@ -163,6 +210,8 @@ def _build_traced_tools(
     steps: List[Dict[str, Any]],
     allowed: List[str],
     request_id: str,
+    english: bool,
+    raw_results: Dict[str, str],
 ):
     def _record(name: str, args: Dict[str, Any]) -> str:
         if toolbox.deadline is not None and time.monotonic() >= toolbox.deadline:
@@ -195,7 +244,9 @@ def _build_traced_tools(
             latency_ms=ms,
             result_tokens=step["result_tokens"],
         )
-        return json.dumps(result, ensure_ascii=False, default=str)
+        text = json.dumps(_spoken(result, english), ensure_ascii=False, default=str)
+        raw_results[text] = json.dumps(result, ensure_ascii=False, default=str)
+        return text
 
     def get_scorecard(ticker: str) -> str:
         """Point-in-time margin-risk scorecard of ONE ticker (score 0-100, tier A-E, suggested margin, 6 factors)."""
@@ -375,7 +426,8 @@ async def run_autogen_committee(
     steps: List[Dict[str, Any]] = []
     models_used: List[str] = []
 
-    quant_tools, compliance_tools = _build_traced_tools(toolbox, steps, allowed, rid)
+    raw_results: Dict[str, str] = {}  # what the model read -> the result as the page formats it
+    quant_tools, compliance_tools = _build_traced_tools(toolbox, steps, allowed, rid, english, raw_results)
 
     task_result: Any = None
     active_model: Optional[str] = None
@@ -456,7 +508,7 @@ async def run_autogen_committee(
         src = getattr(msg, "source", "")
         content = getattr(msg, "content", None)
         if src in agent_names and isinstance(content, str) and content.strip():
-            turns.append({"agent": src, "content": _format_turn_content(src, content)})
+            turns.append({"agent": src, "content": _FAKE_CITATION_RE.sub("", _format_turn_content(src, raw_results.get(content, content)))})
 
     chair_turn = next((t["content"] for t in reversed(turns) if t["agent"] == "Risk_Committee_Chair"), "")
     answer = chair_turn or (turns[-1]["content"] if turns else "")
@@ -481,7 +533,7 @@ async def run_autogen_committee(
                                        " ".join(filter(None, (None if passed else rewrite_request(rejected), form))),
                                        allowed, english), deadline - time.perf_counter())
                 if fixed:
-                    answer = fixed
+                    fixed = answer = _FAKE_CITATION_RE.sub("", fixed)
                     passed, checked, rejected = verify(answer, allowed)
                     repaired = True
                     for t in reversed(turns):

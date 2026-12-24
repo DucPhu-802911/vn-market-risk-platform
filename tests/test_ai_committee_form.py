@@ -8,7 +8,7 @@ from typing import Any, List
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from rag.autogen_committee import DECISION_MARKER, _chair_prompt, _form_request, run_autogen_committee  # noqa: E402
+from rag.autogen_committee import DECISION_MARKER, _chair_prompt, _form_request, _spoken, run_autogen_committee  # noqa: E402
 from rag.index import load_index  # noqa: E402
 from rag.retriever import HybridRetriever  # noqa: E402
 from test_frameworks_agents import BUNDLE, _box, _make_scripted_autogen_client  # noqa: E402
@@ -49,3 +49,13 @@ def test_a_verified_memo_is_kept_when_the_rewrite_is_wrong_or_missing() -> None:
     for memos in ([ENGLISH], [ENGLISH, "- Rủi ro định lượng: điểm là 77.77."]):
         out = _run(f"Có nên giảm tỷ lệ cho vay với {TOP['ticker']} không?", memos)
         assert out["source"] == "autogen_committee" and ENGLISH in out["answer"]
+
+
+def test_the_model_reads_words_and_the_page_keeps_its_summary() -> None:
+    row = {"risk_score": 70.95, "vol_20d": 72.4, "amihud_20d": 0.0003, "floor_streak": None, "changes": [{"proposed_ratio_pct": 0.0, "other_pct": 1}]}
+    assert _spoken(row, True) == {"risk score": 70.95, "20-day volatility (%)": 72.4,
+                                  "changes": [{"proposed margin ratio (%)": 0.0, "other (%)": 1}]}
+    assert "biến động 20 phiên (%)" in _spoken(row, False)
+    out = _run(f"Có nên giảm tỷ lệ cho vay với {TOP['ticker']} không?", [VIETNAMESE + " Theo Điều 9 [ref], [approved] và [1]."])
+    assert "[ref]" not in out["answer"] and "[approved]" not in out["answer"] and "[1]" in out["answer"]
+    assert out["turns"][0]["content"].startswith(f"{TOP['ticker']} (")
