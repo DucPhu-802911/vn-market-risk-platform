@@ -66,7 +66,7 @@ export const BrokerMarginPanel: React.FC<BrokerMarginPanelProps> = ({ data, scor
         </div>
       </div>
       <p className="broker-note">
-        <span title={data.source_note}>Loans are margin loans plus cash advances on share sales, so margin lending alone is smaller.</span>{' '}
+        <span title={data.source_note}>Loans are margin loans plus advances on share sales, so margin lending alone is smaller.</span>{' '}
         Source: balance sheets of the brokers on Vietcap IQ, read {fmtDate(data.fetched_at)}.
       </p>
     </div>
