@@ -72,3 +72,28 @@ def test_quick_mode_asks_again_before_it_gives_up(monkeypatch: pytest.MonkeyPatc
     replies[1] = "Điểm là 77."
     body = client.post("/api/ai/chat", json={"question": "Thị trường thế nào?"}).json()
     assert body["source"] == "grounded_fallback_guard_rejected" and "Điểm rủi ro" in body["answer"]
+
+
+MARKET = ["1571.11", "-2.15", "-4.7", "-6.89", "-11.96"]
+
+
+@pytest.mark.parametrize("text", [
+    "VN-Index giảm 2,15%.\n- Thay đổi 5 phiên: giảm 4,7%\n- Thay đổi 1 tháng: giảm 6,89%",
+    "- 1 ngày: -2.15%\n- 5 phiên: -4.7%\n- 1 tháng: -6.89%",
+    "The VN-Index closed at 1571.11, a 1-day change of -2.15%, down 4.7% over 5 sessions and down 6.89% over 1 month.",
+])
+def test_the_period_of_a_change_is_not_a_figure(text):
+    result = check(text, MARKET)
+    assert result.passed and result.answer == text and not result.rejected
+
+
+@pytest.mark.parametrize("text", [
+    "VN-Index giảm 5 phiên liên tiếp, mất 4,7%.",                       # sessions in a row: a claim of its own
+    "The index fell 4.7%, and the account has 5 days to add collateral.",
+    "Thị trường giảm 4,7%, khách có 5 ngày để bổ sung tài sản.",
+    "The index fell for 5 days.",                                        # no change next to it
+    "VN-Index giảm 4,7% trong 3 phiên.",                                 # no such column
+    "VN-Index giảm 5% trong 1 tháng.",                                   # the change itself is wrong
+])
+def test_other_lengths_of_time_are_still_checked(text):
+    assert not check(text, MARKET).passed
