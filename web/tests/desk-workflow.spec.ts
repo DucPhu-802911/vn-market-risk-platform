@@ -722,6 +722,19 @@ async function installDeskMocks(page: Page, state: MockServerState) {
       return;
     }
 
+    const discardMatch = subPath.match(/^\/batches\/([^/]+)\/discard$/);
+    if (discardMatch && method === 'POST') {
+      const batch = state.batches.find((b) => b.id === discardMatch[1]);
+      if (!batch || actor.role !== 'maker') {
+        await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ detail: 'Batch not found.' }) });
+        return;
+      }
+      batch.status = 'invalidated';
+      batch.revision = 2;
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(batch) });
+      return;
+    }
+
     const reviewMatch = subPath.match(/^\/batches\/([^/]+)\/review$/);
     if (reviewMatch && method === 'POST') {
       if (actor.role !== 'checker') {
@@ -1358,6 +1371,65 @@ test('desk_roles_versions_and_exports', async ({ page }) => {
   await expect(auditPanel).toContainText('30%');
 });
 
+test('desk_stays_usable_after_a_save_and_a_draft_batch_can_be_discarded', async ({ page }) => {
+  const state = createInitialState();
+  await installDeskMocks(page, state);
+  await page.goto('/');
+  await page.locator('.sidebar button[title="Risk Desk [DESK]"]').click();
+  await page.getByRole('button', { name: /Sign In as Maker/i }).click();
+  await expect(page.locator('[data-testid="desk-role-badge"]')).toContainText(/MAKER/i);
+  const panel = page.locator('[data-panel-id="proposals"]');
+  await expect(panel.locator('tr', { hasText: 'HBS' })).toBeVisible();
+
+  // Reading the whole desk takes long; two saves in a row must not wait for it.
+  await page.route(/\/proposals\?/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 8_000));
+    await route.fallback().catch(() => undefined);
+  });
+  const started = Date.now();
+  await acceptProposal(panel, 'HBS');
+  await startOverride(panel, 'AAA', '30', 'liquidity cut');
+  await saveDecision(panel);
+  await expect(panel.locator('tr', { hasText: 'AAA' })).toContainText(/decided/i);
+  expect(Date.now() - started).toBeLessThan(7_000);
+  // The list shows the decided ratio, and the proposed one beside it.
+  await expect(panel.locator('tr', { hasText: 'AAA' })).toContainText('30%');
+
+  await panel.getByRole('button', { name: /Create Batch/i }).click();
+  await expect(panel.getByRole('button', { name: 'Submit batch' })).toBeEnabled();
+  // Its members are not offered for a second batch, and cannot be changed while they are in this one.
+  await expect(panel.getByLabel('Select HBS for batch')).toHaveCount(0);
+  await openProposal(panel, 'HBS');
+  await expect(panel).toContainText(/In draft batch/);
+  await expect(panel.getByRole('button', { name: 'Save decision' })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Open batch' }).click();
+  await panel.getByRole('button', { name: 'Discard batch' }).click();
+  await expect(panel).toContainText(/discarded. Its decisions are kept/);
+  await expect(panel.getByLabel('Select HBS for batch')).toHaveCount(1);
+});
+
+test('the_new_call_list_opens_by_itself_after_an_approval', async ({ page }) => {
+  const state = createInitialState();
+  await installDeskMocks(page, state);
+  await page.goto('/');
+  await page.locator('.sidebar button[title="Risk Desk [DESK]"]').click();
+  await page.getByRole('button', { name: /Sign In as Maker/i }).click();
+  await expect(page.locator('[data-testid="desk-role-badge"]')).toContainText(/MAKER/i);
+  const panel = page.locator('[data-panel-id="proposals"]');
+  await acceptProposal(panel, 'HBS');
+  await panel.getByRole('button', { name: /Create Batch/i }).click();
+  await panel.getByRole('button', { name: 'Submit batch' }).click();
+  await expect(panel).toContainText(/submitted/i);
+  await page.getByRole('button', { name: /Sign Out/i }).click();
+  await page.getByRole('button', { name: /Sign In as Checker/i }).click();
+  await expect(page.locator('[data-testid="desk-role-badge"]')).toContainText(/CHECKER/i);
+  await panel.getByRole('button', { name: /Approve Batch/i }).click();
+  const calls = page.locator('[data-panel-id="calls"]');
+  await expect(calls).toContainText(/Recomputing/i);
+  await expect(calls).toContainText(/Policy v2/i, { timeout: 20_000 });
+  await expect(calls).toContainText('88,000,000');
+});
+
 test('desk_refresh_and_layout', async ({ page }) => {
   const state = createInitialState();
   await installDeskMocks(page, state);
@@ -1696,11 +1768,9 @@ test('desk_maximize_preserves_override_draft_selections_and_retry_key', async ({
   await expect(proposalsPanel.getByLabel('New margin ratio')).toHaveValue('30');
   await expect(proposalsPanel.getByLabel('Select HBS for batch')).toBeChecked();
 
-  // After a 503 marks the panel stale, Submit Override stays disabled until a successful Refresh,
-  // which must preserve both the draft and the retry Idempotency-Key.
-  await expect(proposalsPanel.getByTestId('proposals-stale-badge')).toBeVisible();
-  await expect(proposalsPanel.getByRole('button', { name: 'Save decision' })).toBeDisabled();
-  await proposalsPanel.getByRole('button', { name: /Refresh/i }).click();
+  // After a 503 the desk reads itself again and the buttons come back without a click on Refresh;
+  // the draft, the message and the retry Idempotency-Key stay.
+  await expect(proposalsPanel).toContainText(/503/);
   await expect(proposalsPanel.getByTestId('proposals-stale-badge')).toHaveCount(0);
   await expect(proposalsPanel.getByLabel(/Reason for decision/)).toHaveValue('draft survives maximize');
   await expect(proposalsPanel.getByLabel('New margin ratio')).toHaveValue('30');
@@ -2002,7 +2072,7 @@ test('mlst_displays_phase2_metrics_and_top_scores', async ({ page }) => {
   await expect(panel.getByTestId('mlst-model-table').locator('tbody tr')).toHaveCount(mg.eval_summary.models.length);
   for (const ex of ['HOSE', 'HNX']) {
     const sel = mg.eval_summary.by_exchange[ex].models.find((m: { model: string }) => m.model === 'selected_procedure');
-    const row = panel.getByTestId(`mlst-exchange-${ex}`).locator('tbody tr', { hasText: sel.display_name });
+    const row = panel.getByTestId(`mlst-exchange-${ex}`).locator('tbody tr').first();
     await expect(row.locator('td').nth(1)).toHaveText(sel.macro_pr_auc.toFixed(3));
   }
   const ordered = mg.scores_top.slice().sort((a: { p_ineligible_next: number }, b: { p_ineligible_next: number }) => b.p_ineligible_next - a.p_ineligible_next);

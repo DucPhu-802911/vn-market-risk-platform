@@ -227,8 +227,10 @@ function validateResponse(path: string, method: string, body: unknown): void {
           }
           return typeof item.id === 'string';
         });
-    } else if (upperMethod === 'POST' && /\/batches(?:\/[^/]+\/(?:submit|review))?$/.test(route)) {
+    } else if (upperMethod === 'POST' && /\/batches(?:\/[^/]+\/(?:submit|review|discard))?$/.test(route)) {
       valid = hasStrings('id', 'workspace_id', 'maker_id', 'status') && Number.isInteger(body.revision);
+    } else if (upperMethod === 'POST' && /\/proposals\/[^/]+\/reopen$/.test(route)) {
+      valid = hasStrings('id', 'workspace_id', 'ticker', 'status', 'base_policy_id') && Number.isInteger(body.revision);
     } else {
       valid = false;
     }

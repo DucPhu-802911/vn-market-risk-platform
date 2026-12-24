@@ -1057,3 +1057,35 @@ test('without the AI, a stress answer says when it is not the case that was aske
   const { pct, floorSessions } = askedStress('giảm 15% với 3 phiên khóa sàn');
   assert.deepEqual([pct, floorSessions], [15, 3]);
 });
+
+test('reasons and audit events are sentences without feed codes, ids or revisions', () => {
+  const { formatProposalReasons, auditSummary } = loadState();
+  const [loss, board, late, official] = formatProposalReasons([
+    { code: 'disclosure', event_type: 'loss_after_tax', detail: 'Vietcap IQ 2026Q1 NPAT=-45.20B VND (publicDate=2026-04-29)' },
+    { code: 'disclosure', event_type: 'restriction', detail: 'SSI iBoard snapshot: adminStatus=RES, tradingStatus=TFR' },
+    { code: 'disclosure', event_type: 'late_filing', detail: 'VJC: Nhắc nhở chậm CBTT Báo cáo thường niên năm 2024' },
+    { code: 'regulatory', exchange: 'HNX', list_type: 'full_list', message: 'Officially non-marginable on HNX (full_list, announced 2026-10-05).' },
+  ]).map((r) => r.text);
+  assert.equal(loss, 'Net loss of 45.2 bn VND in Q1 2026');
+  assert.equal(board, 'Trading restricted, as shown on the SSI price board');
+  assert.equal(late, 'Late filing: Nhắc nhở chậm CBTT Báo cáo thường niên năm 2024');
+  assert.equal(official, 'Margin is not allowed: on the full list of stocks without margin published by HNX');
+  const id = '4eddd022-1111-4111-8111-111111111111';
+  assert.equal(auditSummary('batch_approved', { status: 'approved', revision: 3, policy_id: id, policy_version: 7, job_id: id }),
+    'Policy v7 is current; the call list is being rebuilt');
+  assert.equal(auditSummary('decision_override', { decision_id: id, proposal_revision: 1, action: 'override', ratio_pct: 30 }), 'Margin ratio 30%');
+  assert.equal(auditSummary('open_proposals_moved', { policy_id: id, proposals_moved: 12, batches_closed: 1 }),
+    '12 open proposals moved to the new policy, 1 batch closed');
+  assert.equal(auditSummary('something_new', { job_id: id, revision: 3 }), '—');
+});
+
+test('a discarded batch and a reopened proposal are accepted answers, anything else is not', async () => {
+  const batch = { id: 'b', workspace_id: 'ws', maker_id: 'm', status: 'invalidated', revision: 2 };
+  const proposal = { id: 'p', workspace_id: 'ws', ticker: 'AAA', status: 'proposed', base_policy_id: 'pol', revision: 1 };
+  const api = loadClient(async (url) => Response.json(String(url).endsWith('/discard') ? batch : proposal));
+  assert.equal((await api.discardBatch('ws', 'b', { expected_revision: 1 }, 't', 'k')).status, 'invalidated');
+  assert.equal((await api.reopenProposal('ws', 'p', { expected_revision: 1 }, 't', 'k')).status, 'proposed');
+  const bad = loadClient(async () => Response.json({ ok: true }));
+  await assert.rejects(bad.discardBatch('ws', 'b', { expected_revision: 1 }, 't', 'k'), /invalid/i);
+  await assert.rejects(bad.reopenProposal('ws', 'p', { expected_revision: 1 }, 't', 'k'), /invalid/i);
+});
