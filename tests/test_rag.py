@@ -467,7 +467,7 @@ def test_agent_restarts_on_another_model_when_one_fails_halfway(monkeypatch: pyt
 
     chains: List[List[str]] = []
 
-    def fake_run(question: str, toolbox: Any, llm: Any, ticker: Any = None) -> Dict[str, Any]:
+    def fake_run(question: str, toolbox: Any, llm: Any, ticker: Any = None, history: Any = ()) -> Dict[str, Any]:
         chains.append(list(llm.chain))
         if len(chains) == 1:
             llm._pinned = llm.chain[0]

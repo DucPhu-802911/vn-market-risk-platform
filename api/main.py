@@ -23,7 +23,7 @@ import re
 import sys
 import threading
 import time
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -41,6 +41,7 @@ from local_env import load_local_env  # noqa: E402
 
 load_local_env()  # local dev: GEMINI_API_KEY etc. from gitignored .env (real env vars always win)
 
+from api.desk_summary import desk_today  # noqa: E402
 from api.desk_routes import desk_router  # noqa: E402
 from api.schedule_status import read_schedule_status  # noqa: E402
 from brief.llm_summary import (  # noqa: E402
@@ -387,7 +388,10 @@ _CHAT_SYSTEM = (
     f"{UNIVERSE_LABEL} universe (100 stocks listed in Vietnam) using ONLY the JSON FACTS supplied with each "
     "question (point-in-time, computed from real OHLCV data). "
     "Answer in the language of the question: a Vietnamese question gets a Vietnamese answer. "
-    "If asked who or what you are: the AI Analyst of VN Market Risk, running on Google's Gemini models (no version number). "
+    "Answer the question itself in the first sentence (yes or no, the main reason, or the name), then the figures that "
+    "support it; no fixed template. An earlier conversation may come first: use it to know which stock is meant. Never "
+    "show field names or the words FACTS or JSON; say it in words. "
+    "Never introduce yourself, except when asked who or what you are: then say the AI Analyst of VN Market Risk, running on Google's Gemini models (no version number). "
     "Rules: (1) Every number you write must be copied verbatim from FACTS — never compute, sum, average, "
     "annualise or re-round numbers, and never write numbers, dates or list numbering not present in FACTS. "
     "(2) If FACTS do not contain what is asked, say so plainly instead of guessing. (3) Risk score is 0-100 "
@@ -395,6 +399,8 @@ _CHAT_SYSTEM = (
     "(4) Tickers with regulatory_ineligible=true or listed in officially_non_marginable are barred from margin trading "
     "by the exchange: say so first and give 0 percent as their margin ratio, whatever their tier. "
     "(5) 'Latest session' or 'today' means latest_session_alerts; its count is the number of alerts. "
+    "Accounts to call or force-sell today, and proposed cuts or removals, are in risk_desk_today; stress_test is only a "
+    "what-if. If risk_desk_today is missing, say the Risk Desk could not be read. "
     "(6) A ticker with trading_status=suspended_transfer is not trading while it moves exchange: say that its price "
     "and score are from last_trade_date. "
     "(7) Answer in at most 6 concise sentences of plain prose or '-' bullets, no markdown headings. "
@@ -402,11 +408,23 @@ _CHAT_SYSTEM = (
 )
 
 
+class HistoryTurn(BaseModel):
+    """One earlier question of the same page visit, with its answer."""
+
+    question: str = Field(..., max_length=1000)
+    answer: str = Field(..., max_length=6000)
+
+
+def _pairs(history: List[HistoryTurn]) -> List[Tuple[str, str]]:
+    return [(h.question, h.answer) for h in history]
+
+
 class ChatRequest(BaseModel):
     question: str = Field(..., min_length=3, max_length=1000, description="Natural-language question.")
     ticker: Optional[str] = Field(
         None, pattern=_TICKER_RE, description=f"Optional {UNIVERSE_LABEL} ticker to focus on."
     )
+    history: List[HistoryTurn] = Field(default_factory=list, max_length=6, description="Earlier exchanges, oldest first.")
 
 
 class _RateLimiter:
@@ -466,6 +484,17 @@ def _pick(row: Dict[str, Any], fields: tuple) -> Dict[str, Any]:
     return {k: row[k] for k in fields if k in row}
 
 
+#: Tickers that are also everyday words: these count only in capitals.
+_WORD_TICKERS = {"BID", "CAP", "CEO", "GAS"}
+#: "5 bn VND" is money, "VND" on its own is the stock.
+_MONEY = re.compile(r"(?:\d|\b(?:bn|billion|million|m|k|in|tỷ|tỉ|triệu|nghìn|ngàn|bằng))\s*VND\b", re.IGNORECASE)
+
+
+def _named_tickers(text: str) -> Set[str]:
+    words = re.findall(r"\w+", _MONEY.sub(" ", text))
+    return {w.upper() for w in words if w.isupper() or w.upper() not in _WORD_TICKERS}
+
+
 def _resolve_ticker(req: ChatRequest, scorecard_by_ticker: Dict[str, Dict[str, Any]]) -> Optional[str]:
     if req.ticker:
         tk = req.ticker.upper()
@@ -473,9 +502,12 @@ def _resolve_ticker(req: ChatRequest, scorecard_by_ticker: Dict[str, Dict[str, A
             raise HTTPException(status_code=404, detail=f"Ticker '{tk}' is not in the {UNIVERSE_LABEL} scorecard.")
         return tk
     # Infer a single ticker mentioned in the question (e.g. "Analyze CEO margin risk").
-    words = {w.strip(".,;:!?()[]'\"").upper() for w in req.question.split()}
-    hits = sorted(w for w in words if w in scorecard_by_ticker)
-    return hits[0] if len(hits) == 1 else None
+    # A follow-up ("and its beta?") names none: take the stock of the latest earlier question that did.
+    for text in [req.question, *(h.question for h in reversed(req.history))]:
+        hits = sorted(_named_tickers(text) & scorecard_by_ticker.keys())
+        if hits:
+            return hits[0] if len(hits) == 1 else None
+    return None
 
 
 def build_chat_context(bundle: Dict[str, Any], ticker: Optional[str]) -> Dict[str, Any]:
@@ -515,6 +547,8 @@ def build_chat_context(bundle: Dict[str, Any], ticker: Optional[str]) -> Dict[st
     else:
         top = sorted(scorecard, key=lambda r: float(r.get("risk_score") or 0.0), reverse=True)[:5]
         ctx["top_risky_tickers"] = [_pick(r, _COMPACT_ROW_FIELDS) for r in top]
+        safest = sorted((r for r in scorecard if r.get("risk_score") is not None), key=lambda r: float(r["risk_score"]))[:5]
+        ctx["lowest_risk_tickers"] = [_pick(r, _COMPACT_ROW_FIELDS) for r in safest]
         counts = alert_counts_by_session(alerts, meta.get("as_of_date"), load_alerts_config().get("max_alerts"))
         latest = next(iter(counts), None)
         ranked = sorted((a for a in alerts if a.get("date") == latest),
@@ -562,6 +596,8 @@ def _grounded_fallback_answer(ctx: Dict[str, Any]) -> str:
 @app.post("/api/ai/chat")
 def ai_chat(req: ChatRequest, request: Request) -> Dict[str, Any]:
     """Data-grounded Gemini Q&A. The key stays server-side; every number in the answer is guard-checked."""
+    from rag.agent import answer_language, with_history
+
     api_key = get_gemini_api_key()
     if not api_key:
         raise HTTPException(status_code=503, detail="AI chat unavailable: GEMINI_API_KEY is not configured on the server.")
@@ -575,6 +611,10 @@ def ai_chat(req: ChatRequest, request: Request) -> Dict[str, Any]:
     _enforce_ai_limit(request)
 
     ctx = build_chat_context(bundle, ticker)
+    # Proposed cuts and the accounts to call live in the database, not in the bundle.
+    desk = _toolbox().call("get_risk_desk", {"ticker": ticker} if ticker else {})
+    if "error" not in desk:
+        ctx["risk_desk_today"] = desk
     facts_json = json.dumps(ctx, ensure_ascii=False, separators=(",", ":"), default=str)
     # Allowed numbers = every number in FACTS + any the user typed themselves (e.g. "top 5") + metric window
     # lengths declared by FACTS field names (`beta_120d` -> "120-day beta"; `_\d+d` is never a data value).
@@ -582,7 +622,9 @@ def ai_chat(req: ChatRequest, request: Request) -> Dict[str, Any]:
     window_lengths = re.findall(r"_(\d{1,3})d\b", facts_json)
     allowed = extract_numeric_tokens(numeric_facts) + extract_numeric_tokens(req.question) + window_lengths
 
-    prompt = f"FACTS (JSON):\n{facts_json}\n\nQUESTION: {req.question.strip()}"
+    question = with_history(req.question, _pairs(req.history))
+    allowed += extract_numeric_tokens(question)
+    prompt = f"FACTS (JSON):\n{facts_json}\n\nQUESTION: {question}\n({answer_language(req.question)})"
     # Thinking-capable fallback models count thought tokens against maxOutputTokens; 2048 leaves room for a
     # complete <= 6-sentence answer instead of a mid-sentence cut (the prompt itself bounds the visible length).
     # Bounded: one model gets <= 9 s and the whole fallback chain <= 30 s, so the browser (45 s timeout)
@@ -646,7 +688,7 @@ def _toolbox():
 
     risk_cfg = load_risk_config()
     bands = {str(k): float(v) for k, v in risk_cfg.get("price_bands", {}).items()}
-    return ToolBox(_load_bundle, _load_full_loan_book, bands, _rag_retriever())
+    return ToolBox(_load_bundle, _load_full_loan_book, bands, _rag_retriever(), desk_today)
 
 
 def _upstream_detail(exc: Exception) -> str:
@@ -661,6 +703,7 @@ def _upstream_detail(exc: Exception) -> str:
 class AgentRequest(BaseModel):
     question: str = Field(..., min_length=3, max_length=1000, description="Natural-language question.")
     ticker: Optional[str] = Field(None, pattern=_TICKER_RE, description="Optional ticker scope.")
+    history: List[HistoryTurn] = Field(default_factory=list, max_length=6, description="Earlier exchanges, oldest first.")
     engine: Literal["custom", "langchain"] = Field(
         "custom",
         description="Agent runtime: 'custom' (native Gemini ReAct loop) or 'langchain' (LangGraph create_react_agent).",
@@ -670,6 +713,7 @@ class AgentRequest(BaseModel):
 class CommitteeRequest(BaseModel):
     question: str = Field(..., min_length=3, max_length=1000, description="Natural-language committee request.")
     ticker: Optional[str] = Field(None, pattern=_TICKER_RE, description="Optional ticker scope.")
+    history: List[HistoryTurn] = Field(default_factory=list, max_length=6, description="Earlier exchanges, oldest first.")
 
 
 _AGENT_BUDGET_S = 38.0
@@ -688,7 +732,7 @@ def _run_custom_agent(req: AgentRequest, api_key: str) -> Dict[str, Any]:
         if failed:
             llm.chain = [m for m in llm.chain if m != failed]
         try:
-            result = run_agent(req.question, _toolbox(), llm, ticker=req.ticker)
+            result = run_agent(req.question, _toolbox(), llm, ticker=req.ticker, history=_pairs(req.history))
         except LLMError:
             if failed or not llm.pinned_model or _AGENT_BUDGET_S - (time.perf_counter() - t0) < 10.0:
                 raise
@@ -717,6 +761,7 @@ def ai_agent(req: AgentRequest, request: Request) -> Dict[str, Any]:
                 api_key,
                 model=os.getenv("GEMINI_MODEL") or None,
                 ticker=req.ticker,
+                history=_pairs(req.history),
             )
         else:
             result = _run_custom_agent(req, api_key)
@@ -751,6 +796,7 @@ async def ai_committee(req: CommitteeRequest, request: Request) -> Dict[str, Any
             api_key,
             model=os.getenv("GEMINI_MODEL") or None,
             ticker=req.ticker,
+            history=_pairs(req.history),
             budget_s=TOTAL_BUDGET_S - (time.perf_counter() - t0),
         )
     except asyncio.TimeoutError as exc:

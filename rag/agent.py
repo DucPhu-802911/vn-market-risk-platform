@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from brief.llm_summary import extract_numeric_tokens, verify_numeric_grounding
 from rag.fallback import is_english, render_fallback
@@ -43,8 +43,32 @@ SYSTEM_PROMPT = (
     "5. If the tools do not contain the answer, say what is missing instead of guessing. Greetings and questions about "
     "yourself need no tool: you are the AI Analyst of VN Market Risk, running on Google's Gemini models (give no version "
     "number), and you can look up scores, margin ratios, alerts, stress tests and margin regulations.\n"
-    "6. Keep the answer under 180 words; use short bullet points for lists."
+    "6. Answer the question itself in the first sentence: a yes/no question starts with yes or no, 'why' starts with the "
+    "main reason, 'which' starts with the name. Then give only the figures that support it, and what it means for a "
+    "margin lender. Do not list every field a tool returned, do not follow a fixed template and do not introduce "
+    "yourself unless asked.\n"
+    "7. Write for a person: never show field or tool names such as regulatory_ineligible, adtv_20d_bn_vnd or "
+    "suggested_margin_ratio; say it in words, translate English phrases from the tools when answering in Vietnamese, and "
+    "always write Vietnamese with its accents.\n"
+    "8. An earlier conversation may come before the question. Use it to know which stock or topic is meant. If that is "
+    "still unclear, ask which one; never pick a stock the user did not name.\n"
+    "9. Keep the answer under 180 words; use short '-' bullets only for real lists."
 )
+
+
+
+def answer_language(question: str) -> str:
+    return f"Answer in {'English' if is_english(question) else 'Vietnamese, with accents'}."
+
+
+MAX_HISTORY = 3
+_HISTORY_ANSWER_CHARS = 700
+
+
+def with_history(question: str, history: Sequence[Tuple[str, str]] = ()) -> str:
+    """The question, preceded by the last exchanges of the same page visit."""
+    turns = "\n".join(f"User: {q.strip()}\nYou: {a.strip()[:_HISTORY_ANSWER_CHARS]}" for q, a in list(history)[-MAX_HISTORY:])
+    return f"(Earlier in this conversation)\n{turns}\n\n(Question to answer now)\n{question.strip()}" if turns else question.strip()
 
 
 def _numbers_from(obj: Any) -> List[str]:
@@ -75,13 +99,14 @@ def _text_of(parts: List[Dict[str, Any]]) -> str:
 
 
 def run_agent(question: str, toolbox: ToolBox, llm: ChatModel, max_steps: int = MAX_STEPS,
-              ticker: Optional[str] = None, request_id: Optional[str] = None) -> Dict[str, Any]:
+              ticker: Optional[str] = None, request_id: Optional[str] = None,
+              history: Sequence[Tuple[str, str]] = ()) -> Dict[str, Any]:
     rid = request_id or new_request_id()
     t_start = time.perf_counter()
     if hasattr(llm, "start_budget"):
         llm.start_budget()  # type: ignore[attr-defined]
     toolbox.start_run(getattr(llm, "total_budget_s", None))
-    user_text = question.strip() + (f"\n(Scope: ticker {ticker.upper()})" if ticker else "") + toolbox.market_notice()
+    user_text = with_history(question, history) + (f"\n(Scope: ticker {ticker.upper()})" if ticker else "") + toolbox.market_notice() + f"\n({answer_language(question)})"
     contents: List[Dict[str, Any]] = [{"role": "user", "parts": [{"text": user_text}]}]
     allowed: List[str] = extract_numeric_tokens(user_text)
     steps: List[Dict[str, Any]] = []

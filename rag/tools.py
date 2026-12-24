@@ -28,7 +28,7 @@ AGENT_SEARCH_MODE = "vector"
 _ROW_FIELDS = ("ticker", "company_name", "exchange", "sector", "close", "change_1d_pct", "vol_20d", "beta_120d",
                "adtv_20d_bn_vnd", "amihud_20d", "max_drawdown_250d", "floor_streak", "floor_days_60d", "risk_score",
                "score_change_5d", "risk_tier", "prev_tier_5d", "suggested_margin_ratio",
-               "vol_ratio_20d", "regulatory_ineligible", "trading_status", "last_trade_date")
+               "vol_ratio_20d", "days_to_liquidate", "regulatory_ineligible", "trading_status", "last_trade_date")
 _ALERT_FIELDS = ("date", "ticker", "alert_type", "severity", "title", "value", "threshold")
 
 
@@ -63,6 +63,13 @@ def alert_counts_by_session(feed: List[Dict[str, Any]], as_of: Optional[str], ma
     return counts
 
 
+RISK_DESK_DESCRIPTION = (
+    "Today's Risk Desk work: margin ratios proposed to be cut or removed (current and proposed ratio, the reasons, "
+    "whether it is still open), and how many client accounts are in margin call or force sell NOW and after one "
+    "price-limit session. Use for 'why is X cut' or 'why is 0% proposed for X', 'what changed today' and 'how many "
+    "accounts must be called today'."
+)
+
 TOOL_DECLARATIONS: List[Dict[str, Any]] = [
     {
         "name": "get_scorecard",
@@ -74,15 +81,17 @@ TOOL_DECLARATIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "top_risk",
-        "description": "Highest-risk tickers today, optionally filtered by exchange (HOSE/HNX) or ICB sector.",
+        "description": "Tickers ranked by risk score today, highest first or (order='lowest') safest first, optionally "
+                       "filtered by exchange (HOSE/HNX) or ICB sector.",
         "parameters": {"type": "object", "properties": {
             "n": {"type": "integer", "description": "How many tickers (1-20). Default 5."},
             "exchange": {"type": "string", "description": "ALL, HOSE or HNX. Default ALL."},
-            "sector": {"type": "string", "description": "Optional ICB sector, e.g. Real Estate, Financials."}}},
+            "sector": {"type": "string", "description": "Optional ICB sector, e.g. Real Estate, Financials."},
+            "order": {"type": "string", "description": "highest or lowest risk first. Default highest."}}},
     },
     {
         "name": "run_stress_test",
-        "description": "Run a margin stress test over the full 5,000-account synthetic loan book: uniform equity shock "
+        "description": "What-if only; for accounts to call today use get_risk_desk. Run a margin stress test over the full 5,000-account synthetic loan book: uniform equity shock "
                        "with optional consecutive floor-limit lock days (exchange-aware bands HOSE 7%, HNX 10%).",
         "parameters": {"type": "object", "properties": {
             "shock_pct": {"type": "number", "description": "Equity shock in percent, negative, e.g. -15."},
@@ -103,6 +112,12 @@ TOOL_DECLARATIONS: List[Dict[str, Any]] = [
             "limit": {"type": "integer", "description": "Max alerts (1-20). Default 10."}}},
     },
     {
+        "name": "get_risk_desk",
+        "description": RISK_DESK_DESCRIPTION,
+        "parameters": {"type": "object", "properties": {
+            "ticker": {"type": "string", "description": "Optional: only this ticker's proposal."}}},
+    },
+    {
         "name": "search_regulations",
         "description": "Semantic search over Vietnamese securities regulations (Securities Law 54/2019, "
                        "Circulars 120/2020 and 121/2020, margin-trading rules 87/QĐ-UBCK, HOSE/HNX trading rules) and "
@@ -117,7 +132,9 @@ TOOL_DECLARATIONS: List[Dict[str, Any]] = [
 
 class ToolBox:
     def __init__(self, bundle_loader: Callable[[], Dict[str, Any]], accounts_loader: Callable[[], List[Dict[str, Any]]],
-                 price_bands: Dict[str, float], retriever: Optional[HybridRetriever]) -> None:
+                 price_bands: Dict[str, float], retriever: Optional[HybridRetriever],
+                 desk_loader: Optional[Callable[[], Dict[str, Any]]] = None) -> None:
+        self._desk = desk_loader
         self._bundle = bundle_loader
         self._accounts = accounts_loader
         self._bands = price_bands
@@ -200,7 +217,8 @@ class ToolBox:
         out["as_of_date"] = bundle.get("meta", {}).get("as_of_date")
         return out
 
-    def top_risk(self, n: int = 5, exchange: str = "ALL", sector: Optional[str] = None) -> Dict[str, Any]:
+    def top_risk(self, n: int = 5, exchange: str = "ALL", sector: Optional[str] = None,
+                 order: str = "highest") -> Dict[str, Any]:
         n = max(1, min(int(n or 5), 20))
         ex = str(exchange or "ALL").upper()
         rows = self._rows()
@@ -208,11 +226,13 @@ class ToolBox:
             rows = [r for r in rows if r.get("exchange") == ex]
         if sector:
             rows = [r for r in rows if str(r.get("sector", "")).lower() == str(sector).lower()]
-        rows = sorted(rows, key=lambda r: -float(r.get("risk_score") or 0))[:n]
+        lowest = str(order or "").lower().startswith("low")
+        rows = sorted((r for r in rows if r.get("risk_score") is not None),
+                      key=lambda r: float(r["risk_score"]) * (1 if lowest else -1))[:n]
         as_of = self._bundle().get("meta", {}).get("as_of_date")
         moved = next((c for c in active_venue_changes(as_of) if c.from_exchange == ex), None) if as_of and not rows else None
         note = {"note": f"{ex} stocks have traded on {moved.to_exchange} since {moved.effective.isoformat()}."} if moved else {}
-        return {"as_of_date": as_of, "exchange": ex, "sector": sector, **note,
+        return {"as_of_date": as_of, "exchange": ex, "sector": sector, "order": "lowest" if lowest else "highest", **note,
                 "tickers": [_pick(r, ("ticker", "exchange", "sector", "risk_score", "risk_tier", "suggested_margin_ratio",
                                       "regulatory_ineligible", "adtv_20d_bn_vnd", "score_change_5d")) for r in rows]}
 
@@ -259,6 +279,22 @@ class ToolBox:
         return {"latest_session": latest, "latest_session_count": counts.get(str(latest), 0),
                 "count_by_session": counts, "total_matching": len(alerts), "alerts": [_pick(a, _ALERT_FIELDS) for a in alerts[:limit]]}
 
+    def get_risk_desk(self, ticker: Optional[str] = None) -> Dict[str, Any]:
+        if self._desk is None:
+            return {"error": "the Risk Desk is not connected here"}
+        try:
+            desk = self._desk()
+        except Exception as exc:  # the database may be asleep; the model must then say it could not look this up
+            return {"error": f"the Risk Desk did not answer ({type(exc).__name__})"}
+        out = {k: v for k, v in desk.items() if k != "changes"}
+        changes = desk.get("changes", [])
+        if ticker:
+            tk = str(ticker).strip().upper()
+            changes = [c for c in changes if c["ticker"] == tk]
+            if not changes:
+                out["note"] = f"No cut or removal is proposed for {tk}."
+        return {**out, "changes": changes[:20]}
+
     def search_regulations(self, query: str, k: int = 4) -> Dict[str, Any]:
         if self.retriever is None:
             return {"error": "regulation index is not loaded"}
@@ -286,7 +322,7 @@ class ToolBox:
     # --- dispatch ------------------------------------------------------------------------------------
     def call(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         fn = {"get_scorecard": self.get_scorecard, "top_risk": self.top_risk, "run_stress_test": self.run_stress_test,
-              "get_alerts": self.get_alerts, "search_regulations": self.search_regulations}.get(name)
+              "get_alerts": self.get_alerts, "get_risk_desk": self.get_risk_desk, "search_regulations": self.search_regulations}.get(name)
         if fn is None:
             return {"error": f"unknown tool {name}"}
         try:

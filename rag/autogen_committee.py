@@ -14,7 +14,7 @@ import time
 from typing import Any, Awaitable, Dict, List, Optional, Set
 
 from brief.llm_summary import extract_numeric_tokens, gemini_model_chain, verify_numeric_grounding
-from rag.agent import _numbers_from
+from rag.agent import _numbers_from, answer_language, with_history
 from rag.fallback import is_english, render_fallback
 from rag.jsonlog import log_event, new_request_id
 from rag.llm import LLMError
@@ -57,7 +57,8 @@ async def bounded(aw: Awaitable[Any], seconds: float) -> Any:
 
 _QUANT_PROMPT = (
     "You are Quant_Risk_Analyst on a Vietnamese brokerage Margin Risk Committee (VN100 universe). "
-    "Call the most relevant quantitative tool (get_scorecard, top_risk, run_stress_test, or get_alerts) "
+    "Call the most relevant quantitative tool (get_risk_desk for a proposed cut or accounts to call today; otherwise "
+    "get_scorecard, top_risk, run_stress_test, or get_alerts) "
     "to fetch exact live numbers for the request."
 )
 
@@ -77,6 +78,9 @@ _CHAIR_PROMPT = (
     "- Operational margin stance (maintain / tighten / monitor). "
     "If a ticker has regulatory_ineligible=true it is on the exchange's official non-marginable list: state that first, "
     "with margin ratio 0% and its [ref], whatever its tier. "
+    "If the Risk Desk proposes a cut or removal, the stance must say so and take a position on it. "
+    "Never show field names such as regulatory_ineligible or amihud_20d: say it in words, pick the figures that matter "
+    "instead of listing all, and write Vietnamese with its accents. "
     "Strict rules: copy every number VERBATIM with exact decimals from tool outputs (e.g. write 39.75, NEVER round "
     "39.75 to 39.7; never compute sums/differences; never use numbered lists like 1. 2. 3.). "
     "End your response with the exact token COMMITTEE_DECISION_FINAL on its own line."
@@ -197,7 +201,11 @@ def _build_traced_tools(
         """Semantic search over Vietnamese securities regulations and methodology docs with [ref] citations."""
         return _record("search_regulations", {"query": query, "k": k})
 
-    return [get_scorecard, top_risk, run_stress_test, get_alerts], [search_regulations]
+    def get_risk_desk(ticker: Optional[str] = None) -> str:
+        """Today's proposed margin cuts and removals with reasons, and how many accounts are in margin call now."""
+        return _record("get_risk_desk", {"ticker": ticker})
+
+    return [get_scorecard, top_risk, run_stress_test, get_alerts, get_risk_desk], [search_regulations]
 
 
 async def _run_team_once(
@@ -324,13 +332,14 @@ async def run_autogen_committee(
     max_messages: int = 9,
     model_client: Any = None,
     budget_s: Optional[float] = None,
+    history: Any = (),
 ) -> Dict[str, Any]:
     """Run the 3-agent AutoGen Margin Risk Committee and verify the final memo via `verify_numeric_grounding`."""
     rid = request_id or new_request_id()
     t_start = time.perf_counter()
     budget_s = TOTAL_BUDGET_S if budget_s is None else budget_s
     toolbox.start_run(budget_s)
-    user_text = question.strip() + (f"\n(Scope: ticker {ticker.upper()})" if ticker else "") + toolbox.market_notice()
+    user_text = with_history(question, history) + (f"\n(Scope: ticker {ticker.upper()})" if ticker else "") + toolbox.market_notice() + f"\n({answer_language(question)})"
     allowed: List[str] = extract_numeric_tokens(user_text)
     steps: List[Dict[str, Any]] = []
     models_used: List[str] = []

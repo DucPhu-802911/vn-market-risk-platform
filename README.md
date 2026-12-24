@@ -227,7 +227,7 @@ The marginability model forecasts `newly_added_next` — which currently-margina
 
 ## 🤖 AI Risk Agents & Regulation RAG (`rag/`)
 
-The `AI` tab answers questions that combine live market-risk data with Vietnamese securities regulations, using five shared tools (`get_scorecard`, `top_risk`, `run_stress_test`, `get_alerts`, `search_regulations`) and a value-level numeric guard. Three orchestration runtimes are available in the API and UI:
+The `AI` tab answers questions that combine live market-risk data with Vietnamese securities regulations, using six shared tools (`get_scorecard`, `top_risk`, `run_stress_test`, `get_alerts`, `get_risk_desk`, `search_regulations`) and a value-level numeric guard. Three orchestration runtimes are available in the API and UI:
 
 | Runtime | Implementation | Endpoint | How it works |
 |---|---|---|---|

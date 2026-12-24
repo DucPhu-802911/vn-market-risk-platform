@@ -63,9 +63,10 @@ def get_scorecard(ticker: str) -> Dict[str, Any]:
 
 
 @mcp.tool()
-def top_risk(n: int = 5, exchange: str = "ALL", sector: Optional[str] = None) -> Dict[str, Any]:
-    """Highest-risk tickers today, optionally filtered by exchange (HOSE/HNX) or ICB sector."""
-    return _box().top_risk(n, exchange, sector)
+def top_risk(n: int = 5, exchange: str = "ALL", sector: Optional[str] = None,
+             order: str = "highest") -> Dict[str, Any]:
+    """Tickers by risk score, highest or lowest first, optionally filtered by exchange (HOSE/HNX) or ICB sector."""
+    return _box().top_risk(n, exchange, sector, order)
 
 
 @mcp.tool()
