@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-25T16:44:05Z",
+  "generated_at_utc": "2026-12-25T19:02:49Z",
   "mode": "incremental",
   "as_of": "2026-12-25",
   "lookback_days": 30,
@@ -11,7 +11,7 @@
   "max_pages": 5,
   "tickers_requested": 131,
   "tickers_with_actions": 667,
-  "fetched_live_pages": 129,
+  "fetched_live_pages": 131,
   "new_rows": 0,
   "total_rows": 5868,
   "unique_tickers": 667,
@@ -25,19 +25,8 @@
     "rights": 273,
     "stock_dividend": 961
   },
-  "failures_count": 2,
-  "failures": [
-    {
-      "ticker": "NSH",
-      "page": 1,
-      "error": "Failed fetching CafeF events for NSH page 1: ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))"
-    },
-    {
-      "ticker": "VIG",
-      "page": 1,
-      "error": "Failed fetching CafeF events for VIG page 1: 503 Server Error: Service Unavailable for url: https://cafef.vn/du-lieu/Ajax/Events_RelatedNews_New.aspx?symbol=VIG&floorID=0&configID=2&PageIndex=1&PageSize=50&Type=2"
-    }
-  ],
+  "failures_count": 0,
+  "failures": [],
   "adjustment_check": {
     "ohlcv_path": "data/vn_market_ohlcv.csv.gz",
     "tol_pct": 0.75,
@@ -132,5 +121,5 @@
       }
     ]
   },
-  "crawl_seconds": 212.8
+  "crawl_seconds": 132.4
 }
