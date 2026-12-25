@@ -1,12 +1,12 @@
 # CV Bullet Pack — `vn-market-risk-platform`
 
-Every figure below is copied from a reproducible artifact named in each section's source line. Nothing is rounded up or extrapolated. The dashboard, scorecard, stress and legacy-strategy figures in sections 1–3 come from the **2026-12-22** snapshot; the retrieval figures in section 4 from the index built on **2026-12-19** and the live agent evaluation from its **2026-12-06** run; the memo evaluation from the **2026-12-20** run; sections 5–6 from the artifacts committed by **2026-12-20**. Re-running the daily refresh can move these figures slightly, so quote the date with the number.
+Every figure below is copied from a reproducible artifact named in each section's source line. Nothing is rounded up or extrapolated. The dashboard, scorecard, stress and legacy-strategy figures in sections 1–3 come from the **2026-12-25** snapshot; the retrieval figures in section 4 from the index built on **2026-12-19** and the live agent evaluation from its **2026-12-06** run; the memo evaluation from the **2026-12-20** run; sections 5–6 from the artifacts committed by **2026-12-20**. Re-running the daily refresh can move these figures slightly, so quote the date with the number.
 
 | Source | What it proves |
 |---|---|
-| `docs/validation_report.md` | Walk-forward precision / lift for the scorecard and both baselines, sample sizes, by-exchange breakdown, legacy-strategy audit, DQ classification (as of 2026-12-22) |
-| `web/public/data/dashboard_bundle.json` (`meta`, `scorecard`, `alerts`, `stress_test`, `pipeline`, `briefs`) | Universe, date range (to 2026-12-22), tier counts, alert count, loan-book size, stress scenario outputs, DQ quarantine counts, guarded brief tokens |
-| `data/vn_market_ohlcv_audit.json` | Row counts (177,833 rows, 1,739 sessions through 2026-12-22), source mix (CafeF vs VNDirect), cross-source agreement per ticker |
+| `docs/validation_report.md` | Walk-forward precision / lift for the scorecard and both baselines, sample sizes, by-exchange breakdown, legacy-strategy audit, DQ classification (as of 2026-12-25) |
+| `web/public/data/dashboard_bundle.json` (`meta`, `scorecard`, `alerts`, `stress_test`, `pipeline`, `briefs`) | Universe, date range (to 2026-12-25), tier counts, alert count, loan-book size, stress scenario outputs, DQ quarantine counts, guarded brief tokens |
+| `data/vn_market_ohlcv_audit.json` | Row counts (178,080 rows, 1,742 sessions through 2026-12-25), source mix (CafeF vs VNDirect), cross-source agreement per ticker |
 | `output_reports/briefs/latest_brief.html` | 2026-12-22 morning brief HTML output and numeric-guard token verification (11/11 verified) |
 | `docs/validation_report.md` §6, `data/marginability_eval.json` | Marginability forecast: walk-forward metrics, baselines, selected production model |
 | `data/full_market_audit.json`, `data/margin_ineligible_lists.csv`, `data/disclosures_audit.json` | Full-market coverage, official list and disclosure counts |
@@ -14,7 +14,7 @@ Every figure below is copied from a reproducible artifact named in each section'
 | `.\.venv\Scripts\pytest.exe --collect-only -q`, `npx playwright test --list` | Automated test count: **1144** Python tests (510 of them desk tests; the PostgreSQL ones need `DESK_TEST_DATABASE_URL`) and **35** Playwright browser tests |
 
 > **Honesty guardrails for interviews**
-> - The 6-factor scorecard did **not** beat the volatility-only baseline on the walk-forward test (lift **2.11x** vs **2.33x**). Both beat random selection (**1.00x**). Present this as a measured finding, not as a win.
+> - The 6-factor scorecard did **not** beat the volatility-only baseline on the walk-forward test (lift **2.12x** vs **2.35x**). Both beat random selection (**1.00x**). Present this as a measured finding, not as a win.
 > - The 5,000-account margin book is **synthetic** (`seed=42`). Do not describe it as real client data.
 > - The universe is the 100 *current* VN30 / HOSE mid-cap / HNX30 constituents backfilled to 2020, so survivorship bias applies (disclosed in the validation report).
 > - The walk-forward Low-Beta CAGR is **not investable**: its most-held names are illiquid (HGM: **53.5%** zero-volume sessions). Mention it only together with that caveat.
@@ -26,7 +26,7 @@ Every figure below is copied from a reproducible artifact named in each section'
 ## 1. Data Engineer
 
 ### English
-- Built an end-to-end Vietnam equity pipeline over real OHLCV for **100 HOSE + HNX stocks + VN-Index / VN30 / HNX-Index**. It covers **1,739 sessions** (2020-01-02 → 2026-12-22, **177,833** rows).
+- Built an end-to-end Vietnam equity pipeline over real OHLCV for **100 HOSE + HNX stocks + VN-Index / VN30 / HNX-Index**. It covers **1,742 sessions** (2020-01-02 → 2026-12-25, **178,080** rows).
   - Sources: CafeF primary, with VNDirect for cross-checks and gap fill.
   - Layers: Bronze / Silver / Gold Medallion on Databricks Unity Catalog (Serverless, Git-sourced job).
   - Serving: a static JSON bundle on Render.com, cut from 10 MB to **0.65 MiB** (2026-12-22 build) by lazily loading per-ticker files.
@@ -36,7 +36,7 @@ Every figure below is copied from a reproducible artifact named in each section'
   - Inconsistent tickers are not advanced that day; nothing is fabricated.
   - The pytest suite (**1144** Python tests across the repo, including **510** desk tests) covers the pipeline, splice rules, look-ahead, RAG/agents and Gold-vs-web parity.
 - Built Silver-layer data-quality checks (OHLC envelope, non-positive prices, exchange price-band audit).
-  - **169** CafeF rows failed (**167** repaired from VNDirect).
+  - **171** CafeF rows failed (**169** repaired from VNDirect).
   - **416** sessions beyond the stock's exchange band were classified: **280** corporate-action ex-dates (judged on the adjusted move), **136** HNX/UPCoM→HOSE venue transfers and **0** unadjusted outliers. A raw move alone is never counted as a floor-limit close.
 - Automated the full loop with GitHub Actions:
   - A weekday 16:23 ICT refresh (with a 19:37 ICT catch-up run) that commits back only when content changes, which redeploys Render.
@@ -45,7 +45,7 @@ Every figure below is copied from a reproducible artifact named in each section'
   - A secret scanner as a CI gate for the public repository.
 
 ### Tiếng Việt
-- Xây dựng pipeline dữ liệu cổ phiếu Việt Nam đầu-cuối trên dữ liệu OHLCV thật của **100 mã HOSE + HNX + VN-Index / VN30 / HNX-Index**, gồm **1.739 phiên** (02/01/2020 → 22/12/2026, **177.833** dòng).
+- Xây dựng pipeline dữ liệu cổ phiếu Việt Nam đầu-cuối trên dữ liệu OHLCV thật của **100 mã HOSE + HNX + VN-Index / VN30 / HNX-Index**, gồm **1.742 phiên** (02/01/2020 → 25/12/2026, **178.080** dòng).
   - Nguồn: CafeF là nguồn chính, VNDirect dùng để đối chiếu và lấp phiên thiếu.
   - Lớp dữ liệu: Medallion Bronze / Silver / Gold trên Databricks Unity Catalog (Serverless, job lấy code từ Git).
   - Phục vụ: JSON tĩnh trên Render.com, giảm từ 10 MB xuống **0,65 MiB** (bản dựng 22/12/2026) nhờ tải dữ liệu từng mã khi cần.
@@ -55,7 +55,7 @@ Every figure below is copied from a reproducible artifact named in each section'
   - Mã không nhất quán thì không được cập nhật trong ngày; không có dữ liệu nào bị bịa ra.
   - Bộ kiểm thử pytest (**1144** test Python toàn repo, gồm **510** test cho bàn rủi ro) bao phủ pipeline, quy tắc nối dữ liệu, look-ahead, RAG/agent và việc Gold khớp với dữ liệu web.
 - Xây dựng các kiểm tra chất lượng dữ liệu ở lớp Silver (biên OHLC, giá không dương, kiểm toán biên độ giá theo sàn).
-  - **169** dòng CafeF bị lỗi (**167** dòng được sửa từ VNDirect).
+  - **171** dòng CafeF bị lỗi (**169** dòng được sửa từ VNDirect).
   - **416** phiên vượt biên độ sàn được phân loại: **280** ngày giao dịch không hưởng quyền (xét theo biến động giá điều chỉnh), **136** phiên trước khi chuyển sàn từ HNX/UPCoM sang HOSE và **0** điểm bất thường chưa được điều chỉnh. Riêng biến động giá thô không bao giờ bị tính là phiên giảm sàn.
 - Tự động hóa toàn bộ bằng GitHub Actions:
   - Cập nhật lúc 16:23 (giờ VN, chạy bù lúc 19:37) các ngày trong tuần; chỉ commit khi nội dung thay đổi, và Render tự triển khai lại.
@@ -69,21 +69,21 @@ Every figure below is copied from a reproducible artifact named in each section'
 
 ### English
 - Designed a risk workspace that opens with the decisions to make (React + TypeScript, drag-and-drop grid, `/` command bar). It shows real OHLC candlesticks with volume and lets users compare VN-Index, VN30 and HNX-Index against any ticker. Risk teams get one view of **100** tickers, with HOSE/HNX filters:
-  - risk tiers (as of 2026-12-22): **A 25 / B 39 / C 17 / D 0 / E 19**
-  - **43** automated alerts over the last 10 sessions, including real volume spikes
+  - risk tiers (as of 2026-12-25): **A 25 / B 38 / C 18 / D 0 / E 19**
+  - **45** automated alerts over the last 10 sessions, including real volume spikes
   - sector rollups and a volatility × liquidity heatmap
-- Audited a legacy portfolio module for look-ahead bias and rebuilt it as a strictly causal monthly walk-forward, net of 25 bps costs. Walk-forward Momentum returned a **20.03%** net CAGR (Sharpe **0.55**, max drawdown **−64.18%**) against **7.49%** for the VN-Index. A liquidity audit showed the Low-Beta variant's apparent edge comes from illiquid stocks.
+- Audited a legacy portfolio module for look-ahead bias and rebuilt it as a strictly causal monthly walk-forward, net of 25 bps costs. Walk-forward Momentum returned a **20.31%** net CAGR (Sharpe **0.56**, max drawdown **−64.18%**) against **6.96%** for the VN-Index. A liquidity audit showed the Low-Beta variant's apparent edge comes from illiquid stocks.
 - Built a deterministic 07:30 ICT Morning Market Brief with 7 sections (indices, breadth with ceiling/floor hits, sectors, traded value, unusual price and volume signals, risk alerts). An optional Gemini summary passes through a numeric guard: if any number is not traceable to the data, the brief falls back to the template. In the latest brief (2026-12-22) all **11/11** numbers were verified.
-- Reported model evaluation as measured: the 6-factor scorecard reached **2.11x** lift over random, while the simpler volatility-only baseline reached **2.33x**. The trade-off is documented rather than overstated.
+- Reported model evaluation as measured: the 6-factor scorecard reached **2.12x** lift over random, while the simpler volatility-only baseline reached **2.35x**. The trade-off is documented rather than overstated.
 
 ### Tiếng Việt
 - Thiết kế không gian làm việc mở đầu bằng các quyết định cần xử lý (React + TypeScript, lưới kéo-thả, thanh lệnh `/`). Giao diện có biểu đồ nến OHLC thật kèm khối lượng và cho phép so sánh VN-Index, VN30, HNX-Index với bất kỳ mã nào. Bộ phận rủi ro theo dõi **100** mã trên một màn hình, có bộ lọc HOSE/HNX:
-  - phân hạng rủi ro (tại 22/12/2026): **A 25 / B 39 / C 17 / D 0 / E 19**
-  - **43** cảnh báo tự động trong 10 phiên gần nhất, gồm cả đột biến khối lượng thật
+  - phân hạng rủi ro (tại 25/12/2026): **A 25 / B 38 / C 18 / D 0 / E 19**
+  - **45** cảnh báo tự động trong 10 phiên gần nhất, gồm cả đột biến khối lượng thật
   - tổng hợp theo ngành và bản đồ nhiệt biến động × thanh khoản
-- Rà soát module danh mục cũ để tìm sai lệch look-ahead và xây dựng lại thành walk-forward hàng tháng theo nguyên tắc nhân quả, sau phí 25 bps. Chiến lược Momentum walk-forward đạt CAGR ròng **20,03%** (Sharpe **0,55**, sụt giảm tối đa **−64,18%**), so với **7,49%** của VN-Index. Kiểm toán thanh khoản cho thấy lợi thế bề ngoài của chiến lược Low-Beta đến từ các mã kém thanh khoản.
+- Rà soát module danh mục cũ để tìm sai lệch look-ahead và xây dựng lại thành walk-forward hàng tháng theo nguyên tắc nhân quả, sau phí 25 bps. Chiến lược Momentum walk-forward đạt CAGR ròng **20,31%** (Sharpe **0,56**, sụt giảm tối đa **−64,18%**), so với **6,96%** của VN-Index. Kiểm toán thanh khoản cho thấy lợi thế bề ngoài của chiến lược Low-Beta đến từ các mã kém thanh khoản.
 - Xây dựng bản tin thị trường buổi sáng 07:30 tất định gồm 7 phần (chỉ số, độ rộng kèm số mã trần/sàn, ngành, giá trị giao dịch, tín hiệu giá và khối lượng bất thường, cảnh báo rủi ro). Phần tóm tắt Gemini tùy chọn đi qua bộ kiểm tra số liệu: nếu có con số nào không truy được về dữ liệu, bản tin dùng lại template. Bản tin gần nhất (22/12/2026) xác minh được **11/11** con số.
-- Báo cáo kết quả mô hình đúng như đo được: scorecard 6 yếu tố đạt lift **2,11x** so với chọn ngẫu nhiên, trong khi baseline chỉ dùng biến động 20 ngày đạt **2,33x**. Đánh đổi này được ghi lại trong tài liệu, không bị nói quá.
+- Báo cáo kết quả mô hình đúng như đo được: scorecard 6 yếu tố đạt lift **2,12x** so với chọn ngẫu nhiên, trong khi baseline chỉ dùng biến động 20 ngày đạt **2,35x**. Đánh đổi này được ghi lại trong tài liệu, không bị nói quá.
 
 ---
 
@@ -96,14 +96,14 @@ Every figure below is copied from a reproducible artifact named in each section'
   - Floor-limit closes are detected on the raw price against each exchange's band (±7% on HOSE, ±10% on HNX).
   - Scores map to tiers A–E with suggested margin ratios of **50 / 40 / 30 / 20 / 0%**. A minimum-ADTV rule sends illiquid names to Tier E.
   - Unit tests enforce zero look-ahead.
-- Ran a strict monthly walk-forward over **78** rebalance dates (**7,731** stock-months, **225** bad events, base rate **2.91%**).
-  - The scorecard reached **6.15%** precision@top-10% (**2.11x** lift).
-  - The volatility-only baseline did better (**6.79%**, **2.33x**), and both beat random selection (**1.00x**).
+- Ran a strict monthly walk-forward over **78** rebalance dates (**7,731** stock-months, **224** bad events, base rate **2.90%**).
+  - The scorecard reached **6.15%** precision@top-10% (**2.12x** lift).
+  - The volatility-only baseline did better (**6.79%**, **2.35x**), and both beat random selection (**1.00x**).
   - Precision by exchange: **6.56%** on HNX, **5.34%** on HOSE.
-- Stress-tested a synthetic margin book with exchange-aware floor locks (as of 2026-12-22).
-  - The book: **5,000** accounts, **15,169** positions, **3,912.70 bn VND** collateral, **1,847.96 bn VND** in loans, **47.23%** average LTV. Margin call at 70%, force-sell at 85%.
-  - 2022–2023 crash replay, using each ticker's real worst 20-session drop (average **−36.5%**): **2,547** accounts were margin-called, **1,566** were force-sold, and the unrecoverable shortfall was **253.56 bn VND**.
-  - A 3-session Real Estate & Financials floor lock (HOSE **−19.6%**, HNX **−27.1%**) produced **47** force-sells and a **6.01 bn VND** shortfall.
+- Stress-tested a synthetic margin book with exchange-aware floor locks (as of 2026-12-25).
+  - The book: **5,000** accounts, **15,073** positions, **3,983.45 bn VND** collateral, **1,870.97 bn VND** in loans, **46.97%** average LTV. Margin call at 70%, force-sell at 85%.
+  - 2022–2023 crash replay, using each ticker's real worst 20-session drop (average **−36.5%**): **2,551** accounts were margin-called, **1,605** were force-sold, and the unrecoverable shortfall was **272.39 bn VND**. On a CV say "about 2,500 of 5,000 simulated accounts": the book is rebuilt at each day's prices, and the count ran from 2,489 to 2,551 between 18 and 25 December.
+  - A 3-session Real Estate & Financials floor lock (HOSE **−19.6%**, HNX **−27.1%**) produced **49** force-sells and a **6.07 bn VND** shortfall.
 - Exposed the stress engine through a FastAPI `POST /api/stress-test` endpoint that runs over the full book. The web workbench mirrors the server formula on a 400-account sample for instant what-if sliders.
 
 ### Tiếng Việt
@@ -113,14 +113,14 @@ Every figure below is copied from a reproducible artifact named in each section'
   - Phiên giảm sàn được xác định trên giá thô theo biên độ của từng sàn (HOSE ±7%, HNX ±10%).
   - Điểm được ánh xạ sang hạng A–E với tỷ lệ ký quỹ đề xuất **50 / 40 / 30 / 20 / 0%**. Quy tắc ADTV tối thiểu đưa mã kém thanh khoản về hạng E.
   - Unit test bảo đảm không có look-ahead.
-- Thực hiện kiểm định walk-forward hàng tháng nghiêm ngặt trên **78** kỳ tái cân bằng (**7.731** mã-tháng, **225** sự kiện xấu, tỷ lệ nền **2,91%**).
-  - Scorecard đạt precision@top-10% **6,15%** (lift **2,11x**).
-  - Baseline chỉ dùng biến động tốt hơn (**6,79%**, **2,33x**), và cả hai đều vượt chọn ngẫu nhiên (**1,00x**).
+- Thực hiện kiểm định walk-forward hàng tháng nghiêm ngặt trên **78** kỳ tái cân bằng (**7.731** mã-tháng, **224** sự kiện xấu, tỷ lệ nền **2,90%**).
+  - Scorecard đạt precision@top-10% **6,15%** (lift **2,12x**).
+  - Baseline chỉ dùng biến động tốt hơn (**6,79%**, **2,35x**), và cả hai đều vượt chọn ngẫu nhiên (**1,00x**).
   - Precision theo sàn: **6,56%** trên HNX, **5,34%** trên HOSE.
-- Kiểm tra sức chịu đựng cho danh mục cho vay ký quỹ giả lập, có tính khóa sàn theo biên độ từng sàn (tại 22/12/2026).
-  - Danh mục: **5.000** tài khoản, **15.169** vị thế, tài sản đảm bảo **3.912,70 tỷ VND**, dư nợ **1.847,96 tỷ VND**, LTV trung bình **47,23%**. Gọi ký quỹ ở 70%, bán giải chấp ở 85%.
-  - Tái hiện giai đoạn sụt giảm 2022–2023 bằng mức giảm 20 phiên tệ nhất thực tế của từng mã (trung bình **−36,5%**): **2.547** tài khoản bị gọi ký quỹ, **1.566** tài khoản bị bán giải chấp, thiếu hụt không thu hồi được là **253,56 tỷ VND**.
-  - Kịch bản khóa sàn 3 phiên nhóm Bất động sản & Tài chính (HOSE **−19,6%**, HNX **−27,1%**) tạo ra **47** tài khoản bị bán giải chấp và thiếu hụt **6,01 tỷ VND**.
+- Kiểm tra sức chịu đựng cho danh mục cho vay ký quỹ giả lập, có tính khóa sàn theo biên độ từng sàn (tại 25/12/2026).
+  - Danh mục: **5.000** tài khoản, **15.073** vị thế, tài sản đảm bảo **3.983,45 tỷ VND**, dư nợ **1.870,97 tỷ VND**, LTV trung bình **46,97%**. Gọi ký quỹ ở 70%, bán giải chấp ở 85%.
+  - Tái hiện giai đoạn sụt giảm 2022–2023 bằng mức giảm 20 phiên tệ nhất thực tế của từng mã (trung bình **−36,5%**): **2.551** tài khoản bị gọi ký quỹ, **1.605** tài khoản bị bán giải chấp, thiếu hụt không thu hồi được là **272,39 tỷ VND**. Khi viết CV nên ghi "khoảng 2.500 trên 5.000 tài khoản mô phỏng": danh mục được dựng lại theo giá mỗi ngày, và con số này dao động từ 2.489 đến 2.551 trong các ngày 18–25/12.
+  - Kịch bản khóa sàn 3 phiên nhóm Bất động sản & Tài chính (HOSE **−19,6%**, HNX **−27,1%**) tạo ra **49** tài khoản bị bán giải chấp và thiếu hụt **6,07 tỷ VND**.
 - Cung cấp stress engine qua endpoint FastAPI `POST /api/stress-test`, chạy trên toàn bộ danh mục. Giao diện web dùng cùng công thức trên mẫu 400 tài khoản để thanh trượt phản hồi tức thì.
 
 ---
