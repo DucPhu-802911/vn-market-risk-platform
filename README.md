@@ -4,7 +4,7 @@
 
 ### Vietnam equity margin-risk monitor for HOSE + HNX: point-in-time risk tiers, a 5,000-account stress engine and a guarded morning broker brief
 
-*Built on real order-matched OHLCV for 100 HOSE and HNX stocks plus VN-Index, VN30 and HNX-Index, from 2020-01-02 to 2026-12-22. The core dashboard figures are computed from that data. Exceptions, each with its own source: the survivorship study adds delisted-ticker OHLCV (`data/delisted_ohlcv.csv.gz`), the broker margin-loan panel uses quarterly broker balance sheets (`data/broker_margin_debt.csv`), and MLST and the Risk Desk & AI Memo section use the full-market dataset (711 stocks, to 2026-12-22), the official exchange lists and the evaluation runs named next to each figure.*
+*Built on real order-matched OHLCV for 100 HOSE and HNX stocks plus VN-Index, VN30 and HNX-Index, from 2020-01-02 to 2026-12-25. The core dashboard figures are computed from that data. Exceptions, each with its own source: the survivorship study adds delisted-ticker OHLCV (`data/delisted_ohlcv.csv.gz`), the broker margin-loan panel uses quarterly broker balance sheets (`data/broker_margin_debt.csv`), and MLST and the Risk Desk & AI Memo section use the full-market dataset (711 stocks, to 2026-12-22), the official exchange lists and the evaluation runs named next to each figure.*
 
 [![Live App on Render](https://img.shields.io/badge/Live_App-Render-46E3B7?style=for-the-badge&logo=render&logoColor=white)](https://vn-market-risk-workspace.onrender.com/)
 [![Brief Archive on GitHub Pages](https://img.shields.io/badge/Brief_Archive-GitHub_Pages-222222?style=for-the-badge&logo=githubpages&logoColor=white)](https://ducphu-802911.github.io/vn-market-risk-platform/)
@@ -51,7 +51,7 @@ Built with strict quantitative engineering guardrails:
 - **Zero look-ahead bias.** Every risk metric, cross-sectional percentile rank and walk-forward rebalance at date `t` uses only data `<= t`. Mutation tests verify this (`tests/test_lookahead.py`, `tests/test_legacy_walkforward.py`).
 - **Zero hardcoded risk weights.** Factor weights, margin tier policy, exchange price bands (`HOSE 7% / HNX 10% / UPCoM 15%`) and alert thresholds live in `config/*.yml`.
 - **Zero fabricated numbers.** The core dashboard metrics, the validation report and the morning brief are computed deterministically from `data/vn_market_ohlcv.csv.gz` (panels with other sources are listed after this block):
-  - **177,833** rows, **1,739** sessions (2020-01-02 to 2026-12-22)
+  - **178,080** rows, **1,742** sessions (2020-01-02 to 2026-12-25)
   - **100** equities (70 HOSE + 30 HNX) and **3** indices
   - units: prices in thousand VND, volume in order-matched shares
   - `data_mode: "ohlcv_live"`
@@ -70,7 +70,7 @@ Built with strict quantitative engineering guardrails:
 | [![Today's Risk](docs/screenshots/01_todays_risk.png)](docs/screenshots/01_todays_risk.png) | [![Risk Desk](docs/screenshots/02_risk_desk.png)](docs/screenshots/02_risk_desk.png) |
 | **3 · Scorecard (`SCR`)**<br>100 stocks, up to 17 columns: score, five-day change, level A to E, suggested margin, main driver and the measures behind it. Filters by exchange, level and sector live in the address, so a view can be shared. CSV export. | **4 · Ticker detail (`SEC`)**<br>Says in one sentence why a stock has its level, then shows each of the six factors: observed value, percentile, weight and points. Candles with volume, recent alerts and sector peers follow. |
 | [![Scorecard](docs/screenshots/03_scorecard.png)](docs/screenshots/03_scorecard.png) | [![Ticker detail](docs/screenshots/04_ticker_detail.png)](docs/screenshots/04_ticker_detail.png) |
-| **5 · Stress Test (`STRS`)**<br>5,000-account synthetic book. Floor locks follow each exchange's daily limit. On the 22 December 2026 book, replaying each stock's worst 20-session fall of 2022–2023 gives **2,547** margin calls, **1,566** forced sales and **253.56 bn VND** of shortfall. | **6 · Alerts (`ALRT`)**<br>Margin cuts, entries into the high-risk zone, five-day score jumps, floor closes and volume of at least 3 times the 20-day average. Each alert shows the measured value beside its limit and appears once, on the day it happens. |
+| **5 · Stress Test (`STRS`)**<br>5,000-account synthetic book. Floor locks follow each exchange's daily limit. On the 25 December 2026 book, replaying each stock's worst 20-session fall of 2022–2023 gives **2,551** margin calls, **1,605** forced sales and **272.39 bn VND** of shortfall. The book is rebuilt at each day's prices, so these figures move a little daily. | **6 · Alerts (`ALRT`)**<br>Margin cuts, entries into the high-risk zone, five-day score jumps, floor closes and volume of at least 3 times the 20-day average. Each alert shows the measured value beside its limit and appears once, on the day it happens. |
 | [![Stress Test](docs/screenshots/05_stress_test.png)](docs/screenshots/05_stress_test.png) | [![Alerts](docs/screenshots/06_alerts.png)](docs/screenshots/06_alerts.png) |
 | **7 · Morning Brief (`BRF`)**<br>The 07:30 ICT broker brief: indices, breadth, sectors, most traded, unusual moves and risk alerts. Every figure in the summary is checked against the computed tables. | **8 · Validation (`VAL`)**<br>78 monthly out-of-sample rebalances (**7,731** stock-months). The first line on the screen says that a simpler method, volatility alone, does slightly better than the score. |
 | [![Morning Brief](docs/screenshots/07_morning_brief.png)](docs/screenshots/07_morning_brief.png) | [![Validation](docs/screenshots/08_validation.png)](docs/screenshots/08_validation.png) |
@@ -88,7 +88,7 @@ flowchart LR
     subgraph SRC["Sources"]
         CAFEF["CafeF OHLCV<br/>(primary)"]
         VND["VNDirect<br/>(cross-check + gap fill)"]
-        GZ["data/vn_market_ohlcv.csv.gz<br/>100 equities + 3 indices<br/>2020-01-02 to 2026-12-22"]
+        GZ["data/vn_market_ohlcv.csv.gz<br/>100 equities + 3 indices<br/>2020-01-02 to 2026-12-25"]
     end
 
     subgraph GHA["GitHub Actions (cron, ICT)"]
@@ -139,7 +139,7 @@ Details: [`docs/architecture.md`](docs/architecture.md) · [`docs/data_contract.
 |---|---|---|
 | **OHLCV ingestion** | `ingestion/crawl_expanded_universe.py`, `ingestion/update_ohlcv_incremental.py` | Full backfill for 103 symbols. Each daily run re-fetches a 45-day window and splices it onto stored history only when raw closes agree on ≥3 overlapping sessions (±0.5%). A constant adjustment-factor change (dividend, bonus issue, split) rescales the stored `adj_close`, so returns stay exact. A ticker that fails the checks is not advanced that day; nothing is fabricated. |
 | **Quantitative margin risk engine** | `risk/metrics.py`, `risk/scoring.py` | 6-factor point-in-time scorecard: `vol_20d`, `adtv_20d_inv`, `amihud_20d`, floor pressure, `max_drawdown_250d`, `beta_120d`. Margin tiers `A–E` (50% → 0%), a minimum-ADTV eligibility rule and 5 alert rules, including volume spikes. |
-| **Collateral stress test engine** | `risk/loan_book.py`, `risk/stress_test.py` | Deterministic 5,000-account synthetic book (`seed=42`, as of 2026-12-22): 15,169 positions, 3,912.70 bn VND collateral, 1,847.96 bn VND loans, 47.23% average LTV. Floor-lock depth follows each position's exchange band. Ships 3 canonical scenarios plus custom live shocks. |
+| **Collateral stress test engine** | `risk/loan_book.py`, `risk/stress_test.py` | Deterministic 5,000-account synthetic book (`seed=42`, as of 2026-12-25): 15,073 positions, 3,983.45 bn VND collateral, 1,870.97 bn VND loans, 46.97% average LTV. Floor-lock depth follows each position's exchange band. Ships 3 canonical scenarios plus custom live shocks. |
 | **Walk-forward validation** | `risk/validation.py`, `portfolio_manager.py` | Monthly point-in-time tail-risk evaluation against Volatility-Only and Random baselines, broken down by exchange. Also runs zero-look-ahead Momentum and Low-Beta strategies net of 25 bps costs, with a liquidity caveat. |
 | **Morning market brief** | `brief/build_brief.py`, `brief/llm_summary.py` | 7-section Jinja2 HTML email brief (`output_reports/briefs/latest_brief.html`), stale-data banner, numeric grounding guard, optional Gemini summary. |
 | **Medallion pipeline** | `databricks/`, `.github/workflows/` | `bronze.raw_ohlcv` → `silver.fact_ohlcv_daily` + `silver.dq_quarantine` (OHLC envelope, non-positive prices, band breaches flagged and kept) → `gold.margin_risk_daily`. The pandas core in `databricks/ohlcv_medallion.py` is shared by Spark, local runs and the tests, so Gold matches the web bundle exactly. |
@@ -291,39 +291,39 @@ The live agent evaluation used 10 mixed data and regulation questions on the Gem
 - Logs are structured JSON with `request_id`, tool, latency and token counts.
 - Six of these tools (all but the Risk Desk) are exposed to Claude Desktop or Cursor through an **MCP server** (`mcp_server.py`).
 
-## Measured Quantitative Results (real HOSE + HNX OHLCV, 2020-01-02 to 2026-12-22)
+## Measured Quantitative Results (real HOSE + HNX OHLCV, 2020-01-02 to 2026-12-25)
 
 ### 1. Monthly walk-forward tail-risk validation ([`docs/validation_report.md`](docs/validation_report.md))
 - **Bad-event rule**: forward 20-session `adj_close` drawdown `<= -30%`, OR `>= 3` consecutive floor-limit closes on the stock's own exchange (raw close `<= -6.5%` on HOSE, `<= -9.5%` on HNX, or the tick-rounded floor price).
-- **Sample**: **78** monthly rebalances from 2020-06 to 2026-11, **7,731** stock-months and **225** bad events (base rate **2.91%**). A stock enters the ranking only after 120 printed sessions.
+- **Sample**: **78** monthly rebalances from 2020-06 to 2026-11, **7,731** stock-months and **224** bad events (base rate **2.90%**). A stock enters the ranking only after 120 printed sessions.
 
 | Model (top 10% flagged, strictly `<= t`) | Precision@Top-10% | Recall | Lift vs Random | Events Caught |
 |---|---:|---:|---:|---:|
-| **Margin Risk Scorecard (6-Factor)** | **6.15%** | **21.33%** | **2.11x** | 48 / 225 |
-| Baseline 1: Volatility-Only (20D) | 6.79% | 23.56% | 2.33x | 53 / 225 |
-| Baseline 2: Random Selection | 2.91% | 10.09% | 1.00x | ≈23 expected / 225 |
+| **Margin Risk Scorecard (6-Factor)** | **6.15%** | **21.43%** | **2.12x** | 48 / 224 |
+| Baseline 1: Volatility-Only (20D) | 6.79% | 23.66% | 2.35x | 53 / 224 |
+| Baseline 2: Random Selection | 2.90% | 10.09% | 1.00x | ≈23 expected / 224 |
 
-> **Honest interpretation.** Both models more than double random tail-event detection, but the simpler volatility-only baseline beats the 6-factor composite on this price-drawdown label (lift **2.33x** vs **2.11x**). 40% of the composite weight (`adtv_20d_inv` + `amihud_20d`) deliberately penalizes illiquidity, which drives margin haircuts and forced-sale slippage, and a 20-day drawdown label does not reward that. By exchange, flag precision is **6.56%** on HNX (base rate 3.47%) and **5.34%** on HOSE (base rate 2.67%).
+> **Honest interpretation.** Both models more than double random tail-event detection, but the simpler volatility-only baseline beats the 6-factor composite on this price-drawdown label (lift **2.35x** vs **2.12x**). 40% of the composite weight (`adtv_20d_inv` + `amihud_20d`) deliberately penalizes illiquidity, which drives margin haircuts and forced-sale slippage, and a 20-day drawdown label does not reward that. By exchange, flag precision is **6.56%** on HNX (base rate 3.42%) and **5.34%** on HOSE (base rate 2.67%).
 
-### 2. Canonical margin stress test (`seed=42`, 5,000 accounts, 15,169 positions, call at 70% LTV, force-sell at 85%)
+### 2. Canonical margin stress test (`seed=42`, 5,000 accounts, 15,073 positions, call at 70% LTV, force-sell at 85%)
 
 | Scenario | Shock | Floor Lock | Margin Calls | Force-Sell | Shortfall (bn VND) | Locked Collateral (bn VND) |
 |---|---:|---:|---:|---:|---:|---:|
-| Broad Market −10% (3 sessions) | −10.0% | 0D | 790 | 0 | 0.00 | 0.00 |
-| Real Estate & Financials Floor Lock | HOSE −19.6% / HNX −27.1% | 3D | 963 | 47 | 6.01 | 27.56 |
-| 2022–2023 VN Crash Historical Replay | each ticker's real worst 20D drop (avg −36.5%) | 2D | 2,547 | 1,566 | 253.56 | 737.86 |
+| Broad Market −10% (3 sessions) | −10.0% | 0D | 768 | 0 | 0.00 | 0.00 |
+| Real Estate & Financials Floor Lock | HOSE −19.6% / HNX −27.1% | 3D | 959 | 49 | 6.07 | 28.10 |
+| 2022–2023 VN Crash Historical Replay | each ticker's real worst 20D drop (avg −36.5%) | 2D | 2,551 | 1,605 | 272.39 | 763.91 |
 
 ### 3. Legacy portfolio strategies: zero-look-ahead walk-forward audit (net of 25 bps)
 | Strategy (strict walk-forward `<= t-1`) | Net CAGR | Annualized Sharpe | Max Drawdown |
 |---|---:|---:|---:|
-| Walk-Forward Momentum (12M, net) | 20.03% | 0.55 | −64.18% |
-| Walk-Forward Low-Beta (net) | 26.61% | 1.00 | −18.59% |
-| VN-Index Benchmark | 7.49% | 0.21 | −32.78% |
+| Walk-Forward Momentum (12M, net) | 20.31% | 0.56 | −64.18% |
+| Walk-Forward Low-Beta (net) | 26.50% | 0.99 | −19.01% |
+| VN-Index Benchmark | 6.96% | 0.19 | −32.78% |
 
 > **Low-Beta is not investable at scale.** Its most-held names include illiquid stocks such as HGM (median traded value about 0 bn VND/day, 53.5% zero-volume sessions). Stale prices mechanically depress measured beta. The result is shown unfiltered for transparency, and the risk scorecard penalizes exactly these names.
 
 ### 4. Data quality
-- **169** CafeF rows failed OHLC or index cross-checks, with **167** repaired from VNDirect (`data/vn_market_ohlcv_audit.json` records **901** VNDirect gap-fill rows from the initial backfill, out of **177,833** total rows as of 2026-12-22).
+- **171** CafeF rows failed OHLC or index cross-checks, with **169** repaired from VNDirect (`data/vn_market_ohlcv_audit.json` records **901** VNDirect gap-fill rows from the initial backfill, out of **178,080** total rows as of 2026-12-25).
 - **416** sessions moved beyond the stock's exchange band on the raw or adjusted price. A raw move alone is never counted as a floor or ceiling close; corporate-action sessions are judged on the adjusted move instead (`docs/validation_report.md` §4):
   - **280** corporate-action ex-dates
   - **136** sessions traded under a wider venue band (UPCoM or HNX) before the stock transferred to HOSE
