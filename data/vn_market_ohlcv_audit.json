@@ -3,17 +3,17 @@
   "data_mode": "ohlcv_live",
   "universe_name": "HOSE_HNX_100",
   "output_path": "data/vn_market_ohlcv.csv.gz",
-  "output_bytes": 3218013,
+  "output_bytes": 3228617,
   "requested_range": [
     "2020-01-01",
     "2026-12-05"
   ],
   "date_range": [
     "2020-01-02",
-    "2026-12-25"
+    "2026-12-28"
   ],
-  "rows": 178080,
-  "trading_sessions": 1742,
+  "rows": 178182,
+  "trading_sessions": 1743,
   "symbols_requested": 103,
   "symbols_kept": 103,
   "equities_kept": 100,
@@ -2411,58 +2411,48 @@
     }
   },
   "last_incremental_update": {
-    "ran_at_utc": "2026-12-25T09:29:29Z",
-    "eod_cutoff_date": "2026-12-25",
-    "window_start": "2026-11-09",
-    "window_end": "2026-12-25",
-    "stored_last_date": "2026-12-24",
-    "new_last_date": "2026-12-25",
-    "rows_before": 178008,
-    "rows_after": 178080,
+    "ran_at_utc": "2026-12-28T09:28:21Z",
+    "eod_cutoff_date": "2026-12-28",
+    "window_start": "2026-11-10",
+    "window_end": "2026-12-28",
+    "stored_last_date": "2026-12-25",
+    "new_last_date": "2026-12-28",
+    "rows_before": 178080,
+    "rows_after": 178182,
     "status_counts": {
-      "appended": 72,
-      "unchanged": 30,
+      "appended": 100,
+      "rescaled_and_appended": 2,
       "ended": 1
     },
     "rejected": {},
-    "rescaled": {},
+    "rescaled": {
+      "HCM": 0.981739,
+      "SAB": 0.931669
+    },
     "dq_issues": [],
     "missing_last_session": [],
     "expected_missing": {
-      "BVS": "suspended_transfer",
-      "CAP": "suspended_transfer",
-      "CEO": "suspended_transfer",
-      "DHT": "suspended_transfer",
-      "DP3": "suspended_transfer",
-      "DTD": "suspended_transfer",
-      "DVM": "suspended_transfer",
-      "DXP": "suspended_transfer",
-      "HGM": "suspended_transfer",
-      "HUT": "suspended_transfer",
-      "IDC": "suspended_transfer",
-      "IDV": "suspended_transfer",
-      "L14": "suspended_transfer",
-      "L18": "suspended_transfer",
-      "LAS": "suspended_transfer",
-      "LHC": "suspended_transfer",
-      "MBS": "suspended_transfer",
-      "NTP": "suspended_transfer",
-      "PLC": "suspended_transfer",
-      "PSD": "suspended_transfer",
-      "PVB": "suspended_transfer",
-      "PVC": "suspended_transfer",
-      "PVI": "suspended_transfer",
-      "PVS": "suspended_transfer",
-      "SHS": "suspended_transfer",
-      "SLS": "suspended_transfer",
-      "TMB": "suspended_transfer",
-      "TNG": "suspended_transfer",
-      "VC3": "suspended_transfer",
-      "VCS": "suspended_transfer",
       "HNXINDEX": "index_ended"
     },
     "corrections_added": 0,
-    "unconfirmed_adjustments": [],
-    "seconds": 107.9
+    "unconfirmed_adjustments": [
+      {
+        "ticker": "HCM",
+        "ex_date": "2026-12-28",
+        "action": "cash_dividend 400 VND/share",
+        "return": 0.0488,
+        "adjusted_return": 0.0682,
+        "references": "VNDirect +4.87%, Entrade +4.87%"
+      },
+      {
+        "ticker": "SAB",
+        "ex_date": "2026-12-28",
+        "action": "cash_dividend 3000 VND/share",
+        "return": -0.0135,
+        "adjusted_return": 0.0589,
+        "references": "VNDirect -1.35%, Entrade -1.34%"
+      }
+    ],
+    "seconds": 84.4
   }
 }

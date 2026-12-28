@@ -1,4 +1,28 @@
 event_date,ticker,exchange,event_type,detail,source_url,fetched_at
+2026-12-28,AME,HOSE,restriction,"SSI iBoard snapshot: adminStatus=RES, tradingStatus=RT",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,BCC,HOSE,warning,"SSI iBoard snapshot: adminStatus=WFR, tradingStatus=N",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,BNA,HOSE,suspension,"SSI iBoard snapshot: adminStatus=RES, tradingStatus=S",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,CET,HOSE,restriction,"SSI iBoard snapshot: adminStatus=RES, tradingStatus=RT",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,DS3,HOSE,warning,"SSI iBoard snapshot: adminStatus=WFR, tradingStatus=N",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,DVM,HOSE,restriction,"SSI iBoard snapshot: adminStatus=RES, tradingStatus=RT",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,ECI,HOSE,suspension,"SSI iBoard snapshot: adminStatus=RES, tradingStatus=S",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,GKM,HOSE,suspension,"SSI iBoard snapshot: adminStatus=RES, tradingStatus=S",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,NBP,HOSE,control,"SSI iBoard snapshot: adminStatus=CTR, tradingStatus=N",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,NVB,HOSE,warning,"SSI iBoard snapshot: adminStatus=WFR, tradingStatus=N",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,OCH,HOSE,warning,"SSI iBoard snapshot: adminStatus=WFR, tradingStatus=N",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,PGT,HOSE,warning,"SSI iBoard snapshot: adminStatus=WFR, tradingStatus=N",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,PPE,HOSE,warning,"SSI iBoard snapshot: adminStatus=WFR, tradingStatus=N",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,PV2,HOSE,warning,"SSI iBoard snapshot: adminStatus=WFR, tradingStatus=N",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,SPC,HOSE,warning,"SSI iBoard snapshot: adminStatus=WFR, tradingStatus=N",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,SRA,HOSE,restriction,"SSI iBoard snapshot: adminStatus=RES, tradingStatus=RT",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,TXM,HOSE,warning,"SSI iBoard snapshot: adminStatus=WFR, tradingStatus=N",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,VC9,HOSE,warning,"SSI iBoard snapshot: adminStatus=WFR, tradingStatus=N",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,VE3,HOSE,restriction,"SSI iBoard snapshot: adminStatus=RES, tradingStatus=RT",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,VE4,HOSE,warning,"SSI iBoard snapshot: adminStatus=WFR, tradingStatus=N",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,VHL,HOSE,warning,"SSI iBoard snapshot: adminStatus=WFR, tradingStatus=N",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,VIG,HOSE,warning,"SSI iBoard snapshot: adminStatus=WFR, tradingStatus=N",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,VTJ,HOSE,warning,"SSI iBoard snapshot: adminStatus=WFR, tradingStatus=N",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
+2026-12-28,VTV,HOSE,warning,"SSI iBoard snapshot: adminStatus=WFR, tradingStatus=N",https://iboard-query.ssi.com.vn/stock/exchange/hose,2026-12-28T09:24:14Z
 2026-12-25,DRH,HOSE,warning,"Lợi nhuận sau thuế của cổ đông công ty mẹ là 3,32 tỷ đồng, lợi nhuận sau thuế chưa phân phối tại ngày 31/12/2025 là -77,39 tỷ đồng và ý kiến kiểm toán là ý kiến chấp nhận toàn phần căn cứ BCTC Hợp nhất kiểm toán năm 2025.",https://api.hsx.vn/l/api/v1/1/securities/stock-status?pageIndex=1&pageSize=200&statusListId=33,2026-12-25T09:24:47Z
 2026-12-25,SMC,HOSE,late_filing,SMC: Nhắc nhở chậm công bố thông tin thông báo thay đổi nhân sự,https://api.hsx.vn/n/api/v1/1/news/2524352,2026-12-25T09:24:47Z
 2026-12-24,DRH,HOSE,warning,DRH: Quyết định về việc chuyển cổ phiếu từ diện kiểm soát sang diện cảnh báo,https://api.hsx.vn/n/api/v1/1/news/2524025,2026-12-24T09:24:45Z
@@ -200,12 +224,14 @@ event_date,ticker,exchange,event_type,detail,source_url,fetched_at
 2026-10-07,MSB,HOSE,late_filing,MSB: Nhắc nhở chậm CBTT thay đổi số lượng có quyền biểu quyết,https://api.hsx.vn/n/api/v1/1/news/2502625,2026-12-12T04:51:40Z
 2026-10-07,SBV,HOSE,control,Tổ chức niêm yết tiếp tục vi phạm các quy định về công bố thông tin trên thị trường chứng khoán sau khi SGDCK đưa chứng khoán vào diện cảnh báo,https://api.hsx.vn/l/api/v1/1/securities/stock-status?pageIndex=1&pageSize=200&statusListId=34,2026-12-12T04:51:40Z
 2026-10-06,DRH,HOSE,suspension,DRH: Quyết định về việc chuyển cổ phiếu từ diện hạn chế giao dịch sang diện đình chỉ giao dịch,https://api.hsx.vn/n/api/v1/1/news/2502258,2026-12-12T04:51:40Z
+2026-10-02,CET,HOSE,restriction,Tổ chức niêm yết chậm nộp báo cáo tài chính bán niên năm 2026 đã được soát xét quá 45 ngày so với thời hạn quy định; &nbsp; Tổ chức niêm yết chậm nộp báo cáo tài chính bán niên năm 2025 đã được soát xét quá 45 ngày so với thời hạn quy định.&nbsp;,https://api.hsx.vn/l/api/v1/1/securities/stock-status?pageIndex=1&pageSize=200&statusListId=38,2026-12-28T09:24:14Z
 2026-10-02,DRH,HOSE,control,DRH: Quyết định về việc chuyển cổ phiếu từ diện cảnh báo sang diện kiểm soát,https://api.hsx.vn/n/api/v1/1/news/2501946,2026-12-12T04:51:40Z
 2026-10-02,DRH,HOSE,suspension,DRH: Công văn gửi công ty về việc cổ phiếu DRH rơi vào diện đình chỉ giao dịch,https://api.hsx.vn/n/api/v1/1/news/2501945,2026-12-12T04:51:40Z
 2026-10-02,PLP,HOSE,control,PLP: Quyết định về việc chuyển cổ phiếu từ diện cảnh báo sang diện kiểm soát,https://api.hsx.vn/n/api/v1/1/news/2501949,2026-12-12T04:51:40Z
 2026-10-02,VPG,HOSE,control,VPG: Quyết định về việc chuyển cổ phiếu từ diện cảnh báo sang diện kiểm soát,https://api.hsx.vn/n/api/v1/1/news/2501950,2026-12-12T04:51:40Z
 2026-10-01,SBV,HOSE,control,SBV: Quyết định về việc chuyển cổ phiếu từ diện cảnh báo sang diện kiểm soát,https://api.hsx.vn/n/api/v1/1/news/2501386,2026-12-12T04:51:40Z
 2026-10-01,TTF,HOSE,control,TTF: Quyết định về việc đưa cổ phiếu vào diện kiểm soát,https://api.hsx.vn/n/api/v1/1/news/2501383,2026-12-12T04:51:40Z
+2026-09-30,CDN,HOSE,warning,"Tổ chức niêm yết vi phạm quy định công bố thông tin từ 04 lần trở lên trong vòng 01 năm, thuộc trường hợp chứng khoán bị hạn chế giao dịch theo quy định tại điểm h khoản 1 Điều 40 Quy chế niêm yết và giao dịch chứng khoán niêm yết ban hành kèm theo Quyết định số 22/QĐ-HĐTV ngày 16/03/2026 của Sở Giao dịch chứng khoán Việt Nam.",https://api.hsx.vn/l/api/v1/1/securities/stock-status?pageIndex=1&pageSize=200&statusListId=33,2026-12-28T09:24:14Z
 2026-09-30,HSL,HOSE,late_filing,HSL: Nhắc nhở công bố thông tin thay đổi mô hình công ty và loại BCTC,https://api.hsx.vn/n/api/v1/1/news/2501203,2026-12-12T04:51:40Z
 2026-09-30,HTL,HOSE,late_filing,HTL: Nhắc nhở chậm CBTT giao dịch với bên liên quan,https://api.hsx.vn/n/api/v1/1/news/2501182,2026-12-12T04:51:40Z
 2026-09-28,PHR,HOSE,late_filing,PHR: Nhắc nhở chậm công bố thông tin thông báo thay đổi số lượng cổ phiếu có quyền biểu quyết,https://api.hsx.vn/n/api/v1/1/news/2500439,2026-12-12T04:51:40Z
@@ -213,6 +239,7 @@ event_date,ticker,exchange,event_type,detail,source_url,fetched_at
 2026-09-25,ITC,HOSE,late_filing,ITC: Nhắc nhở chậm CBTT giải trình LNST thay đổi trên 10%,https://api.hsx.vn/n/api/v1/1/news/2500110,2026-12-12T04:51:40Z
 2026-09-24,SBV,HOSE,late_filing,SBV: Nhắc nhở chậm CBTT ký hợp đồng kiểm toán BCTC năm 2026,https://api.hsx.vn/n/api/v1/1/news/2499604,2026-12-12T04:51:40Z
 2026-09-23,VPH,HOSE,warning,Tổ chức niêm yết vi phạm chậm nộp báo cáo tài chính bán niên đã được soát xét năm 2026 quá 15 ngày so với thời gian quy định.,https://api.hsx.vn/l/api/v1/1/securities/stock-status?pageIndex=1&pageSize=200&statusListId=33,2026-12-12T04:51:40Z
+2026-09-18,CET,HOSE,warning,Tổ chức kiểm toán có ý kiến ngoại trừ đối với BCTC năm 2025 đã kiểm toán,https://api.hsx.vn/l/api/v1/1/securities/stock-status?pageIndex=1&pageSize=200&statusListId=33,2026-12-28T09:24:14Z
 2026-09-18,LSS,HOSE,loss_after_tax,Vietcap IQ 2026Q2 NPAT=-0.68B VND (publicDate=2026-09-18),https://iq.vietcap.com.vn/api/iq-insight-service/v1/company/LSS/financial-statement?section=INCOME_STATEMENT,2026-12-12T04:51:40Z
 2026-09-18,SBV,HOSE,warning,SBV: Quyết định về việc đưa cổ phiếu vào diện cảnh báo,https://api.hsx.vn/n/api/v1/1/news/2498264,2026-12-12T04:51:40Z
 2026-09-18,VPG,HOSE,warning,VPG: Thông báo nhận được Quyết định của HOSE về việc đưa cổ phiếu vào diện cảnh báo và thông báo tỷ lệ SHNN,https://api.hsx.vn/n/api/v1/1/news/2498291,2026-12-12T04:51:40Z
