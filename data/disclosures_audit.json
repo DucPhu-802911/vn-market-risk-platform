@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-28T13:43:08Z",
+  "generated_at_utc": "2026-12-28T20:07:40Z",
   "mode": "daily",
   "issuer_since": "2026-12-14",
   "violations_since": "2026-12-14",
@@ -29,7 +29,7 @@
     "hsx_violations": 2,
     "hsx_stock_status": 53,
     "ssi_iboard": 0,
-    "vietcap_iq": 2978
+    "vietcap_iq": 0
   },
   "hsx_news_query_meta": {
     "issuer_warning": {

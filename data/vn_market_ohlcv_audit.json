@@ -3,7 +3,7 @@
   "data_mode": "ohlcv_live",
   "universe_name": "HOSE_HNX_100",
   "output_path": "data/vn_market_ohlcv.csv.gz",
-  "output_bytes": 3229797,
+  "output_bytes": 3233972,
   "requested_range": [
     "2020-01-01",
     "2026-12-05"
@@ -2411,7 +2411,7 @@
     }
   },
   "last_incremental_update": {
-    "ran_at_utc": "2026-12-28T12:42:28Z",
+    "ran_at_utc": "2026-12-28T20:11:49Z",
     "eod_cutoff_date": "2026-12-28",
     "window_start": "2026-11-13",
     "window_end": "2026-12-28",
@@ -2420,12 +2420,14 @@
     "rows_before": 178182,
     "rows_after": 178182,
     "status_counts": {
-      "corrected_last_session": 101,
+      "unchanged": 101,
       "ended": 1,
-      "unchanged": 1
+      "rescaled_and_appended": 1
     },
     "rejected": {},
-    "rescaled": {},
+    "rescaled": {
+      "NTP": 0.909124
+    },
     "dq_issues": [],
     "missing_last_session": [],
     "expected_missing": {
@@ -2433,6 +2435,6 @@
     },
     "corrections_added": 0,
     "unconfirmed_adjustments": [],
-    "seconds": 80.6
+    "seconds": 80.2
   }
 }
