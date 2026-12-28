@@ -1,25 +1,25 @@
 {
-  "generated_at_utc": "2026-12-28T09:24:14Z",
+  "generated_at_utc": "2026-12-28T12:38:26Z",
   "mode": "daily",
   "issuer_since": "2026-12-14",
   "violations_since": "2026-12-14",
   "until": "2026-12-28",
   "min_year": 2018,
-  "disclosure_events_total": 4100,
+  "disclosure_events_total": 4107,
   "disclosure_events_unique_tickers": 607,
   "rows_by_event_type": {
     "audit_disclaimer": 1,
     "audit_qualified": 25,
-    "control": 63,
+    "control": 64,
     "late_filing": 746,
     "loss_after_tax": 2978,
-    "restriction": 52,
+    "restriction": 56,
     "suspension": 23,
-    "warning": 212
+    "warning": 214
   },
   "rows_by_source": {
     "ssi_iboard": 109,
-    "hsx_stock_status": 53,
+    "hsx_stock_status": 60,
     "hsx_violations": 2,
     "hsx_issuer_news": 958,
     "vietcap_iq": 2978
@@ -27,8 +27,8 @@
   "rows_by_feed_raw": {
     "hsx_issuer_news": 1,
     "hsx_violations": 2,
-    "hsx_stock_status": 49,
-    "ssi_iboard": 24,
+    "hsx_stock_status": 53,
+    "ssi_iboard": 0,
     "vietcap_iq": 0
   },
   "hsx_news_query_meta": {
@@ -116,8 +116,8 @@
   "ssi_snapshot": {
     "snapshot_date": "2026-12-28",
     "tickers_captured": 714,
-    "written": true,
-    "path": "data/status_snapshots/2026-12-28.json",
+    "written": false,
+    "path": "",
     "latest_snapshot": "data/status_snapshots/2026-12-28.json"
   },
   "financials_coverage": {

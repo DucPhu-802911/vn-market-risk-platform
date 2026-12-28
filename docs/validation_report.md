@@ -31,13 +31,13 @@ On `ohlcv_live` data the Volatility-Only (20D) baseline achieved higher short-ho
 
 ## 2. Synthetic Margin Loan Book Stress Test
 
-Deterministic synthetic book (`seed=42`): **5000** accounts, **15105** positions, collateral **3981.15** bn VND, loans **1874.28** bn VND (avg LTV **47.08%**; call at **70.0%**, force-sell at **85.0%**). Positions carry their listing exchange so floor-lock depth follows each exchange band.
+Deterministic synthetic book (`seed=42`): **5000** accounts, **15148** positions, collateral **4030.69** bn VND, loans **1903.13** bn VND (avg LTV **47.22%**; call at **70.0%**, force-sell at **85.0%**). Positions carry their listing exchange so floor-lock depth follows each exchange band.
 
 | Scenario | Avg Shock | Accounts Called | Force-Sell | Shortfall (bn VND) | Locked Collateral (bn VND) | Stressed Avg LTV |
 |---|---:|---:|---:|---:|---:|---:|
-| Broad Market -10% (3 Sessions) | -10.00% | 780 | 0 | 0.00 | 0.00 | 52.31% |
-| Real Estate & Financials Floor Lock (3 Sessions) | -19.56% | 941 | 27 | 4.06 | 19.63 | 53.15% |
-| 2022-2023 VN Market Crash Historical Replay | -36.55% | 2548 | 1571 | 258.87 | 750.77 | 72.16% |
+| Broad Market -10% (3 Sessions) | -10.00% | 769 | 0 | 0.00 | 0.00 | 52.46% |
+| Real Estate & Financials Floor Lock (3 Sessions) | -19.56% | 932 | 26 | 3.41 | 16.52 | 53.25% |
+| 2022-2023 VN Market Crash Historical Replay | -36.55% | 2598 | 1601 | 266.88 | 776.98 | 72.44% |
 
 - **Broad Market -10% (3 Sessions)**: Uniform -10% equity drop across all VN100 (HOSE) collateral over 3 liquid sessions.
 - **Real Estate & Financials Floor Lock (3 Sessions)**: 3 consecutive floor-limit sessions with buyer evaporation on Real Estate & Financials collateral: HOSE -7%/day (-19.6%).
@@ -49,7 +49,7 @@ The legacy `portfolio_manager.py` originally ranked stocks using full-sample / e
 
 | Strategy (Strict Walk-Forward <= t-1) | Net CAGR | Annualized Sharpe | Max Drawdown |
 |---|---:|---:|---:|
-| Walk-Forward Momentum (12M, net) | 19.65% | 0.54 | -64.18% |
+| Walk-Forward Momentum (12M, net) | 19.64% | 0.54 | -64.18% |
 | Walk-Forward Low-Beta (net) | 26.23% | 0.98 | -20.03% |
 | VN-Index Benchmark | 6.77% | 0.18 | -32.78% |
 
@@ -57,9 +57,9 @@ The legacy `portfolio_manager.py` originally ranked stocks using full-sample / e
 
 ## 4. Data Quality: Corporate Actions, Exchange Transfers & OHLC Repairs
 
-- **OHLC quarantine**: **171** CafeF rows failed the OHLC envelope / sanity checks and were repaired from the VNDirect fallback source (169 repaired); see `pipeline.quarantine_sample` in the dashboard bundle.
-- **Raw moves beyond the stock's exchange band**: **416** sessions. A raw move beyond the band is never used as a floor/ceiling close; only `corporate_action` sessions can still count, through their adjusted move:
-  - `corporate_action` (**280**): raw close diverges from adj_close (ex-rights / stock-dividend dates); the band test uses the adjusted move instead.
+- **OHLC quarantine**: **171** CafeF rows failed the OHLC envelope / sanity checks and were repaired from the VNDirect fallback source (168 repaired); see `pipeline.quarantine_sample` in the dashboard bundle.
+- **Raw moves beyond the stock's exchange band**: **417** sessions. A raw move beyond the band is never used as a floor/ceiling close; only `corporate_action` sessions can still count, through their adjusted move:
+  - `corporate_action` (**281**): raw close diverges from adj_close (ex-rights / stock-dividend dates); the band test uses the adjusted move instead.
   - `venue_band_or_transfer` (**136**): raw ~= adjusted move but wider than the CURRENT exchange band — the stock traded on UPCoM (+/-15%) or HNX (+/-10%) before transferring to HOSE. Most affected: SHB (39), VIX (27), BSI (13), VND (12), LPB (12), BCM (12), ACB (6), VCG (5).
   - `unadjusted_outlier` (**0**): single-session adjusted move beyond +/-15.5% (impossible under any VN band, i.e. a corporate action missing from adj_close): none. The return is excluded (NaN) from volatility/beta/Amihud and the level index is carried flat, so it creates neither a fake crash nor a fake bad-event label.
 - **Moves > 15% (raw close)**: **140** sessions, all classified above.

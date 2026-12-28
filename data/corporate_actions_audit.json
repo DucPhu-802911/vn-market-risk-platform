@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-28T09:26:56Z",
+  "generated_at_utc": "2026-12-28T12:41:07Z",
   "mode": "incremental",
   "as_of": "2026-12-28",
   "lookback_days": 30,
@@ -30,9 +30,9 @@
   "adjustment_check": {
     "ohlcv_path": "data/vn_market_ohlcv.csv.gz",
     "tol_pct": 0.75,
-    "evaluated_ex_dates": 732,
+    "evaluated_ex_dates": 734,
     "matches_count": 727,
-    "mismatches_count": 5,
+    "mismatches_count": 7,
     "mismatches": [
       {
         "ticker": "TNG",
@@ -118,8 +118,42 @@
         "tol_pct": 0.75,
         "status": "MISMATCH",
         "source_url": "https://cafef.vn/du-lieu/SHS-2199867/shs-2442025-ngay-gdkhq-tra-co-tuc-nam-2024-1000-dcp-tra-co-tuc-nam-2023-bang-cp-ty-le-1005-tang-von-tu-nguon-vcsh-ty-le-1005.chn?utm_source=du-lieu.chn | https://cafef.vn/du-lieu/SHS-2176742/shs-2442025-ngay-gdkhq-tra-co-tuc-nam-2023-bang-cp-ty-le-1005--tang-von-tu-nguon-vcsh-ty-le-1005--ban-uu-dai-10000-dcp-ty-le-11.chn?utm_source=du-lieu.chn"
+      },
+      {
+        "ticker": "HCM",
+        "ex_date": "2026-12-28",
+        "prev_date": "2026-12-25",
+        "action_type": "cash_dividend",
+        "ratio_or_amount": "400 VND/share",
+        "prev_close": 21.95,
+        "ex_close": 23.02,
+        "prev_adj_close": 21.55,
+        "ex_adj_close": 22.601,
+        "observed_k_ratio": 0.99998,
+        "theoretical_k_ratio": 0.98178,
+        "abs_err_pct": 1.8539,
+        "tol_pct": 0.75,
+        "status": "MISMATCH",
+        "source_url": "https://cafef.vn/du-lieu/HCM-3042586/hcm-28122026-ngay-gdkhq-tam-ung-co-tuc-nam-2026-bang-tien-400-dcp.chn?utm_source=du-lieu.chn"
+      },
+      {
+        "ticker": "SAB",
+        "ex_date": "2026-12-28",
+        "prev_date": "2026-12-25",
+        "action_type": "cash_dividend",
+        "ratio_or_amount": "3000 VND/share",
+        "prev_close": 43.9,
+        "ex_close": 43.31,
+        "prev_adj_close": 40.9,
+        "ex_adj_close": 40.348,
+        "observed_k_ratio": 1.00006,
+        "theoretical_k_ratio": 0.93166,
+        "abs_err_pct": 7.3411,
+        "tol_pct": 0.75,
+        "status": "MISMATCH",
+        "source_url": "https://cafef.vn/du-lieu/SAB-3022704/sab-28122026-ngay-gdkhq-tam-ung-co-tuc-nam-2026-bang-tien-3000-dcp.chn?utm_source=du-lieu.chn"
       }
     ]
   },
-  "crawl_seconds": 123.6
+  "crawl_seconds": 123.5
 }
