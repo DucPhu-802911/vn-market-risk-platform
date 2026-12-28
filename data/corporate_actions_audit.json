@@ -1,29 +1,29 @@
 {
-  "generated_at_utc": "2026-12-28T12:41:07Z",
+  "generated_at_utc": "2026-12-28T14:08:33Z",
   "mode": "incremental",
   "as_of": "2026-12-28",
   "lookback_days": 30,
-  "all_tickers": false,
+  "all_tickers": true,
   "source": "cafef_corporate_actions",
   "endpoint": "https://cafef.vn/du-lieu/Ajax/Events_RelatedNews_New.aspx",
   "since": "2018-01-01",
   "max_rps": 1.0,
   "max_pages": 5,
-  "tickers_requested": 122,
+  "tickers_requested": 711,
   "tickers_with_actions": 667,
-  "fetched_live_pages": 122,
-  "new_rows": 0,
-  "total_rows": 5868,
+  "fetched_live_pages": 711,
+  "new_rows": 10,
+  "total_rows": 5878,
   "unique_tickers": 667,
   "date_range": [
     "2018-01-04",
-    "2027-01-04"
+    "2027-01-11"
   ],
   "by_action_type": {
     "bonus": 342,
-    "cash_dividend": 4292,
-    "rights": 273,
-    "stock_dividend": 961
+    "cash_dividend": 4299,
+    "rights": 274,
+    "stock_dividend": 963
   },
   "failures_count": 0,
   "failures": [],
@@ -31,8 +31,8 @@
     "ohlcv_path": "data/vn_market_ohlcv.csv.gz",
     "tol_pct": 0.75,
     "evaluated_ex_dates": 734,
-    "matches_count": 727,
-    "mismatches_count": 7,
+    "matches_count": 729,
+    "mismatches_count": 5,
     "mismatches": [
       {
         "ticker": "TNG",
@@ -118,42 +118,8 @@
         "tol_pct": 0.75,
         "status": "MISMATCH",
         "source_url": "https://cafef.vn/du-lieu/SHS-2199867/shs-2442025-ngay-gdkhq-tra-co-tuc-nam-2024-1000-dcp-tra-co-tuc-nam-2023-bang-cp-ty-le-1005-tang-von-tu-nguon-vcsh-ty-le-1005.chn?utm_source=du-lieu.chn | https://cafef.vn/du-lieu/SHS-2176742/shs-2442025-ngay-gdkhq-tra-co-tuc-nam-2023-bang-cp-ty-le-1005--tang-von-tu-nguon-vcsh-ty-le-1005--ban-uu-dai-10000-dcp-ty-le-11.chn?utm_source=du-lieu.chn"
-      },
-      {
-        "ticker": "HCM",
-        "ex_date": "2026-12-28",
-        "prev_date": "2026-12-25",
-        "action_type": "cash_dividend",
-        "ratio_or_amount": "400 VND/share",
-        "prev_close": 21.95,
-        "ex_close": 23.02,
-        "prev_adj_close": 21.55,
-        "ex_adj_close": 22.601,
-        "observed_k_ratio": 0.99998,
-        "theoretical_k_ratio": 0.98178,
-        "abs_err_pct": 1.8539,
-        "tol_pct": 0.75,
-        "status": "MISMATCH",
-        "source_url": "https://cafef.vn/du-lieu/HCM-3042586/hcm-28122026-ngay-gdkhq-tam-ung-co-tuc-nam-2026-bang-tien-400-dcp.chn?utm_source=du-lieu.chn"
-      },
-      {
-        "ticker": "SAB",
-        "ex_date": "2026-12-28",
-        "prev_date": "2026-12-25",
-        "action_type": "cash_dividend",
-        "ratio_or_amount": "3000 VND/share",
-        "prev_close": 43.9,
-        "ex_close": 43.31,
-        "prev_adj_close": 40.9,
-        "ex_adj_close": 40.348,
-        "observed_k_ratio": 1.00006,
-        "theoretical_k_ratio": 0.93166,
-        "abs_err_pct": 7.3411,
-        "tol_pct": 0.75,
-        "status": "MISMATCH",
-        "source_url": "https://cafef.vn/du-lieu/SAB-3022704/sab-28122026-ngay-gdkhq-tam-ung-co-tuc-nam-2026-bang-tien-3000-dcp.chn?utm_source=du-lieu.chn"
       }
     ]
   },
-  "crawl_seconds": 123.5
+  "crawl_seconds": 774.3
 }
