@@ -31,13 +31,13 @@ On `ohlcv_live` data the Volatility-Only (20D) baseline achieved higher short-ho
 
 ## 2. Synthetic Margin Loan Book Stress Test
 
-Deterministic synthetic book (`seed=42`): **5000** accounts, **15173** positions, collateral **3953.34** bn VND, loans **1859.83** bn VND (avg LTV **47.04%**; call at **70.0%**, force-sell at **85.0%**). Positions carry their listing exchange so floor-lock depth follows each exchange band.
+Deterministic synthetic book (`seed=42`): **5000** accounts, **15181** positions, collateral **3944.88** bn VND, loans **1854.75** bn VND (avg LTV **47.02%**; call at **70.0%**, force-sell at **85.0%**). Positions carry their listing exchange so floor-lock depth follows each exchange band.
 
 | Scenario | Avg Shock | Accounts Called | Force-Sell | Shortfall (bn VND) | Locked Collateral (bn VND) | Stressed Avg LTV |
 |---|---:|---:|---:|---:|---:|---:|
-| Broad Market -10% (3 Sessions) | -10.00% | 783 | 0 | 0.00 | 0.00 | 52.27% |
-| Real Estate & Financials Floor Lock (3 Sessions) | -19.56% | 971 | 35 | 4.03 | 19.28 | 53.27% |
-| 2022-2023 VN Market Crash Historical Replay | -36.55% | 2560 | 1631 | 267.08 | 756.92 | 72.45% |
+| Broad Market -10% (3 Sessions) | -10.00% | 775 | 0 | 0.00 | 0.00 | 52.24% |
+| Real Estate & Financials Floor Lock (3 Sessions) | -19.56% | 965 | 35 | 4.07 | 19.49 | 53.26% |
+| 2022-2023 VN Market Crash Historical Replay | -36.55% | 2550 | 1621 | 265.22 | 752.55 | 72.47% |
 
 - **Broad Market -10% (3 Sessions)**: Uniform -10% equity drop across all VN100 (HOSE) collateral over 3 liquid sessions.
 - **Real Estate & Financials Floor Lock (3 Sessions)**: 3 consecutive floor-limit sessions with buyer evaporation on Real Estate & Financials collateral: HOSE -7%/day (-19.6%).
