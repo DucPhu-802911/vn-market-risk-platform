@@ -434,7 +434,7 @@ All Phase 1 datasets enforce strict provenance (`source_url` / `source` non-null
 - **Producer:** `ingestion/disclosures.py`; PIT helper `events_known_at(events, as_of, lookback_days)`.
 - **Audit sidecar:** `data/disclosures_audit.json`.
 - **Point-in-time key:** `event_date` (strictly `<= as_of`).
-- **Primary key:** `(event_date, ticker, exchange, event_type, source_url, detail)`.
+- **Primary key:** `(event_date, ticker, event_type, source_url, detail)`; `exchange` is not part of it, so the label stored first stays.
 
 | Column | Type | Constraints |
 |---|---|---|

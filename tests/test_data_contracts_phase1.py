@@ -160,7 +160,7 @@ def test_contract_disclosure_events() -> None:
     assert df["source_url"].str.match(_HTTP_URL_RE).all()
     assert df["fetched_at"].str.match(_ISO_UTC_RE).all()
 
-    pk = ["event_date", "ticker", "exchange", "event_type", "source_url", "detail"]
+    pk = ["event_date", "ticker", "event_type", "source_url", "detail"]
     assert int(df.duplicated(subset=pk).sum()) == 0, f"Duplicate primary keys on {pk}"
 
 
