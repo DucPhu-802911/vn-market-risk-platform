@@ -9,35 +9,35 @@ Every number in this report is computed deterministically from real historical m
 - **Evaluation Horizon**: Forward **20** trading days
 - **Bad Event Definition**: Forward 20D adj_close drawdown <= -30% OR >= 3 consecutive exchange floor-limit closes (raw close <= -9.5% on HNX, raw close <= -6.5% on HOSE, or at the tick-rounded floor price)
 - **Flagging Policy**: Top **10%** highest-risk tickers per month (~10 of ~99 seasoned stocks)
-- **Sample Size**: **79** monthly rebalance dates (2020-06-30 to 2026-12-02) | **7831** stock-months | **224** observed bad events (base rate **2.86%**)
+- **Sample Size**: **79** monthly rebalance dates (2020-06-30 to 2026-12-02) | **7831** stock-months | **223** observed bad events (base rate **2.85%**)
 - **Seasoning**: a stock enters the monthly ranking only after **120** printed sessions (causal per-ticker count)
 
 | Model | Precision@Top-10% | Recall | Lift vs Random | Bad Events Caught | Flagged Stock-Months |
 |---|---:|---:|---:|---:|---:|
-| Margin Risk Scorecard (6-Factor) | 6.08% | 21.43% | 2.12x | 48 | 790 |
-| Baseline 1: Volatility-Only (20D) | 6.71% | 23.66% | 2.35x | 53 | 790 |
-| Baseline 2: Random Selection (Top 10%) | 2.86% | 10.09% | 1.00x | 23 | 790 |
+| Margin Risk Scorecard (6-Factor) | 6.08% | 21.52% | 2.13x | 48 | 790 |
+| Baseline 1: Volatility-Only (20D) | 6.71% | 23.77% | 2.36x | 53 | 790 |
+| Baseline 2: Random Selection (Top 10%) | 2.85% | 10.09% | 1.00x | 22 | 790 |
 
 ### Breakdown by Exchange (Scorecard Top-10% flags)
 
 | Exchange | Stock-Months | Bad Events | Base Rate | Flagged | Caught | Precision of Flags |
 |---|---:|---:|---:|---:|---:|---:|
-| HNX | 2338 | 79 | 3.38% | 525 | 34 | 6.48% |
-| HOSE | 5493 | 145 | 2.64% | 265 | 14 | 5.28% |
+| HNX | 2338 | 79 | 3.38% | 529 | 35 | 6.62% |
+| HOSE | 5493 | 144 | 2.62% | 261 | 13 | 4.98% |
 
 ### Empirical Findings & Interpretation
 
-On `ohlcv_live` data the Volatility-Only (20D) baseline achieved higher short-horizon crash capture (Lift **2.35x**, Precision **6.71%**) than the 6-Factor Scorecard (Lift **2.12x**, Precision **6.08%**). Both models outperformed Random Selection (**1.00x**, base rate **2.86%**). 40% of the 6-factor score (`adtv_20d_inv` 25% + `amihud_20d` 15%) targets structural illiquidity: it deliberately penalizes thinly traded names (which drive margin haircuts and forced-sale slippage) even when their 20D realized volatility is moderate. A pure 20-day price-drawdown label does not reward that liquidity-lock risk, so this gap is an honest trade-off of the margin-policy objective, not a tuning artefact.
+On `ohlcv_live` data the Volatility-Only (20D) baseline achieved higher short-horizon crash capture (Lift **2.36x**, Precision **6.71%**) than the 6-Factor Scorecard (Lift **2.13x**, Precision **6.08%**). Both models outperformed Random Selection (**1.00x**, base rate **2.85%**). 40% of the 6-factor score (`adtv_20d_inv` 25% + `amihud_20d` 15%) targets structural illiquidity: it deliberately penalizes thinly traded names (which drive margin haircuts and forced-sale slippage) even when their 20D realized volatility is moderate. A pure 20-day price-drawdown label does not reward that liquidity-lock risk, so this gap is an honest trade-off of the margin-policy objective, not a tuning artefact.
 
 ## 2. Synthetic Margin Loan Book Stress Test
 
-Deterministic synthetic book (`seed=42`): **5000** accounts, **15164** positions, collateral **3927.89** bn VND, loans **1839.88** bn VND (avg LTV **46.84%**; call at **70.0%**, force-sell at **85.0%**). Positions carry their listing exchange so floor-lock depth follows each exchange band.
+Deterministic synthetic book (`seed=42`): **5000** accounts, **15187** positions, collateral **3925.25** bn VND, loans **1841.33** bn VND (avg LTV **46.91%**; call at **70.0%**, force-sell at **85.0%**). Positions carry their listing exchange so floor-lock depth follows each exchange band.
 
 | Scenario | Avg Shock | Accounts Called | Force-Sell | Shortfall (bn VND) | Locked Collateral (bn VND) | Stressed Avg LTV |
 |---|---:|---:|---:|---:|---:|---:|
-| Broad Market -10% (3 Sessions) | -10.00% | 772 | 0 | 0.00 | 0.00 | 52.05% |
-| Real Estate & Financials Floor Lock (3 Sessions) | -19.56% | 966 | 37 | 5.18 | 24.80 | 53.00% |
-| 2022-2023 VN Market Crash Historical Replay | -36.55% | 2484 | 1584 | 261.60 | 746.41 | 72.18% |
+| Broad Market -10% (3 Sessions) | -10.00% | 774 | 0 | 0.00 | 0.00 | 52.12% |
+| Real Estate & Financials Floor Lock (3 Sessions) | -19.56% | 971 | 35 | 4.62 | 22.19 | 53.07% |
+| 2022-2023 VN Market Crash Historical Replay | -36.55% | 2499 | 1573 | 260.58 | 743.22 | 72.28% |
 
 - **Broad Market -10% (3 Sessions)**: Uniform -10% equity drop across all VN100 (HOSE) collateral over 3 liquid sessions.
 - **Real Estate & Financials Floor Lock (3 Sessions)**: 3 consecutive floor-limit sessions with buyer evaporation on Real Estate & Financials collateral: HOSE -7%/day (-19.6%).
@@ -70,38 +70,38 @@ To quantify survivorship bias without modifying the main dashboard universe, we 
 
 ### Side-by-Side Walk-Forward Headline Metrics
 
-- **Current (Survivors Only)**: **7831** stock-months | **224** bad events (base rate **2.86%**)
-- **Current + Delisted (PIT Combined)**: **8157** stock-months (+326) | **272** bad events (+48, base rate **3.33%**, +0.47 pp)
+- **Current (Survivors Only)**: **7831** stock-months | **223** bad events (base rate **2.85%**)
+- **Current + Delisted (PIT Combined)**: **8157** stock-months (+326) | **271** bad events (+48, base rate **3.32%**, +0.47 pp)
 
 | Model | Current Prec@10% | Combined Prec@10% | Delta (pp) | Current Lift | Combined Lift | Current Caught | Combined Caught |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Margin Risk Scorecard (6-Factor) | 6.08% | 8.99% | +2.91 | 2.12x | 2.70x | 48 | 73 |
-| Baseline 1: Volatility-Only (20D) | 6.71% | 8.00% | +1.29 | 2.35x | 2.40x | 53 | 65 |
-| Baseline 2: Random Selection (Top 10%) | 2.86% | 3.33% | +0.47 | 1.00x | 1.00x | 23 | 27 |
+| Margin Risk Scorecard (6-Factor) | 6.08% | 8.99% | +2.91 | 2.13x | 2.71x | 48 | 73 |
+| Baseline 1: Volatility-Only (20D) | 6.71% | 8.00% | +1.29 | 2.36x | 2.41x | 53 | 65 |
+| Baseline 2: Random Selection (Top 10%) | 2.85% | 3.32% | +0.47 | 1.00x | 1.00x | 22 | 27 |
 
 ### Delisted Cohort Capture & Pre-Delisting 60D / 120D Risk-Tier Ranking
 
-- **Delisted cohort walk-forward stock-months**: **326** stock-months | **48** bad events (base rate **14.72%** vs current survivors **2.86%**)
+- **Delisted cohort walk-forward stock-months**: **326** stock-months | **48** bad events (base rate **14.72%** vs current survivors **2.85%**)
 - **Delisted bad-event capture**: Scorecard Top-10% caught **41/48** (85.4% recall); Vol-Only Top-10% caught **27/48** (56.2% recall); Risk Tiers D/E covered **44/48** (91.7% recall; Tier E 0%-margin alone covered **32/48**, **66.7%**).
-- **Pre-delisting 60D / 120D tier averages across 15 delisted names**: avg peak-to-final drawdown **-58.75%** (median **-64.71%**); in the final **60D**, avg risk score **72.41**, rated Tier D/E on **93.3%** of sessions (Tier E **86.2%**), with **92.9%** of down-day return magnitude occurring while already rated Tier D/E on day `t-1` (strictly causal). Over the final **120D**, avg risk score **73.30**, rated Tier D/E on **93.8%** of sessions (causal drawdown capture **93.1%**). **93.3%** were in Tier D/E on their final trading day (**93.3%** in Tier E 0% margin; **93.3%** already in Tier D/E at T-60D).
+- **Pre-delisting 60D / 120D tier averages across 15 delisted names**: avg peak-to-final drawdown **-58.75%** (median **-64.71%**); in the final **60D**, avg risk score **72.44**, rated Tier D/E on **93.3%** of sessions (Tier E **86.2%**), with **92.9%** of down-day return magnitude occurring while already rated Tier D/E on day `t-1` (strictly causal). Over the final **120D**, avg risk score **73.33**, rated Tier D/E on **93.8%** of sessions (causal drawdown capture **93.1%**). **93.3%** were in Tier D/E on their final trading day (**93.3%** in Tier E 0% margin; **93.3%** already in Tier D/E at T-60D).
 
 | Ticker | Exch | PIT Window | Delist Date | Peak->Final DD | 60D Avg Score | 60D % D/E | 120D % D/E | 60D Causal DD Cap (D/E) | Final Tier |
 |---|---|---|---|---:|---:|---:|---:|---:|---:|
 | AMD | HOSE | 2020-01-02..2023-03-08 | 2023-05-31 | -89.2% | 78.2 | 100.0% | 100.0% | 100.0% | E |
-| ATG | HOSE | 2020-01-02..2021-06-11 | 2021-06-11 | 0.0% | 45.2 | 100.0% | 100.0% | n/a | E |
+| ATG | HOSE | 2020-01-02..2021-06-11 | 2021-06-11 | 0.0% | 45.3 | 100.0% | 100.0% | n/a | E |
 | BII | HNX | 2020-01-02..2023-12-22 | 2023-12-22 | -98.3% | 84.4 | 100.0% | 100.0% | 100.0% | E |
-| CDO | HOSE | 2020-01-02..2021-05-14 | 2021-05-14 | -43.9% | 83.5 | 100.0% | 100.0% | 100.0% | E |
+| CDO | HOSE | 2020-01-02..2021-05-14 | 2021-05-14 | -43.9% | 83.6 | 100.0% | 100.0% | 100.0% | E |
 | CLG | HOSE | 2020-01-02..2021-06-11 | 2021-06-11 | -70.1% | 53.5 | 100.0% | 100.0% | 100.0% | E |
-| GAB | HOSE | 2020-01-02..2022-03-25 | 2023-07-11 | -0.2% | 44.8 | 100.0% | 100.0% | 100.0% | E |
+| GAB | HOSE | 2020-01-02..2022-03-25 | 2023-07-11 | -0.2% | 44.9 | 100.0% | 100.0% | 100.0% | E |
 | LCM | HOSE | 2020-01-02..2022-06-10 | 2022-06-10 | -70.9% | 86.9 | 100.0% | 100.0% | 100.0% | E |
 | PVV | HNX | 2020-01-02..2021-05-14 | 2021-05-14 | -30.0% | 92.3 | 100.0% | 100.0% | 100.0% | E |
 | PVX | HNX | 2020-01-02..2021-05-14 | 2021-05-14 | -32.3% | 57.9 | 0.0% | 37.5% | 0.0% | C |
 | PXT | HOSE | 2020-01-02..2022-06-24 | 2022-06-24 | -60.4% | 75.2 | 100.0% | 94.2% | 100.0% | E |
 | ROS | HOSE | 2020-01-02..2022-08-11 | 2022-09-05 | -84.4% | 82.9 | 100.0% | 75.0% | 100.0% | E |
-| SDH | UPCoM | 2020-01-02..2022-07-22 | 2022-07-22 | -64.7% | 68.4 | 100.0% | 100.0% | 100.0% | E |
+| SDH | UPCoM | 2020-01-02..2022-07-22 | 2022-07-22 | -64.7% | 68.5 | 100.0% | 100.0% | 100.0% | E |
 | SGO | UPCoM | 2020-01-02..2023-02-24 | 2023-02-24 | -80.8% | 82.0 | 100.0% | 100.0% | 100.0% | E |
-| TGG | HOSE | 2020-01-02..2023-09-15 | 2023-12-18 | -96.8% | 88.2 | 100.0% | 100.0% | 100.0% | E |
-| VIS | HOSE | 2020-01-02..2022-04-21 | 2022-05-23 | -59.2% | 62.9 | 100.0% | 100.0% | 100.0% | E |
+| TGG | HOSE | 2020-01-02..2023-09-15 | 2023-12-18 | -96.8% | 88.3 | 100.0% | 100.0% | 100.0% | E |
+| VIS | HOSE | 2020-01-02..2022-04-21 | 2022-05-23 | -59.2% | 63.0 | 100.0% | 100.0% | 100.0% | E |
 
 > **Honest CafeF Coverage Caveat**: additional curated delisted/suspended names (`ART`, `FLC`, `HAI`, `KLF`) were queried from CafeF but excluded from the quantitative study because CafeF wiped their pre-delisting HOSE/HNX history after UPCoM migration and only serves frozen zero-volume post-suspension placeholder ticks (see `data/delisted_ohlcv_audit.json`). No prices are ever fabricated.
 
