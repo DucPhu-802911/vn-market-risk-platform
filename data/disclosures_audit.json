@@ -1,18 +1,18 @@
 {
-  "generated_at_utc": "2026-12-30T09:24:34Z",
+  "generated_at_utc": "2026-12-30T19:54:22Z",
   "mode": "daily",
   "issuer_since": "2026-12-16",
   "violations_since": "2026-12-16",
   "until": "2026-12-30",
   "min_year": 2018,
-  "disclosure_events_total": 5715,
+  "disclosure_events_total": 4178,
   "disclosure_events_unique_tickers": 607,
   "rows_by_event_type": {
     "audit_disclaimer": 1,
     "audit_qualified": 25,
     "control": 85,
     "late_filing": 746,
-    "loss_after_tax": 4515,
+    "loss_after_tax": 2978,
     "restriction": 64,
     "suspension": 29,
     "warning": 250
@@ -22,7 +22,7 @@
     "hsx_stock_status": 131,
     "hsx_violations": 2,
     "hsx_issuer_news": 958,
-    "vietcap_iq": 4515
+    "vietcap_iq": 2978
   },
   "rows_by_feed_raw": {
     "hsx_issuer_news": 1,
