@@ -1,7 +1,7 @@
 {
-  "generated_at_utc": "2026-12-28T20:10:28Z",
+  "generated_at_utc": "2026-12-30T12:41:15Z",
   "mode": "incremental",
-  "as_of": "2026-12-28",
+  "as_of": "2026-12-30",
   "lookback_days": 30,
   "all_tickers": false,
   "source": "cafef_corporate_actions",
@@ -30,8 +30,8 @@
   "adjustment_check": {
     "ohlcv_path": "data/vn_market_ohlcv.csv.gz",
     "tol_pct": 0.75,
-    "evaluated_ex_dates": 734,
-    "matches_count": 729,
+    "evaluated_ex_dates": 735,
+    "matches_count": 730,
     "mismatches_count": 5,
     "mismatches": [
       {
@@ -121,5 +121,5 @@
       }
     ]
   },
-  "crawl_seconds": 130.9
+  "crawl_seconds": 130.7
 }
