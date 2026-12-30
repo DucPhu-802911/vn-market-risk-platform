@@ -240,8 +240,9 @@ def classify_band_moves(
 
     - Normal session: `|raw_ret| <= band + breach_buffer` -> the raw move is the band-relative move.
       With `price_limits` (`closes_at_price_limit`) a close at the tick-rounded limit also counts.
-    - Ex-right / ex-dividend day (raw beyond band but adjusted return differs by > 1pp and is inside the
-      band): the exchange reference price was adjusted, so the adjusted return is the band-relative move.
+    - Ex-right / ex-dividend day (raw and adjusted returns differ by > 1pp and the adjusted one is inside the
+      band): the exchange reference price was adjusted, so the adjusted return is the band-relative move. This
+      holds for every size of raw move: a payout can also bring it just inside the band.
     - Raw move beyond band with raw ~= adj (e.g. a ticker trading on UPCoM +/-15% or HNX +/-10% before
       transferring to HOSE): flagged `venue_band_or_transfer`; never counted as a floor/ceiling.
     - `|adj_ret| > outlier_abs` (impossible under any VN band, e.g. unadjusted bonus shares): flagged
@@ -256,7 +257,7 @@ def classify_band_moves(
     in_band_adj = adj_ret.abs() <= band + breach_buffer
 
     band_ret = raw_ret.where(in_band_raw)
-    ca_mask = (~in_band_raw) & diverged & in_band_adj & raw_ret.notna()
+    ca_mask = diverged & in_band_adj & raw_ret.notna()
     band_ret = band_ret.where(~ca_mask, adj_ret)
 
     exempt = (

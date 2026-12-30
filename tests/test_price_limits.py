@@ -36,3 +36,22 @@ def test_ex_date_move_is_not_measured_against_the_old_reference():
     adjusted = pd.Series([None, 0.0], index=px.index, dtype=float)  # the whole move was the dividend
     _, is_floor, _, _ = classify_band_moves(px.pct_change(), adjusted, 0.10, 0.005, 0.005, 0.155, price_limits=limits)
     assert not is_floor.any()
+
+
+def test_ex_dividend_day_inside_the_band_buffer_is_not_a_floor() -> None:
+    """SHB, 2026-12-29: 10.05 -> 9.32 is -7.26% raw, but the reference price after the payout was 9.45."""
+    px = pd.Series([10.20, 10.05, 9.32])
+    adj = pd.Series([9.59, 9.45, 9.32])
+    limits = closes_at_price_limit(px, "HOSE", 0.07, CFG["price_ticks"])
+    band_ret, is_floor, _, anomaly = classify_band_moves(
+        px.pct_change(), adj.pct_change(), 0.07, 0.005, 0.005, 0.155, price_limits=limits)
+    assert not is_floor.any()
+    assert band_ret.iloc[2] == adj.pct_change().iloc[2]
+    assert anomaly.iloc[2] == ""  # the label is for raw moves beyond the band
+
+
+def test_ex_dividend_day_that_does_close_at_the_floor_still_counts() -> None:
+    """A smaller raw move can hide nothing: the adjusted move decides, also when it is the one at the limit."""
+    raw, adj = pd.Series([None, -0.05]), pd.Series([None, -0.069])
+    _, is_floor, _, _ = classify_band_moves(raw.astype(float), adj.astype(float), 0.07, 0.005, 0.005, 0.155)
+    assert is_floor.tolist() == [False, True]

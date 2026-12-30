@@ -18,7 +18,7 @@ The `ohlcv_live` changes only **add** fields. Every field documented for `eod_cl
 - **`adtv_20d_bn_vnd`** is the 20D mean of real traded value (`value_vnd / 1e9`). **`amihud_20d`** is the 20D mean of `|r_adj| / max(value_bn, 0.01)`.
 - **`vol_ratio_20d`** is today's volume divided by the mean volume of the previous 20 sessions (so today is not part of the baseline). It drives the `VOLUME_SPIKE` alerts and brief signals (`>= 3.0`).
 - **`high_52w_pct`** is the % distance of today's adjusted level from its trailing-250-session high (`<= 0`). `is_52w_high` / `is_52w_low` are true when today's level breaks the prior 249-session high or low. They drive the `52W_HIGH` / `52W_LOW` brief signals.
-- **`is_floor_close` / `is_ceiling_close` / `floor_streak`** use the RAW traded close against each stock's exchange band: HOSE ±7% gives a floor at ≤ −6.5% and a ceiling at ≥ +6.5%; HNX ±10% gives ≤ −9.5% / ≥ +9.5%. A raw move beyond the band is never counted as a floor or ceiling. On an ex-rights day the adjusted move is band-tested instead; an exchange transfer (UPCoM/HNX → HOSE) is flagged `venue_band_or_transfer`.
+- **`is_floor_close` / `is_ceiling_close` / `floor_streak`** use the RAW traded close against each stock's exchange band: HOSE ±7% gives a floor at ≤ −6.5% and a ceiling at ≥ +6.5%; HNX ±10% gives ≤ −9.5% / ≥ +9.5%. A raw move beyond the band is never counted as a floor or ceiling. On an ex-rights or ex-dividend day (raw and adjusted moves differ by more than 1 pp) the adjusted move is band-tested instead, whatever the size of the raw move; an exchange transfer (UPCoM/HNX → HOSE) is flagged `venue_band_or_transfer`.
 - **`exchange`** is the listing venue on `as_of_date` (`HOSE` | `HNX`); HNX stocks are on HOSE from 28 Dec 2026 (`config/venue_changes.yml`). Bands, ticks and the beta benchmark follow the venue of each date; history keeps `HNX`. **`index_group`** is one of `VN30` | `HOSE_MID` | `HNX30`.
 
 ```json
@@ -434,7 +434,7 @@ All Phase 1 datasets enforce strict provenance (`source_url` / `source` non-null
 - **Producer:** `ingestion/disclosures.py`; PIT helper `events_known_at(events, as_of, lookback_days)`.
 - **Audit sidecar:** `data/disclosures_audit.json`.
 - **Point-in-time key:** `event_date` (strictly `<= as_of`).
-- **Primary key:** `(event_date, ticker, exchange, event_type, source_url, detail)`.
+- **Primary key:** `(event_date, ticker, event_type, source_url, detail)`; `exchange` is not part of it, so the label stored first stays.
 
 | Column | Type | Constraints |
 |---|---|---|

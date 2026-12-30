@@ -494,3 +494,15 @@ def test_standing_ssi_status_is_an_event_only_when_it_changes(tmp_path: Path) ->
     assert day("2026-12-16", AAA="CTR", BBB="WFR") == ["AAA", "BBB"]
     assert day("2026-12-17", AAA="NRM", BBB="WFR") == []
     assert day("2026-12-18", AAA="WFR", BBB="WFR") == ["AAA"]
+
+
+def test_a_venue_change_does_not_count_an_event_twice() -> None:
+    """HNX stocks moved to HOSE on 2026-12-28: the next crawl labelled their 2018 events HOSE."""
+    from ingestion.disclosures import _merge_events_preserving_fetched_at
+
+    row = {"event_date": "2018-04-17", "ticker": "EBS", "exchange": "HNX", "event_type": "loss_after_tax",
+           "detail": "Vietcap IQ 2018Q1 NPAT=-1.37B VND", "source_url": "https://example.com/EBS",
+           "fetched_at": "2026-12-12T04:51:40Z"}
+    again = {**row, "exchange": "HOSE", "fetched_at": "2026-12-28T13:43:08Z"}
+    merged = _merge_events_preserving_fetched_at(pd.DataFrame([row]), pd.DataFrame([again]))
+    assert merged[["exchange", "fetched_at"]].values.tolist() == [["HNX", "2026-12-12T04:51:40Z"]]

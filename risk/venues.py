@@ -25,6 +25,7 @@ class VenueChange(NamedTuple):
     suspended: FrozenSet[date]
     effective: date
     ended_indices: Tuple[str, ...]
+    source: str  # first published source; marks the universe intervals this change opened
 
 
 @lru_cache(maxsize=1)
@@ -35,6 +36,7 @@ def venue_changes() -> Tuple[VenueChange, ...]:
         change = VenueChange(
             str(item["from"]), str(item["to"]), item["last_session"],
             frozenset(item["suspended_sessions"]), item["effective"], tuple(item["ended_indices"]),
+            str(item["sources"][0]),
         )
         if not all(change.last_session < d < change.effective for d in change.suspended):
             raise ValueError(f"venue_changes.yml: suspended sessions must lie between {change.last_session} and {change.effective}")
@@ -128,7 +130,9 @@ def expected_missing(home_exchange: Dict[str, str], day: Any) -> Dict[str, str]:
     return out
 
 
-UNIVERSE_SOURCE = "config/venue_changes.yml"
+def universe_sources() -> FrozenSet[str]:
+    """``source`` values of the intervals opened by a venue change."""
+    return frozenset(c.source for c in venue_changes())
 
 
 def split_universe_intervals(universe: pd.DataFrame) -> pd.DataFrame:
@@ -149,7 +153,7 @@ def split_universe_intervals(universe: pd.DataFrame) -> pd.DataFrame:
         )
         if not moving.any():
             continue
-        moved = out.loc[moving].assign(exchange=change.to_exchange, valid_from=start, source=UNIVERSE_SOURCE)
+        moved = out.loc[moving].assign(exchange=change.to_exchange, valid_from=start, source=change.source)
         moved = moved.loc[~(moved["ticker"] + "|" + start).isin(known)]
         out = out.copy()
         out.loc[moving, "valid_to"] = (change.effective - timedelta(days=1)).isoformat()
@@ -165,7 +169,7 @@ def listed_since(universe: pd.DataFrame) -> Dict[Tuple[str, str], str]:
     out: Dict[Tuple[str, str], str] = {}
     if universe is None or universe.empty or "source" not in universe.columns:
         return out
-    moved = set(universe.loc[universe["source"] == UNIVERSE_SOURCE, "ticker"])
+    moved = set(universe.loc[universe["source"].isin(universe_sources()), "ticker"])
     if not moved:
         return out
     for change in venue_changes():

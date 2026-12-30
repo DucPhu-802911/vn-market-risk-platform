@@ -64,7 +64,7 @@ from risk.marginability.labels import (  # noqa: E402
 )
 from risk.metrics import INDEX_TICKERS, compute_ohlcv_live_metrics  # noqa: E402
 from risk.scoring import compute_risk_scores  # noqa: E402
-from risk.venues import UNIVERSE_SOURCE, active_venue_changes, is_suspended, listed_since, rows_on_old_venue  # noqa: E402
+from risk.venues import active_venue_changes, is_suspended, listed_since, rows_on_old_venue, universe_sources  # noqa: E402
 
 DEFAULT_FEATURES_PATH = _REPO_ROOT / "data" / "marginability_features.parquet"
 
@@ -393,7 +393,7 @@ def _build_valid_from_lookup(
     if universe_history is None or universe_history.empty:
         return by_ex_tk, by_tk
     for _, row in universe_history.iterrows():
-        if str(row.get("source", "")) == UNIVERSE_SOURCE:
+        if str(row.get("source", "")) in universe_sources():
             continue  # moved with its whole exchange: the listing age goes on
         tk = str(row.get("ticker", "")).strip().upper()
         ex = str(row.get("exchange", "")).strip().upper()

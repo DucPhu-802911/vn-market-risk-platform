@@ -501,7 +501,8 @@ def normalize_events_df(df: pd.DataFrame | None) -> pd.DataFrame:
         raise ValueError(f"Invalid disclosure event_type values: {sorted(bad_types)}")
 
     out = out.drop_duplicates(
-        subset=["event_date", "ticker", "exchange", "event_type", "source_url", "detail"],
+        # Not the exchange: a venue change relabels a stock's whole history on the next crawl.
+        subset=["event_date", "ticker", "event_type", "source_url", "detail"],
         keep="first",
     )
     out = out.sort_values(

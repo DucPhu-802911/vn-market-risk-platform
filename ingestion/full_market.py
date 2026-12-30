@@ -71,7 +71,7 @@ from ingestion.update_ohlcv_incremental import (  # noqa: E402
     merge_ticker,
 )
 from risk.config import load_risk_config, load_universe_config  # noqa: E402
-from risk.venues import UNIVERSE_SOURCE, listed_since, point_in_time_rows, split_universe_intervals, venue_changes  # noqa: E402
+from risk.venues import listed_since, point_in_time_rows, split_universe_intervals, venue_changes  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -523,7 +523,7 @@ def reconcile_universe_history(
         listed_now = moved & set(cur.loc[cur["exchange"] == change.to_exchange, "ticker"]) if not cur.empty else set()
         if as_of > change.last_session and len(listed_now) < len(moved) / 2:
             for tk in moved - set(cur_map):
-                cur_map[tk] = {"exchange": change.to_exchange, "first_trade_date": "", "source": UNIVERSE_SOURCE}
+                cur_map[tk] = {"exchange": change.to_exchange, "first_trade_date": "", "source": change.source}
 
     prev_day = as_of - timedelta(days=1)
     rows: List[Dict[str, str]] = []
