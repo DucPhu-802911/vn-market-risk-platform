@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-31T09:24:05Z",
+  "generated_at_utc": "2026-12-31T12:38:07Z",
   "mode": "daily",
   "issuer_since": "2026-12-17",
   "violations_since": "2026-12-17",
@@ -116,8 +116,8 @@
   "ssi_snapshot": {
     "snapshot_date": "2026-12-31",
     "tickers_captured": 715,
-    "written": true,
-    "path": "data/status_snapshots/2026-12-31.json",
+    "written": false,
+    "path": "",
     "latest_snapshot": "data/status_snapshots/2026-12-31.json"
   },
   "financials_coverage": {
